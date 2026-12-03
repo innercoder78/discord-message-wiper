@@ -1,6 +1,6 @@
-# Discord DM Wiper
+# Discord Message Wiper
 
-Discord DM Wiper is a local Chrome Manifest V3 extension that helps you wipe your own activity from the currently open Discord Web one-on-one DM.
+Discord Message Wiper is a local Chrome Manifest V3 extension that helps you wipe your own activity from the currently open Discord Web one-on-one DM.
 
 It can:
 
@@ -11,7 +11,7 @@ It is intentionally conservative. If the extension cannot confidently identify a
 
 ## Supported Discord context
 
-Discord DM Wiper works only in Discord Web one-on-one DMs.
+Discord Message Wiper works only in Discord Web one-on-one DMs.
 
 It does not support:
 
@@ -24,7 +24,7 @@ Before wiping, you must confirm that the current conversation is a one-on-one DM
 
 ## Safety and privacy
 
-Discord DM Wiper:
+Discord Message Wiper:
 
 - Only works on Discord Web one-on-one DMs.
 - Never intentionally deletes the other person's messages.
@@ -34,7 +34,6 @@ Discord DM Wiper:
 - Skips any item when ownership is uncertain.
 - Does not use the Discord API.
 - Does not read or use Discord tokens.
-- Does not use self-bot behavior.
 - Does not use backend servers, analytics, telemetry, external runtimes, package managers, or build steps.
 - Does not send message contents anywhere.
 - Uses Discord Web's visible UI only.
@@ -42,9 +41,13 @@ Discord DM Wiper:
 
 Deleted messages and undone standalone reactions cannot be restored by this extension.
 
+## Discord account policy
+
+Discord prohibits automating normal user accounts outside its approved bot mechanisms. This extension automates interactions in Discord Web, so using it may violate Discord's rules and could lead to account termination. [Discord's automated user account policy](https://support.discord.com/hc/en-us/articles/115002192352-Automated-User-Accounts-Self-Bots)
+
 ## Important limitation: loaded and actionable history only
 
-Discord only keeps part of a DM loaded in the page at a time. Discord DM Wiper can only wipe matching items that are currently loaded in Discord Web when they are reviewed, confirmed, and acted on.
+Discord only keeps part of a DM loaded in the page at a time. Discord Message Wiper can only wipe matching items that are currently loaded in Discord Web when they are reviewed, confirmed, and acted on.
 
 Items found earlier while scanning may be skipped if Discord unloads them before confirmation or before the wipe action reaches them. To reduce skipped items, keep the relevant messages visible and loaded while reviewing and wiping.
 
@@ -60,7 +63,7 @@ https://github.com/innercoder78/discord-dm-exporter
 
 ## Install as an unpacked Chrome extension
 
-1. Download or clone this repository.
+1. Download or clone the [Discord Message Wiper repository](https://github.com/innercoder78/discord-message-wiper).
 2. Open Chrome and go to `chrome://extensions`.
 3. Use Chrome's extensions page option that allows loading an unpacked extension.
 4. Click `Load unpacked`.
@@ -72,7 +75,7 @@ No build command is required.
 
 1. Open Discord Web in Chrome.
 2. Open a one-on-one DM.
-3. Click the Discord DM Wiper extension icon.
+3. Click the Discord Message Wiper extension icon.
 4. Enter your exact Discord display name as shown above your messages in Discord.
 5. Choose a date range or `EVERYTHING scanned in this DM`.
 6. Choose whether to delete your messages, undo your standalone reactions, or both.
