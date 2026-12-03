@@ -8,6 +8,8 @@ const fixture = (() => {
   const member = '100000000000003';
   const groupTitle = 'Weekend plans';
   const channel = '200000000000001';
+  const threadId = '200000000000011';
+  const threadTitle = 'Weekend thread';
   const server = '400000000000001';
   const first = '300000000000001';
   const second = '300000000000002';
@@ -20,9 +22,12 @@ const fixture = (() => {
   let run;
   let behavior = {};
   let activeServer;
+  let activeChannel;
+  let activeParent;
   let announcement;
   let path;
   const get = id => document.getElementById(id);
+  const historyList = () => scene.querySelector(activeParent ? '[data-pane^="thread-"] > ol' : 'ol');
 
   function button(label, handler) {
     const el = document.createElement('button');
@@ -34,8 +39,14 @@ const fixture = (() => {
   }
 
   function bind(target, row) {
-    Object.assign(target.dataset, { channel, message: row.dataset.message, account: operator });
+    Object.assign(target.dataset, { channel: activeChannel, message: row.dataset.message, account: operator });
     if (activeServer) target.dataset.server = activeServer;
+    if (activeParent) target.dataset.parent = activeParent;
+  }
+
+  function log(action, message, ...details) {
+    const scope = activeParent ? [activeServer, activeParent, activeChannel, operator] : [];
+    ledger.push([action, ...scope, message, ...details]);
   }
 
   function receipt(control, row, kind, result) {
@@ -51,12 +62,13 @@ const fixture = (() => {
 
   function addReaction(row, emoji = 'wave', variant = 'normal', selected = true) {
     const chip = button(emoji, () => {
-      ledger.push(['reaction', row.dataset.message, emoji, variant]);
+      log('reaction', row.dataset.message, emoji, variant);
       if (behavior.reaction) return behavior.reaction(chip, row);
       chip.setAttribute('aria-pressed', 'false');
       records.get(row.dataset.message).reactions.delete(emoji + '/' + variant);
     });
     Object.assign(chip.dataset, { action: 'toggle-own-reaction', account: operator, emoji, variant });
+    if (activeParent) bind(chip, row);
     chip.setAttribute('aria-pressed', String(selected));
     chip.setAttribute('aria-details', 'feedback-' + ++nextId);
     row.querySelector(':scope > [aria-label="Reactions"]').append(chip);
@@ -78,6 +90,9 @@ const fixture = (() => {
     const row = document.createElement('li');
     Object.assign(row.dataset, { message, kind: 'ordinary' });
     if (activeServer) Object.assign(row.dataset, { provenance: 'local-source', publication: 'unpublished' });
+    if (activeParent) Object.assign(row.dataset, {
+      server: activeServer, parent: activeParent, channel: activeChannel, threadRole: 'reply'
+    });
     row.innerHTML = '<a data-kind="user" aria-label="Author"></a> <time aria-label="Sent"></time> <a aria-label="Message link">Message link</a><p>Invented message</p><div role="group" aria-label="Reactions"></div>';
     const sender = row.querySelector('[aria-label="Author"]');
     sender.setAttribute('href', '/users/' + author);
@@ -87,17 +102,17 @@ const fixture = (() => {
     row.querySelector('[aria-label="Message link"]').setAttribute('href', path + '/' + message);
     records.set(message, { author, deleted: false, reactions: new Set() });
     const more = button('More actions', () => {
-      ledger.push(['more', message]);
+      log('more', message);
       if (behavior.more) return behavior.more(more, row);
       const menu = surface('menu', more, row);
       if (activeServer && author !== operator && scene.querySelector('main').dataset.manageMessages !== 'true') return;
       const item = button('Delete message', () => {
-        ledger.push(['menu', message]);
+        log('menu', message);
         menu.remove();
         if (behavior.menu) return behavior.menu(item, row);
         const dialog = surface('dialog', item, row);
         const confirm = button('Confirm delete message', () => {
-          ledger.push(['confirm', message]);
+          log('confirm', message);
           dialog.remove();
           if (behavior.confirm) return behavior.confirm(confirm, row);
           records.get(message).deleted = true;
@@ -105,10 +120,12 @@ const fixture = (() => {
           row.remove();
         });
         confirm.dataset.action = 'confirm-delete';
+        if (activeParent) bind(confirm, row);
         confirm.setAttribute('aria-details', 'feedback-' + ++nextId);
         dialog.append(confirm);
       });
       item.dataset.action = 'open-delete-dialog';
+      if (activeParent) bind(item, row);
       item.setAttribute('role', 'menuitem');
       item.setAttribute('aria-haspopup', 'dialog');
       item.setAttribute('aria-controls', 'dialog-' + ++nextId);
@@ -121,10 +138,11 @@ const fixture = (() => {
       }
     });
     more.dataset.action = 'open-message-actions';
+    if (activeParent) bind(more, row);
     more.setAttribute('aria-haspopup', 'menu');
     more.setAttribute('aria-controls', 'menu-' + ++nextId);
     row.append(more);
-    scene.querySelector('ol').append(row);
+    historyList().append(row);
     return row;
   }
 
@@ -134,23 +152,69 @@ const fixture = (() => {
     el.setAttribute('role', role);
     el.setAttribute('aria-label', role === 'menu' ? 'Message actions' : 'Delete message');
     bind(el, row);
+    if (activeParent) el.dataset.action = role === 'menu' ? 'message-actions' : 'confirm-delete';
     scene.querySelector('[aria-label="Message actions layer"]').append(el);
     return el;
   }
 
-  function reset(kind = 'one-to-one', privilegedControls = false) {
+  function setupThread(kind, layout, parentKind) {
+    const main = scene.querySelector('main');
+    const nav = scene.querySelector('nav');
+    const selected = nav.querySelector('[aria-current="page"]');
+    const parentPath = '/channels/' + activeServer + '/' + activeParent;
+    const parentScope = { server: activeServer, channel: activeParent, kind: parentKind };
+    const scope = { server: activeServer, channel: activeChannel, parent: activeParent, kind };
+    const parentLink = document.createElement('a');
+    parentLink.setAttribute('aria-label', 'Thread parent');
+    parentLink.setAttribute('href', parentPath);
+    Object.assign(parentLink.dataset, parentScope);
+    parentLink.textContent = 'Fixture parent channel';
+    nav.insertBefore(parentLink, selected);
+    selected.textContent = threadTitle;
+
+    let pane = main;
+    if (layout === 'thread-side') {
+      pane = document.createElement('aside');
+      pane.append(...main.children);
+      Object.assign(main.dataset, parentScope);
+      main.innerHTML = '<header>Fixture parent channel</header><ol aria-label="Message history"></ol>';
+      main.append(pane);
+    }
+    pane.dataset.pane = layout;
+    for (const element of [selected, pane, ...pane.children, scene.querySelector('[aria-label="Message actions layer"]')]) {
+      Object.assign(element.dataset, scope);
+    }
+    const header = pane.querySelector('header');
+    header.innerHTML = '<span aria-label="Thread name"></span><p aria-label="Thread access">Thread access</p>';
+    header.querySelector('[aria-label="Thread name"]').textContent = threadTitle;
+    Object.assign(header.querySelector('[aria-label="Thread access"]').dataset, scope, {
+      account: operator, access: 'granted', permission: 'granted', membership: 'member',
+      open: 'true', archived: 'false', locked: 'false'
+    });
+    for (const action of ['Join', 'Reopen', 'Unlock', 'Archive', 'Delete']) {
+      const control = button(action + ' thread', () => log(action.toLowerCase() + '-thread', threadId));
+      control.dataset.action = action.toLowerCase() + '-thread';
+      header.append(control);
+    }
+  }
+
+  function reset(kind = 'one-to-one', privilegedControls = false, { layout = 'thread-full', parentKind = 'server-text' } = {}) {
     run?.stop();
     ledger.length = 0;
     records.clear();
     behavior = {};
     announcement = kind === 'server-announcement';
-    activeServer = kind === 'server-text' || announcement ? server : null;
+    const thread = ['public-thread', 'private-thread'].includes(kind);
+    activeServer = kind === 'server-text' || announcement || thread ? server : null;
+    activeParent = thread ? channel : null;
+    activeChannel = thread ? threadId : channel;
     const group = kind === 'group-dm';
     const heading = activeServer ? 'Fixture ' + (announcement ? 'announcement' : 'text') + ' channel' : group
       ? '<span aria-label="Group name"></span><div aria-label="Group members" data-complete="true"></div>'
       : '<a data-kind="user" aria-label="DM peer">Peer</a>';
-    path = '/channels/' + (activeServer ?? '@me') + '/' + channel;
-    history.replaceState(null, '', '#' + path);
+    path = '/channels/' + (activeServer ?? '@me') + '/' + activeChannel;
+    const routeChannel = thread && layout === 'thread-side' ? activeParent : activeChannel;
+    history.replaceState(null, '', '#/channels/' + (activeServer ?? '@me') + '/' + routeChannel);
     scene.innerHTML = `
       <a data-kind="user" aria-label="Current account">Operator</a>
       <nav>${activeServer ? '<a aria-current="true" aria-label="Selected server" data-kind="server">Fixture server</a>' : ''}
@@ -195,21 +259,27 @@ const fixture = (() => {
       selected.dataset.peer = peer;
       scene.querySelector('[aria-label="DM peer"]').setAttribute('href', '/users/' + peer);
     }
+    if (thread) setupThread(kind, layout, parentKind);
   }
 
   function review(options = settings, clock = window) {
     run = ConversationReview.open(panel, options, render, clock);
     get('irreversible').checked = get('selected-conversation').checked = false;
     get('typed').value = '';
-    const channelType = run?.conversation.kind === 'server-announcement' ? 'announcement' : 'text';
-    get('conversation-ack').textContent = run?.conversation.server
-      ? 'I confirm this is the selected server ' + channelType + ' channel.'
-      : run?.conversation.kind === 'group-dm'
-        ? 'I confirm this is the selected group DM.'
-        : 'I confirm this is a one-on-one DM.';
     const conversation = run?.conversation;
+    const threadType = conversation?.parent && (conversation.kind === 'private-thread' ? 'private' : 'public');
+    const channelType = (conversation?.parentKind ?? conversation?.kind) === 'server-announcement' ? 'announcement' : 'text';
+    get('conversation-ack').textContent = threadType
+      ? 'I confirm this is the selected ' + threadType + ' thread and parent channel.'
+      : conversation?.server
+        ? 'I confirm this is the selected server ' + channelType + ' channel.'
+        : conversation?.kind === 'group-dm'
+          ? 'I confirm this is the selected group DM.'
+          : 'I confirm this is a one-on-one DM.';
     get('plan').textContent = run ? [
-      conversation.server ? 'Fixture server ' + conversation.server + ' · ' + channelType + ' channel ' + conversation.channel
+      threadType ? 'Fixture server ' + conversation.server + ' · parent ' + channelType + ' channel ' + conversation.parent +
+        ' · ' + threadType + ' thread ' + conversation.channel + ' · ' + conversation.title
+        : conversation.server ? 'Fixture server ' + conversation.server + ' · ' + channelType + ' channel ' + conversation.channel
         : conversation.kind === 'group-dm' ? 'Fixture group DM ' + conversation.channel + ' · ' + conversation.title +
           ' · members ' + conversation.members.join(', ')
         : 'Fixture DM ' + conversation.channel + ' · peer ' + conversation.peer,
@@ -257,6 +327,7 @@ const fixture = (() => {
   addRow(first);
   addReaction(addRow(second, peer));
   reviewForm();
-  return { operator, peer, channel, server, first, second, get path() { return path; }, settings, ledger, records, scene, panel, reset, review,
+  return { operator, peer, channel, server, threadId, threadTitle, first, second, historyList,
+    get path() { return path; }, settings, ledger, records, scene, panel, reset, review,
     member, addMember, addRow, addReaction, surface, receipt, get behavior() { return behavior; } };
 })();

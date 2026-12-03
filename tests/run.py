@@ -110,6 +110,30 @@ def run():
         ]
         print("PASS  interactive announcement review and selected-channel confirmation")
 
+        for kind, layout, parent_kind, channel_type in [
+            ("public", "thread-full", "server-text", "text"),
+            ("private", "thread-side", "server-announcement", "announcement"),
+        ]:
+            page.evaluate("""([kind, layout, parentKind]) => {
+                fixture.reset(kind + '-thread', true, { layout, parentKind });
+                fixture.addRow(fixture.first);
+                fixture.addReaction(fixture.addRow(fixture.second, fixture.peer));
+            }""", [kind, layout, parent_kind])
+            page.locator("#review").click()
+            scope = f"parent {channel_type} channel 200000000000001 · {kind} thread 200000000000011"
+            assert scope in page.locator("#plan").inner_text()
+            page.get_by_label("I understand this cannot be undone.").check()
+            page.get_by_label("Type DELETE to confirm").fill("DELETE")
+            assert page.locator("#confirm").is_disabled()
+            page.get_by_label(f"I confirm this is the selected {kind} thread and parent channel.").check()
+            page.locator("#confirm").click()
+            page.locator("#progress").filter(has_text="confirmed 2").wait_for(timeout=15000)
+            identities = ["400000000000001", "200000000000001", "200000000000011", "100000000000001"]
+            assert page.evaluate("fixture.ledger") == [
+                [action, *identities, "300000000000001"] for action in ("more", "menu", "confirm")
+            ] + [["reaction", *identities, "300000000000002", "wave", "normal"]]
+            print(f"PASS  interactive {kind} thread review and parent/child confirmation")
+
         results = page.evaluate((ROOT / "tests/regression.js").read_text())
         for label, error in results:
             print(("FAIL  " if error else "PASS  ") + label + ("\n" + error if error else ""))
@@ -132,19 +156,26 @@ def run():
             page.evaluate("(html) => {document.body.innerHTML = new DOMParser().parseFromString(html, 'text/html').body.innerHTML}",
                           (ROOT / "tests/fixture.html").read_text())
             page.add_script_tag(content=(ROOT / "tests/fixture.js").read_text())
-            for kind in ("one-to-one", "server-text", "group-dm", "server-announcement"):
-                assert page.evaluate("""kind => {
-                    fixture.reset(kind, true);
+            fixtures = [(kind, {}) for kind in ("one-to-one", "server-text", "group-dm", "server-announcement")]
+            fixtures += [
+                (kind, {"layout": layout, "parentKind": parent})
+                for kind in ("public-thread", "private-thread")
+                for layout in ("thread-full", "thread-side")
+                for parent in ("server-text", "server-announcement")
+            ]
+            for kind, options in fixtures:
+                assert page.evaluate("""([kind, options]) => {
+                    fixture.reset(kind, true, options);
                     fixture.addRow(fixture.first);
                     fixture.addReaction(fixture.addRow(fixture.second, fixture.peer));
                     return fixture.review() === null && window.clicks === 0 && fixture.ledger.length === 0;
-                }""", kind)
-        print("PASS  zero automated clicks for all four conversation types on three intercepted production origins")
+                }""", [kind, options])
+        print("PASS  zero automated clicks for all six conversation types on three intercepted production origins")
         ctx.close()
         browser.close()
     for error in errors:
         print("FAIL ", error)
-    print(f"{len(results) + 6} checks, {failures + len(errors)} failures")
+    print(f"{len(results) + 8} checks, {failures + len(errors)} failures")
     return 1 if failures or errors else 0
 
 
