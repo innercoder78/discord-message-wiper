@@ -8,6 +8,7 @@ const ConversationReview = (() => {
   let openRequest = 0;
   // A late popup/receipt from a closed run must never satisfy a new attempt.
   const usedLinks = new Set();
+  const localTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
   function describe(ctx) {
     return Object.freeze({
@@ -25,7 +26,7 @@ const ConversationReview = (() => {
     return Object.freeze({
       conversation: ctx ? describe(ctx) : null,
       canModerate: Boolean(evidence.moderatorPermission(ctx)),
-      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone
+      timeZone: localTimeZone()
     });
   }
 
@@ -34,6 +35,7 @@ const ConversationReview = (() => {
     active?.stop('Review replaced');
     if (request !== openRequest) return null;
     const ctx = evidence.context(panel);
+    const timeZone = localTimeZone();
     const filter = evidence.filters(settings, ctx?.kind);
     if (!ctx || !filter) return null;
 
@@ -56,7 +58,7 @@ const ConversationReview = (() => {
       rangeMode: settings.rangeMode,
       fromDate: typeof settings.fromDate === 'string' ? settings.fromDate : '',
       toDate: typeof settings.toDate === 'string' ? settings.toDate : '',
-      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone
+      timeZone, from: filter.from, to: filter.to
     });
     const bindings = Object.values(ctx).filter(value => value instanceof Element);
     const scopedPane = Boolean(ctx.parent || ctx.chatPaneId);
@@ -165,6 +167,11 @@ const ConversationReview = (() => {
       if (active !== run) return false;
       if (!selected) {
         stop('Filters or author selection changed. Start a new review.');
+        return false;
+      }
+      const { from, to } = evidence.dateBounds(selection);
+      if (localTimeZone() !== selection.timeZone || from !== selection.from || to !== selection.to) {
+        stop('Local time zone or resolved date range changed. Start a new review.');
         return false;
       }
       const current = evidence.context(panel);

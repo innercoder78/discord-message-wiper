@@ -296,12 +296,17 @@ const ConversationEvidence = (() => {
       ? date.getTime() : NaN;
   }
 
+  function dateBounds({ rangeMode, fromDate, toDate }) {
+    return rangeMode === 'date'
+      ? { from: boundary(fromDate, false), to: boundary(toDate, true) }
+      : { from: -Infinity, to: Infinity };
+  }
+
   function filterError(settings) {
     if (!settings.displayName?.trim()) return { field: 'name', message: 'Enter the exact display name.' };
     if (!settings.deleteMessages && !settings.undoReactions) return { field: 'messages', message: 'Select at least one action.' };
     if (settings.rangeMode !== 'date') return null;
-    const from = boundary(settings.fromDate, false);
-    const to = boundary(settings.toDate, true);
+    const { from, to } = dateBounds(settings);
     if (!Number.isFinite(from)) return { field: 'from', message: 'Enter a valid start date.' };
     if (!Number.isFinite(to)) return { field: 'to', message: 'Enter a valid end date.' };
     if (from > to) return { field: 'to', message: 'The end date must be on or after the start date.' };
@@ -314,8 +319,7 @@ const ConversationEvidence = (() => {
     if (typeof displayName !== 'string' || !displayName.trim() ||
         typeof deleteMessages !== 'boolean' || typeof undoReactions !== 'boolean' ||
         !(deleteMessages || undoReactions) || !['date', 'everything'].includes(rangeMode)) return null;
-    const from = rangeMode === 'date' ? boundary(settings.fromDate, false) : -Infinity;
-    const to = rangeMode === 'date' ? boundary(settings.toDate, true) : Infinity;
+    const { from, to } = dateBounds(settings);
     if (!(from <= to)) return null;
     const { moderator = false, selectedAuthors = [] } = settings;
     if (typeof moderator !== 'boolean' || (moderator && (kind !== 'server-text' ||
@@ -534,6 +538,6 @@ const ConversationEvidence = (() => {
     return el.dataset.result;
   }
 
-  return { visible, enabled, context, moderatorPermission, moderatorContextChanged, matchingAuthors, filterError, filters, plan, resolve, sourceChanged,
+  return { visible, enabled, context, moderatorPermission, moderatorContextChanged, matchingAuthors, dateBounds, filterError, filters, plan, resolve, sourceChanged,
     paneContextChanged, scopedRowChanged, scopedReactionChanged, messageControl, reaction, openSurfaces, popup, link, receipt };
 })();

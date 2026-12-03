@@ -132,6 +132,8 @@ The fixture walks through settings, loaded-target review, confirmation and simul
 
 The renderer receives frozen review and run snapshots and sends commands. Scoped DOM bindings and simulated gestures stay in the disposable test harness. The controller accounts for the reviewed total as confirmed, skipped, failed, unknown, unattempted or remaining. A retryable block contributes zero settled actions. Terminal summaries preserve the reviewed denominator and identify untouched targets. Remaining-time estimates use verified completion samples and a monotonic active clock. Pause, blocks and terminal states suppress the estimate.
 
+The review freezes the browser’s local time-zone name and the resolved inclusive date boundaries. The controller checks them before confirmation, resume and every simulated step. A mismatch clears confirmation through the stop path and requires a fresh review. An in-flight dispatch without a verified outcome stays unknown.
+
 The [regression notes](../tests/README.md#recorded-validation) document the baseline, results and accessibility checks. Screen-reader and browser coverage gaps remain open for connected preview. Live actions stay disabled and fixture evidence establishes offline behavior only.
 
 ## Evidence required for release

@@ -3061,5 +3061,91 @@
     equal([newest.state.outcomes, clicks()], [['confirmed'], ['more', 'menu', 'confirm']]);
   });
 
+  function inChangedTimeZone(check) {
+    const original = Intl.DateTimeFormat.prototype.resolvedOptions;
+    Intl.DateTimeFormat.prototype.resolvedOptions = function () {
+      return { ...original.call(this), timeZone: 'Etc/UTC' };
+    };
+    try { check(); } finally { Intl.DateTimeFormat.prototype.resolvedOptions = original; }
+  }
+
+  const dated = { ...f.settings, rangeMode: 'date', fromDate: '2026-03-08', toDate: '2026-03-08' };
+  const timeZoneError = 'Local time zone or resolved date range changed. Start a new review.';
+
+  await test('a time-zone change before confirmation clears the form and requires a new review', () => {
+    f.addRow(f.first);
+    review(dated);
+    const before = run;
+    equal([before.selection.timeZone, before.selection.from, before.selection.to], [
+      'America/New_York', Date.parse('2026-03-08T05:00:00Z'), Date.parse('2026-03-09T03:59:59.999Z')
+    ]);
+    f.panel.querySelector('#continue').click();
+    const irreversible = f.panel.querySelector('#irreversible');
+    const conversation = f.panel.querySelector('#selected-conversation');
+    const typed = f.panel.querySelector('#typed');
+    irreversible.checked = conversation.checked = true;
+    typed.value = 'DELETE';
+    typed.dispatchEvent(new Event('input', { bubbles: true }));
+    const button = f.panel.querySelector('#confirm');
+    equal(button.disabled, false);
+    inChangedTimeZone(() => {
+      button.click();
+      equal([before.state.mode, before.state.reason, before.state.outcomes, clicks()],
+        ['stopped', timeZoneError, ['unattempted'], []]);
+      equal([irreversible.checked, conversation.checked, typed.value, button.disabled], [false, false, '', true]);
+      review(dated);
+      equal(run.selection.timeZone, 'Etc/UTC');
+      equal(before.confirm(true, true, 'DELETE'), false);
+      equal([run.state.mode, clicks()], ['review', []]);
+    });
+  });
+
+  for (const [label, phase, pauseFirst, expectedClicks, outcomes] of [
+    ['during execution', 'menu', false, ['more'], ['unattempted', 'unattempted']],
+    ['while paused', 'delay', true, [], ['unattempted', 'unattempted']],
+    ['after dispatch', 'outcome', false, ['more', 'menu', 'confirm'], ['unknown', 'unattempted']]
+  ]) {
+    await test('a time-zone change ' + label + ' prevents further gestures', () => {
+      f.addRow(f.first);
+      f.addRow(f.second);
+      f.behavior.confirm = () => {};
+      review(phase === 'delay' ? f.settings : dated);
+      confirm();
+      while (run.state.phase !== phase && run.state.mode === 'running') clock.step();
+      equal([run.state.phase, clicks()], [phase, expectedClicks]);
+      if (pauseFirst) run.pause();
+      inChangedTimeZone(() => {
+        if (pauseFirst) run.resume();
+        else clock.step();
+        clock.fireCancelled();
+        clock.drain();
+        equal([run.state.mode, run.state.reason, run.state.outcomes, clicks()],
+          ['stopped', timeZoneError, outcomes, expectedClicks]);
+      });
+      run.resume();
+      clock.drain();
+      equal(clicks(), expectedClicks);
+    });
+  }
+
+  for (const hours of [0, 23]) {
+    await test('a changed date boundary expires the review even with the same time-zone name · ' + hours, () => {
+      f.addRow(f.first);
+      review(dated);
+      const original = Date.prototype.setHours;
+      Date.prototype.setHours = function (...args) {
+        const result = original.apply(this, args);
+        return args[0] === hours ? this.setTime(result + 3600000) : result;
+      };
+      try {
+        equal(run.confirm(true, true, 'DELETE'), false);
+        equal([run.state.mode, run.state.reason, run.state.outcomes, clicks()],
+          ['stopped', timeZoneError, ['unattempted'], []]);
+      } finally {
+        Date.prototype.setHours = original;
+      }
+    });
+  }
+
   return results;
 })()
