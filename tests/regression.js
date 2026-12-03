@@ -2627,5 +2627,283 @@
     equal([saved(f.first), saved(f.second)], [[false, ['wave/normal']], [false, []]]);
   });
 
+  const permission = () => f.scene.querySelector('[aria-label="Effective Manage Messages"]');
+  const control = id => document.getElementById(id);
+  const moderatorSettings = (selectedAuthors = [], extra = {}) => ({
+    ...f.settings, moderator: true, selectedAuthors, ...extra
+  });
+  const moderatorConfirm = () => run.confirm(true, true, 'DELETE', true, 'MODERATOR DELETE');
+
+  for (const kind of ['one-to-one', 'group-dm', 'server-announcement', 'public-thread',
+    'private-thread', 'forum-post', 'voice-chat', 'unknown']) {
+    await test('moderator unavailable in ' + kind, () => {
+      f.reset(kind, true);
+      f.addRow(f.first, f.peer);
+      equal(review(moderatorSettings([f.peer])), null);
+      equal([control('moderator').disabled, control('moderator').checked, f.ledger], [true, false, []]);
+    });
+  }
+
+  for (const [label, change] of [
+    ['missing', el => el.remove()],
+    ['ambiguous', el => el.after(el.cloneNode(true))],
+    ['wrong operator', el => { el.dataset.account = f.peer; }],
+    ['wrong channel', el => { el.dataset.channel = otherChannel; }],
+    ['wrong server', el => { el.dataset.server = otherServer; }],
+    ['hidden', el => { el.hidden = true; }],
+    ['denied override', el => { el.dataset.effective = 'denied'; }],
+    ['conflicting visible text', el => { el.textContent = 'Manage Messages denied'; }]
+  ]) {
+    await test('moderator authority ' + label + ' with privileged controls', () => {
+      f.reset('server-text', true);
+      f.addRow(f.first, f.peer);
+      change(permission());
+      equal(review(moderatorSettings([f.peer])), null);
+      equal([control('moderator').disabled, f.ledger, saved(f.first)], [true, [], [false, []]]);
+    });
+  }
+
+  for (const [label, change] of [
+    ['missing account link', row => row.querySelector('[aria-label="Author"]').removeAttribute('href')],
+    ['missing author', row => row.querySelector('[aria-label="Author"]').remove()],
+    ['conflicting channel', row => { row.dataset.channel = otherChannel; }],
+    ['missing message and author identity', row => {
+      delete row.dataset.message;
+      row.querySelector('[aria-label="Author"]').removeAttribute('href');
+    }],
+    ['missing row identity', row => { delete row.dataset.author; }],
+    ['conflicting account IDs', row => { row.dataset.author = f.operator; }],
+    ['two profiles', row => {
+      const author = row.querySelector('[aria-label="Author"]');
+      const copy = author.cloneNode(true);
+      copy.href = '/users/' + f.member;
+      author.after(copy);
+    }],
+    ['duplicated message ID', row => row.after(row.cloneNode(true))]
+  ]) {
+    await test('moderator unresolved matching row · ' + label, () => {
+      f.reset('server-text', true);
+      f.addRow(f.first, f.member);
+      change(f.addRow(f.second, f.peer));
+      review(moderatorSettings([f.member]));
+      equal(run.moderator.unresolved, true);
+      equal(moderatorConfirm(), false);
+      states('review', 'pending');
+      equal([scopedTargets(), f.ledger], [[serverTarget(f.first, f.member, 'River', 'message')], []]);
+    });
+  }
+
+  for (const selection of [[f.peer], [f.member, f.peer]]) {
+    await test('moderator exact selection · ' + selection.join(' '), () => {
+      f.reset('server-text', true);
+      const name = ' River ';
+      f.addRow(f.first, f.peer, name);
+      f.addRow(f.second, f.peer, name);
+      const other = f.addRow(third, f.member, name);
+      f.addReaction(other, 'star');
+      f.addReaction(other, 'heart').dataset.account = f.member;
+      f.addRow(fourth, f.peer, 'River');
+      f.addRow('300000000000005', f.peer, ' river ');
+      f.addRow('300000000000006', f.peer, name, '2026-03-09T12:00:00Z');
+      const selected = [...selection];
+      review(moderatorSettings(selected, { displayName: name, rangeMode: 'date',
+        fromDate: '2026-03-08', toDate: '2026-03-08' }));
+      selected.length = 0;
+      equal(run.moderator, {
+        permission: { server: f.server, channel: f.channel, operator: f.operator, name: 'Manage Messages', effective: 'granted' },
+        authors: [{ id: f.peer, count: 2 }, { id: f.member, count: 1 }], selectedAuthors: selection, unresolved: false
+      });
+      equal([run.moderator, run.moderator.permission, run.moderator.authors, ...run.moderator.authors,
+        run.moderator.selectedAuthors, run.targets, ...run.targets].every(Object.isFrozen), true);
+      const both = selection.includes(f.member);
+      equal(scopedTargets(), [serverTarget(f.first, f.peer, name, 'message'), serverTarget(f.second, f.peer, name, 'message'),
+        both ? serverTarget(third, f.member, name, 'message') : serverTarget(third, f.member, name, 'reaction', 'star', 'normal')]);
+      equal(moderatorConfirm(), true);
+      clock.drain();
+      states('complete', 'confirmed', 'confirmed', 'confirmed');
+      equal(f.ledger, [...deletionLedger(f.first), ...deletionLedger(f.second),
+        ...(both ? deletionLedger(third) : [['reaction', third, 'star', 'normal']])]);
+      equal([saved(third), saved(fourth)], [[both, both ? ['star/normal', 'heart/normal'] : ['heart/normal']], [false, []]]);
+      equal(control('moderator').checked, false);
+    });
+  }
+
+  await test('moderator opt-in and selection never carry into a new normal run', () => {
+    f.reset('server-text', true);
+    f.addRow(f.first, f.peer);
+    const mismatch = f.addRow(f.second, f.operator, 'River ');
+    f.addReaction(mismatch);
+    review(moderatorSettings([f.peer]));
+    review();
+    equal([control('moderator').checked, run.moderator], [false, false]);
+    equal(scopedTargets(), [serverTarget(f.second, f.operator, 'River ', 'reaction', 'wave', 'normal')]);
+    confirm();
+    clock.drain();
+    states('complete', 'confirmed');
+    equal([f.ledger, saved(f.first)], [[['reaction', f.second, 'wave', 'normal']], [false, []]]);
+  });
+
+  await test('moderator requires explicit identified authors and every confirmation', () => {
+    f.reset('server-text', true);
+    f.addRow(f.first, f.peer);
+    f.addReaction(f.addRow(f.second, f.member, 'Other'));
+    review(moderatorSettings());
+    equal(moderatorConfirm(), false);
+    equal(review(moderatorSettings([f.operator])), null);
+    review(moderatorSettings([f.peer]));
+    for (const args of [
+      [true, true, 'DELETE'], [true, true, 'DELETE', false, 'MODERATOR DELETE'],
+      [true, true, 'DELETE', true, 'moderator delete'], [true, true, 'DELETE', true, 'MODERATOR DELETE '],
+      [false, true, 'DELETE', true, 'MODERATOR DELETE'], [true, false, 'DELETE', true, 'MODERATOR DELETE'],
+      [true, true, 'delete', true, 'MODERATOR DELETE']
+    ]) equal(run.confirm(...args), false);
+    states('review', 'pending', 'pending');
+    equal(f.ledger, []);
+  });
+
+  const phaseClicks = { review: 0, delay: 0, hover: 0, menu: 1, dialog: 2, outcome: 3 };
+  for (const phase of Object.keys(phaseClicks)) {
+    for (const [reason, mutate] of [
+      ['mode changed', () => {
+        control('moderator').checked = false;
+        control('moderator').dispatchEvent(new Event('input', { bubbles: true }));
+      }],
+      ['author selection changed', () => {
+        const author = control('authors').querySelector('input:checked');
+        author.checked = false;
+        author.dispatchEvent(new Event('input', { bubbles: true }));
+      }],
+      ['effective permission lost and restored', () => {
+        permission().dataset.effective = 'denied';
+        permission().dataset.effective = 'granted';
+      }],
+      ['conflicting author restored', () => {
+        const row = f.historyList().lastElementChild;
+        row.dataset.author = f.operator;
+        row.dataset.author = f.peer;
+      }]
+    ]) {
+      await test('moderator ' + phase + ' · ' + reason, async () => {
+        f.reset('server-text', true);
+        f.addRow(f.first, f.peer);
+        f.addRow(f.second, f.peer);
+        f.behavior.confirm = () => {};
+        review(moderatorSettings([f.peer]));
+        if (phase !== 'review') {
+          equal(moderatorConfirm(), true);
+          while (run.state.phase !== phase) clock.step();
+        }
+        mutate();
+        await Promise.resolve();
+        clock.drain();
+        clock.fireCancelled();
+        equal(moderatorConfirm(), false);
+        run.resume();
+        run.skip();
+        states('stopped', phase === 'outcome' ? 'unknown' : 'pending', 'pending');
+        equal(scopedTargets(), [serverTarget(f.first, f.peer, 'River', 'message'), serverTarget(f.second, f.peer, 'River', 'message')]);
+        equal(f.ledger, deletionLedger(f.first).slice(0, phaseClicks[phase]));
+        equal([saved(f.first), saved(f.second)], [[false, []], [false, []]]);
+      });
+    }
+  }
+
+  for (const [label, mutate] of [
+    ['navigation', () => history.replaceState(null, '', '#/channels/' + f.server + '/' + otherChannel)],
+    ['transient competing operator', () => {
+      const account = f.scene.querySelector('[aria-label="Current account"]');
+      const duplicate = account.cloneNode(true);
+      account.after(duplicate);
+      duplicate.remove();
+    }],
+    ['transient competing history', () => {
+      const duplicate = f.historyList().cloneNode(true);
+      f.historyList().after(duplicate);
+      duplicate.remove();
+    }],
+    ['late matching author', () => f.addRow(third, f.member)],
+    ['recycled target', () => {
+      const row = f.historyList().firstElementChild;
+      row.replaceWith(row.cloneNode(true));
+    }],
+    ['sent time changed', () => { f.historyList().querySelector('time').dateTime = '2026-03-09T12:00:00Z'; }],
+    ['name changed', () => { f.historyList().querySelector('[aria-label="Author"]').textContent = 'river'; }],
+    ['silent mode edit', () => { control('moderator').checked = false; }],
+    ['silent author edit', () => { control('authors').querySelector('input').checked = false; }]
+  ]) {
+    await test('moderator frozen review expires · ' + label, () => {
+      f.reset('server-text', true);
+      f.addRow(f.first, f.peer);
+      review(moderatorSettings([f.peer]));
+      equal(moderatorConfirm(), true);
+      mutate();
+      clock.drain();
+      states('stopped', 'pending');
+      equal(scopedTargets(), [serverTarget(f.first, f.peer, 'River', 'message')]);
+      equal([f.ledger, saved(f.first)], [[], [false, []]]);
+    });
+  }
+
+  await test('moderator rejects a wrong-author confirmation control', () => {
+    f.reset('server-text', true);
+    f.addRow(f.first, f.peer);
+    review(moderatorSettings([f.peer]));
+    equal(moderatorConfirm(), true);
+    while (run.state.phase !== 'dialog') clock.step();
+    f.scene.querySelector('[aria-label="Confirm delete message"]').dataset.author = f.member;
+    clock.drain();
+    states('stopped', 'failed');
+    equal([f.ledger, saved(f.first)], [deletionLedger(f.first).slice(0, 2), [false, []]]);
+  });
+
+  await test('moderator unverified disappearance prevents a second dispatch', () => {
+    f.reset('server-text', true);
+    f.addRow(f.first, f.peer);
+    f.addRow(f.second, f.member);
+    f.behavior.confirm = (_, row) => row.remove();
+    review(moderatorSettings([f.peer, f.member]));
+    equal(moderatorConfirm(), true);
+    clock.drain();
+    run.resume();
+    run.skip();
+    states('stopped', 'unknown', 'pending');
+    equal([f.ledger, saved(f.first), saved(f.second)], [deletionLedger(f.first), [false, []], [false, []]]);
+  });
+
+  for (const phase of ['delay', 'outcome']) {
+    await test('moderator own reaction · revoked while paused in ' + phase, async () => {
+      f.reset('server-text', true);
+      const retained = f.addRow(f.first, f.peer, 'Other');
+      f.addReaction(retained);
+      f.addReaction(retained, 'heart').dataset.account = f.peer;
+      f.addRow(f.second, f.member);
+      f.behavior.reaction = () => {};
+      review(moderatorSettings([f.member]));
+      equal(scopedTargets(), [serverTarget(f.first, f.peer, 'Other', 'reaction', 'wave', 'normal'),
+        serverTarget(f.second, f.member, 'River', 'message')]);
+      equal(moderatorConfirm(), true);
+      if (phase === 'outcome') clock.step();
+      run.pause();
+      permission().dataset.effective = 'denied';
+      await Promise.resolve();
+      run.resume();
+      run.skip();
+      clock.fireCancelled();
+      states('stopped', phase === 'outcome' ? 'unknown' : 'pending', 'pending');
+      equal(f.ledger, phase === 'outcome' ? [['reaction', f.first, 'wave', 'normal']] : []);
+      equal([saved(f.first), saved(f.second)], [[false, ['wave/normal', 'heart/normal']], [false, []]]);
+    });
+  }
+
+  await test('normal server deletion rejects an author link conflicting with the row identity', () => {
+    f.reset('server-text', true);
+    const row = f.addRow(f.first, f.peer);
+    row.querySelector('[aria-label="Author"]').href = '/users/' + f.operator;
+    review();
+    equal(scopedTargets(), []);
+    equal(run.confirm(true, true, 'DELETE'), false);
+    equal([f.ledger, saved(f.first)], [[], [false, []]]);
+  });
+
   return results;
 })()

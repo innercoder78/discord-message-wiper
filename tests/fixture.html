@@ -14,7 +14,12 @@
     <header><h2>Discord Message Wiper</h2><h3>Offline review</h3></header>
     <section>
       <label>Exact display name <input id="name" value="River"></label>
-      <label><input id="messages" type="checkbox" checked> Delete my messages</label>
+      <label><input type="checkbox" id="moderator" disabled> Server / Channel Moderator Mode</label>
+      <div id="moderator-options" hidden>
+        <p class="warning">Enabling this option may permanently delete messages from multiple users if they share the same Display Name.</p>
+        <fieldset><legend>Select each intended author</legend><div id="authors"></div></fieldset>
+      </div>
+      <label><input id="messages" type="checkbox" checked> <span id="message-label">Delete my messages</span></label>
       <label><input id="reactions" type="checkbox" checked> Undo my standalone reactions</label>
       <label><input id="all" type="checkbox" checked> Everything currently loaded</label>
       <label>From <input type="date" id="from"></label>
@@ -26,6 +31,10 @@
       <label><input type="checkbox" id="irreversible"> I understand this cannot be undone.</label>
       <label><input type="checkbox" id="selected-conversation"> <span id="conversation-ack">I confirm this is a one-on-one DM.</span></label>
       <label>Type DELETE to confirm <input id="typed" autocomplete="off"></label>
+      <div id="moderator-confirmation" hidden>
+        <label><input type="checkbox" id="moderator-ack"> I acknowledge deletion for the selected authors in this channel.</label>
+        <label>Type MODERATOR DELETE to confirm <input id="moderator-typed" autocomplete="off"></label>
+      </div>
       <button id="confirm" disabled>Confirm fixture run</button>
     </section>
     <section>
