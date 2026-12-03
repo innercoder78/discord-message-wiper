@@ -11,7 +11,7 @@ const ConversationReview = (() => {
   function open(panel, settings, changed = () => {}, clock = window) {
     active?.stop('Review replaced');
     const ctx = evidence.context(panel);
-    const filter = evidence.filters(settings);
+    const filter = evidence.filters(settings, ctx?.kind);
     if (!ctx || !filter) return null;
 
     const targets = evidence.plan(ctx, filter);
@@ -19,6 +19,15 @@ const ConversationReview = (() => {
     const bindings = Object.values(ctx).filter(value => value instanceof Element);
     const serverRows = new Set(ctx.server ? targets.map(target => target.row) : []);
     const changedRows = new Set();
+    const forumChips = new Map();
+    if (ctx.kind === 'forum-post') {
+      for (const target of targets) {
+        if (target.kind !== 'reaction') continue;
+        if (!forumChips.has(target.row)) forumChips.set(target.row, []);
+        forumChips.get(target.row).push(target);
+      }
+    }
+    const changedChips = new Set();
     let mode = 'review';
     let phase = 'delay';
     let reason = '';
@@ -49,8 +58,9 @@ const ConversationReview = (() => {
       conversation: Object.freeze({
         kind: ctx.kind, server: ctx.server, channel: ctx.channel, peer: ctx.peerId, operator: ctx.operatorId,
         ...(ctx.roster && { title: ctx.title, members: Object.freeze(ctx.membership.split(' ')) }),
-        ...(ctx.parent && { parent: ctx.parent, parentKind: ctx.parentKind, layout: ctx.layout,
-          title: ctx.title, membership: ctx.membership })
+        ...(ctx.parent && { parent: ctx.parent, parentKind: ctx.parentKind, layout: ctx.layout, title: ctx.title }),
+        ...(ctx.membership && ctx.parent && { membership: ctx.membership }),
+        ...(ctx.starterId && { starter: ctx.starterId })
       }),
       targets, confirm, pause, resume, skip, stop,
       get state() {
@@ -70,7 +80,7 @@ const ConversationReview = (() => {
       const mutations = [...records, ...changes.takeRecords()];
       const lostBinding = mutations.some(record => {
         if (ctx.roster?.contains(record.target) || ctx.groupName?.contains(record.target) ||
-            (ctx.parent && evidence.threadContextChanged(ctx, record))) return true;
+            (ctx.parent && evidence.childContextChanged(ctx, record))) return true;
         if (record.type === 'attributes') return bindings.some(el => record.target.contains(el));
         return Array.from(record.removedNodes).some(node => bindings.some(el => node.contains(el)));
       });
@@ -80,13 +90,14 @@ const ConversationReview = (() => {
       }
       for (const record of mutations) {
         if (serverRows.has(record.target) && evidence.sourceChanged(record)) changedRows.add(record.target);
-        if (ctx.parent) trackThreadRows(record);
+        if (ctx.parent) trackChildRows(record);
       }
-      if (phase === 'menu' || phase === 'dialog') trackSurface(mutations);
+      if (phase === 'menu' || phase === 'dialog') trackSurface(mutations, surfaceId);
+      if (phase === 'outcome' && ctx.kind === 'forum-post') trackSurface(mutations, receiptId);
       return true;
     }
 
-    function trackThreadRows(record) {
+    function trackChildRows(record) {
       if (record.type === 'childList') {
         for (const row of record.addedNodes) {
           if (serverRows.has(row)) changedRows.add(row);
@@ -101,11 +112,14 @@ const ConversationReview = (() => {
       }
       const element = record.target.nodeType === Node.ELEMENT_NODE ? record.target : record.target.parentElement;
       const row = element?.closest('li');
-      if (serverRows.has(row) && evidence.threadRowChanged(record, row)) changedRows.add(row);
+      if (serverRows.has(row) && evidence.childRowChanged(record, row, ctx.kind)) changedRows.add(row);
+      for (const target of forumChips.get(row) ?? []) {
+        if (evidence.replyReactionChanged(record, target)) changedChips.add(target.control);
+      }
     }
 
-    function trackSurface(mutations) {
-      const selector = '#' + CSS.escape(surfaceId);
+    function trackSurface(mutations, expectedId) {
+      const selector = '#' + CSS.escape(expectedId);
       for (const mutation of mutations) {
         if (ctx.parent && boundSurface && mutation.type === 'attributes' && mutation.target === boundSurface) {
           surfaceChanged = true;
@@ -240,6 +254,10 @@ const ConversationReview = (() => {
       if (!receiptId || usedLinks.has(receiptId)) return stall('Missing fresh outcome binding');
       usedLinks.add(receiptId);
       priorReceipts = new Set(ctx.feedback.children);
+      if (ctx.kind === 'forum-post') {
+        boundSurface = null;
+        surfaceChanged = false;
+      }
       dispatched = true;
       phase = 'outcome';
       polls = 0;
@@ -248,6 +266,7 @@ const ConversationReview = (() => {
     }
 
     function observeOutcome(target, row) {
+      if (ctx.kind === 'forum-post' && surfaceChanged) return stall('Expected outcome evidence changed');
       const result = evidence.receipt(ctx, receiptId, target, priorReceipts);
       if (result === 'refused') {
         if (!row || (target.kind === 'reaction' && !evidence.reaction(row, target, true))) {
@@ -275,6 +294,7 @@ const ConversationReview = (() => {
       if (changedRows.has(target.row)) {
         return stall(ctx.parent ? 'Reviewed row evidence changed' : 'Reviewed source or publication evidence changed');
       }
+      if (changedChips.has(target.control)) return stall('Reviewed reply reaction evidence changed');
       const row = evidence.resolve(ctx, target, filter);
       if (phase === 'outcome') return observeOutcome(target, row);
       if (!row) return stall('Reviewed row unavailable or changed');

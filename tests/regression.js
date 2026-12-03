@@ -1782,5 +1782,450 @@
     equal([row.isConnected, f.records.get(f.first).deleted], [false, false]);
   });
 
+  const forumKind = 'forum-post';
+  const postPane = () => f.historyList().parentElement;
+  const postAccess = () => f.scene.querySelector('[aria-label="Post access"]');
+  const postStarter = () => f.scene.querySelector('[aria-label="Post starter"]');
+  const forumParent = () => f.scene.querySelector('[aria-label="Forum parent"]');
+  const siblingPost = '200000000000022';
+
+  function postTarget(...args) {
+    const [server, , ...values] = serverTarget(...args);
+    return [forumKind, server, f.channel, f.postId, ...values];
+  }
+
+  function postClick(action, message = f.first, ...details) {
+    return [action, f.server, f.channel, f.postId, f.operator, message, ...details];
+  }
+
+  const postDeletion = ['more', 'menu', 'confirm'].map(action => postClick(action));
+  const postMessage = postTarget(f.first, f.operator, 'River', 'message');
+  const postReaction = postTarget(f.first, f.peer, 'River', 'reaction', 'wave', 'normal');
+
+  function saved(message) {
+    const { deleted, reactions } = f.records.get(message);
+    return [deleted, [...reactions]];
+  }
+
+  for (const layout of ['forum-list', 'forum-gallery']) {
+    for (const manageMessages of [false, true]) {
+      await test(`${layout} identifies one post among matching cards with Manage Messages ${manageMessages}`, () => {
+        f.reset(forumKind, manageMessages, { layout, postRoute: layout === 'forum-gallery' });
+        f.addReaction(f.addRow(f.first));
+        const retained = f.addRow(f.second, f.peer);
+        f.addReaction(retained);
+        f.addReaction(retained, 'heart').dataset.operationScope = 'forum-card';
+        f.addReaction(retained, 'star').dataset.account = f.peer;
+        f.addRow(third, f.operator, 'river');
+        f.addRow(fourth, f.operator, 'River ');
+        const cards = f.scene.querySelector('[aria-label="Forum posts"]');
+        for (const [offset, post] of [f.postId, siblingPost].entries()) {
+          const card = document.createElement('article');
+          card.dataset.pane = 'post-card';
+          card.innerHTML = '<h2></h2><ol aria-label="Post replies"></ol>';
+          card.querySelector('h2').textContent = f.postTitle;
+          const previewId = String(300000000000030 + offset);
+          const preview = f.addRow(previewId);
+          f.addReaction(preview);
+          preview.dataset.channel = post;
+          card.querySelector('ol').append(preview);
+          cards.append(card);
+        }
+        const copied = f.addRow('300000000000032');
+        copied.dataset.postRole = 'preview';
+        f.addReaction(copied);
+        const headerRow = f.addRow('300000000000033');
+        f.addReaction(headerRow);
+        postPane().querySelector('header').append(headerRow);
+        const siblingReply = f.addRow('300000000000034');
+        siblingReply.dataset.channel = siblingPost;
+        f.addReaction(siblingReply);
+        const selected = review();
+        equal(selected.conversation, { kind: forumKind, server: f.server, channel: f.postId, operator: f.operator,
+          parent: f.channel, parentKind: 'forum', layout, title: f.postTitle, starter: f.starterId });
+        const reviewed = [postMessage, postTarget(f.second, f.peer, 'River', 'reaction', 'wave', 'normal')];
+        equal(threadTargets(), reviewed);
+        confirm();
+        clock.drain();
+        equal(threadTargets(), reviewed);
+        states('complete', 'confirmed', 'confirmed');
+        equal(f.ledger, [...postDeletion, postClick('reaction', f.second, 'wave', 'normal')]);
+        equal([...f.records.keys()].map(saved), [
+          [true, ['wave/normal']], [false, ['heart/normal', 'star/normal']], [false, []], [false, []],
+          ...Array.from({ length: 5 }, () => [false, ['wave/normal']])
+        ]);
+      });
+    }
+  }
+
+  for (const [label, mutate] of [
+    ['missing parent link', () => forumParent().remove()],
+    ['parent kind', () => { forumParent().dataset.kind = 'server-text'; }],
+    ['parent permalink', () => { forumParent().href = '/channels/' + f.server + '/' + otherChannel; }],
+    ['listing identity', () => { postPane().parentElement.dataset.channel = otherChannel; }],
+    ['selected server', () => { f.scene.querySelector('[aria-label="Selected server"]').href = '/servers/' + otherServer; }],
+    ['operator identity', () => f.scene.querySelector('[aria-label="Current account"]').removeAttribute('href')],
+    ['unrelated route', () => history.replaceState(null, '', '#/channels/' + f.server + '/' + otherChannel)],
+    ['selected post permalink', () => { selectedLink().href = '/channels/' + f.server + '/' + siblingPost; }],
+    ['selected post parent', () => { selectedLink().dataset.parent = otherChannel; }],
+    ['post header identity', () => { postPane().querySelector('header').dataset.channel = siblingPost; }],
+    ['reply history parent', () => { f.historyList().dataset.parent = otherChannel; }],
+    ['second open post', () => {
+      const sibling = postPane().cloneNode(true);
+      sibling.dataset.channel = siblingPost;
+      postPane().after(sibling);
+    }],
+    ['second reply list', () => f.historyList().after(f.historyList().cloneNode(true))],
+    ['action layer post', () => { f.scene.querySelector('[aria-label="Message actions layer"]').dataset.channel = siblingPost; }],
+    ['result area parent', () => { f.scene.querySelector('[aria-label="Action results"]').dataset.parent = otherChannel; }],
+    ['access account', () => { postAccess().dataset.account = f.peer; }],
+    ['denied access', () => { postAccess().dataset.access = 'denied'; }],
+    ['unknown permission', () => delete postAccess().dataset.permission],
+    ['closed post', () => { postAccess().dataset.open = 'false'; }],
+    ['locked post', () => { postAccess().dataset.locked = 'true'; }],
+    ['archived post', () => { postAccess().dataset.archived = 'true'; }],
+    ['unknown lock state', () => delete postAccess().dataset.locked],
+    ['unknown archive state', () => delete postAccess().dataset.archived],
+    ['missing starter proof', () => postStarter().remove()],
+    ['starter permalink without matching identity', () => { postStarter().dataset.message = f.first; }],
+    ['starter from a sibling post', () => { postStarter().dataset.channel = siblingPost; }]
+  ]) {
+    await test('forum review rejects ' + label, () => {
+      f.reset(forumKind);
+      f.addReaction(f.addRow(f.first));
+      mutate();
+      equal(review(), null);
+      equal(f.ledger, []);
+      equal(saved(f.first), [false, ['wave/normal']]);
+    });
+  }
+
+  for (const operation of ['message', 'reaction']) {
+    const react = operation === 'reaction';
+    const author = react ? f.peer : f.operator;
+    const reviewed = [react ? postReaction : postMessage];
+    await test('forum ' + operation + ' excludes both starter IDs despite ordinary reply markers', () => {
+      f.reset(forumKind, true);
+      for (const starter of [f.postId, f.starterId]) f.addReaction(f.addRow(starter, author));
+      const row = f.addRow(f.first, author);
+      if (react) f.addReaction(row);
+      review();
+      equal(threadTargets(), reviewed);
+      confirm();
+      clock.drain();
+      states('complete', 'confirmed');
+      equal(f.ledger, react ? [postClick('reaction', f.first, 'wave', 'normal')] : postDeletion);
+      equal([saved(f.postId), saved(f.starterId), saved(f.first)],
+        [[false, ['wave/normal']], [false, ['wave/normal']], [!react, []]]);
+    });
+
+    for (const starter of [f.postId, f.starterId]) {
+      await test('forum ' + operation + ' refuses a reviewed row recycled to starter ' + starter, () => {
+        f.reset(forumKind);
+        const row = stage('delay', operation);
+        row.dataset.message = starter;
+        row.querySelector('[aria-label="Message link"]').href = f.path + '/' + starter;
+        const ctx = ConversationEvidence.context(f.panel);
+        const filters = ConversationEvidence.filters(f.settings);
+        equal(ConversationEvidence.resolve(ctx, { ...run.targets[0], message: starter }, filters), null);
+        clock.drain();
+        states('stalled', 'failed');
+        equal(threadTargets(), reviewed);
+        equal(f.ledger, []);
+        equal(saved(f.first), [false, react ? ['wave/normal'] : []]);
+      });
+    }
+  }
+
+  for (const [phase, label, clicksBefore] of [
+    ['hover', 'More actions', 0], ['menu', 'Delete message', 1], ['dialog', 'Confirm delete message', 2]
+  ]) {
+    for (const [key, value] of [
+      ['action', 'delete-post'], ['action', 'archive-post'], ['operationScope', 'forum-card'],
+      ['parent', otherChannel], ['channel', siblingPost]
+    ]) {
+      await test('forum ' + phase + ' refuses a control with ' + key + '=' + value, () => {
+        f.reset(forumKind, true);
+        stage(phase);
+        const control = f.scene.querySelector('button[aria-label="' + label + '"]');
+        control.dataset[key] = value;
+        if (key === 'action') control.onclick = () => f.ledger.push(postClick(value, f.postId));
+        clock.drain();
+        states('stalled', 'failed');
+        equal(threadTargets(), [postMessage]);
+        equal(f.ledger, postDeletion.slice(0, clicksBefore));
+        equal(saved(f.first), [false, []]);
+      });
+    }
+  }
+
+  for (const [role, phase, clicksBefore] of [['menu', 'menu', 1], ['dialog', 'dialog', 2], ['status', 'outcome', 3]]) {
+    for (const [key, value] of [['parent', otherChannel], ['channel', siblingPost], ['operationScope', 'forum-card']]) {
+      await test('forum ' + role + ' ignores ' + key + '=' + value + ' with otherwise matching reply identity', () => {
+        f.reset(forumKind);
+        f.addRow(f.second);
+        const row = f.addRow(f.first);
+        f.historyList().prepend(row);
+        review();
+        confirm();
+        while (run.state.phase !== phase && run.state.mode === 'running') clock.step();
+        equal([run.state.mode, run.state.phase], ['running', phase]);
+        f.scene.querySelector('[role="' + role + '"]').dataset[key] = value;
+        clock.drain();
+        if (phase === 'outcome') {
+          run.resume();
+          run.skip();
+        }
+        states('stalled', phase === 'outcome' ? 'unknown' : 'failed', 'pending');
+        equal(threadTargets(), [postMessage, postTarget(f.second, f.operator, 'River', 'message')]);
+        equal(f.ledger, postDeletion.slice(0, clicksBefore));
+        equal([saved(f.first), saved(f.second)], [[phase === 'outcome', []], [false, []]]);
+      });
+    }
+  }
+
+  for (const [label, mutate] of [
+    ['transient post change', result => { result.dataset.channel = siblingPost; result.dataset.channel = f.postId; }],
+    ['same-ID replacement', result => result.replaceWith(result.cloneNode(true))]
+  ]) {
+    await test('forum deletion keeps an uncertain outcome after a receipt ' + label, () => {
+      f.reset(forumKind);
+      stage('outcome');
+      mutate(f.scene.querySelector('[role="status"]'));
+      clock.drain();
+      run.resume();
+      run.skip();
+      states('stalled', 'unknown');
+      equal(threadTargets(), [postMessage]);
+      equal(f.ledger, postDeletion);
+      equal(saved(f.first), [true, []]);
+    });
+  }
+
+  for (const [key, invalid] of [['open', 'false'], ['access', 'denied'], ['permission', 'denied'], ['locked', 'true'], ['archived', 'true']]) {
+    for (const [phase, clicksBefore] of [['review', 0], ['dialog', 2], ['outcome', 3]]) {
+      await test('forum invalidates ' + phase + ' after ' + key + (phase === 'review' ? ' changes' : ' changes and returns'), () => {
+        f.reset(forumKind, false, { layout: 'forum-gallery' });
+        if (phase === 'review') {
+          f.addRow(f.first);
+          review();
+        } else stage(phase);
+        const original = postAccess().dataset[key];
+        postAccess().dataset[key] = invalid;
+        if (phase !== 'review') postAccess().dataset[key] = original;
+        if (phase === 'review') equal(run.confirm(true, true, 'DELETE'), false);
+        clock.drain();
+        clock.fireCancelled();
+        run.resume();
+        run.skip();
+        states('stopped', phase === 'outcome' ? 'unknown' : 'pending');
+        equal(threadTargets(), [postMessage]);
+        equal(f.ledger, postDeletion.slice(0, clicksBefore));
+        equal(saved(f.first), [phase === 'outcome', []]);
+      });
+    }
+  }
+
+  await test('forum list cannot review; opening a post requires a new review after each closure', () => {
+    f.reset(forumKind);
+    f.addRow(f.first);
+    const pane = postPane();
+    const listing = pane.parentElement;
+    const selected = selectedLink();
+    const parent = forumParent();
+    function showListing() {
+      pane.remove();
+      selected.removeAttribute('aria-current');
+      parent.setAttribute('aria-current', 'page');
+    }
+    function showPost() {
+      parent.removeAttribute('aria-current');
+      selected.setAttribute('aria-current', 'page');
+      listing.append(pane);
+    }
+    showListing();
+    equal(review(), null);
+    showPost();
+    review();
+    equal(threadTargets(), [postMessage]);
+    confirm();
+    showListing();
+    showPost();
+    clock.drain();
+    states('stopped', 'pending');
+    equal(f.ledger, []);
+    equal(saved(f.first), [false, []]);
+    review();
+    equal(threadTargets(), [postMessage]);
+    confirm();
+    clock.drain();
+    states('complete', 'confirmed');
+    equal(f.ledger, postDeletion);
+    equal(saved(f.first), [true, []]);
+  });
+
+  await test('forum navigation to an identically titled post invalidates a paused run on the same listing route', () => {
+    f.reset(forumKind, true, { layout: 'forum-gallery' });
+    stage('dialog');
+    run.pause();
+    const title = selectedLink().textContent;
+    const pane = postPane();
+    for (const element of [selectedLink(), pane, ...pane.querySelectorAll('[data-channel]'),
+      f.scene.querySelector('[aria-label="Message actions layer"]')]) element.dataset.channel = siblingPost;
+    selectedLink().href = '/channels/' + f.server + '/' + siblingPost;
+    for (const link of pane.querySelectorAll('a[aria-label="Post starter"], a[aria-label="Message link"]')) {
+      link.href = link.getAttribute('href').replace('/' + f.postId + '/', '/' + siblingPost + '/');
+    }
+    run.resume();
+    clock.fireCancelled();
+    clock.drain();
+    states('stopped', 'pending');
+    equal(threadTargets(), [postMessage]);
+    equal(f.ledger, postDeletion.slice(0, 2));
+    equal(saved(f.first), [false, []]);
+    equal(selectedLink().textContent, title);
+    review();
+    const siblingTarget = [forumKind, f.server, f.channel, siblingPost, ...postMessage.slice(4)];
+    equal(threadTargets(), [siblingTarget]);
+    equal(run.conversation.channel, siblingPost);
+    equal(run.conversation.title, title);
+
+    f.reset(forumKind, true, { layout: 'forum-gallery', post: siblingPost });
+    f.addRow(f.first);
+    review();
+    equal(threadTargets(), [siblingTarget]);
+    confirm();
+    clock.drain();
+    states('complete', 'confirmed');
+    equal(f.ledger, ['more', 'menu', 'confirm'].map(action => [action, f.server, f.channel, siblingPost, f.operator, f.first]));
+    equal(saved(f.first), [true, []]);
+  });
+
+  for (const [label, mutate] of [
+    ['competing post pane', () => {
+      const sibling = document.createElement('aside');
+      postPane().after(sibling);
+      sibling.dataset.pane = 'forum-post';
+      sibling.dataset.pane = 'post-preview';
+    }],
+    ['competing reply list', () => {
+      const list = f.historyList().cloneNode();
+      f.historyList().after(list);
+      list.remove();
+    }],
+    ['competing parent link', () => {
+      const link = document.createElement('a');
+      forumParent().after(link);
+      link.setAttribute('aria-label', 'Forum parent');
+      link.removeAttribute('aria-label');
+    }],
+    ['transient starter identity', () => { postStarter().dataset.message = f.first; postStarter().dataset.message = f.starterId; }],
+    ['transient parent route', () => {
+      const route = location.hash;
+      history.replaceState(null, '', '#/channels/' + f.server + '/' + otherChannel);
+      history.replaceState(null, '', route);
+    }]
+  ]) {
+    await test('forum stops a paused deletion on ' + label, () => {
+      f.reset(forumKind);
+      stage('dialog');
+      run.pause();
+      mutate();
+      run.resume();
+      clock.fireCancelled();
+      clock.drain();
+      states('stopped', 'pending');
+      equal(threadTargets(), [postMessage]);
+      equal(f.ledger, postDeletion.slice(0, 2));
+      equal(saved(f.first), [false, []]);
+    });
+  }
+
+  await test('forum review freezes inclusive local dates and excludes late replies and reactions', () => {
+    f.reset(forumKind);
+    const start = '2026-03-08T05:00:00.000Z';
+    const end = '2026-03-09T03:59:59.999Z';
+    f.addRow(third, f.operator, 'River', '2026-03-08T04:59:59.999Z');
+    f.addRow(f.first, f.operator, 'River', start);
+    const retained = f.addRow(f.second, f.peer, 'River', end);
+    f.addReaction(retained);
+    f.addReaction(retained, 'wave', 'super');
+    f.addReaction(f.addRow(fourth, f.peer, 'River', '2026-03-09T04:00:00.000Z'));
+    review({ ...f.settings, rangeMode: 'date', fromDate: '2026-03-08', toDate: '2026-03-08' });
+    const reviewed = [postTarget(f.first, f.operator, 'River', 'message', '', '', start),
+      postTarget(f.second, f.peer, 'River', 'reaction', 'wave', 'normal', end),
+      postTarget(f.second, f.peer, 'River', 'reaction', 'wave', 'super', end)];
+    equal(threadTargets(), reviewed);
+    const late = '300000000000040';
+    f.addRow(late, f.operator, 'River', start);
+    f.addReaction(retained, 'heart');
+    confirm();
+    clock.drain();
+    states('complete', 'confirmed', 'confirmed', 'confirmed');
+    equal(threadTargets(), reviewed);
+    equal(f.ledger, [...postDeletion, postClick('reaction', f.second, 'wave', 'normal'),
+      postClick('reaction', f.second, 'wave', 'super')]);
+    equal([f.first, f.second, third, fourth, late].map(saved),
+      [[true, []], [false, ['heart/normal']], [false, []], [false, ['wave/normal']], [false, []]]);
+  });
+
+  for (const [label, mutate] of [
+    ['replaced row with identical evidence', row => row.replaceWith(row.cloneNode(true))],
+    ['transient post role', row => { row.dataset.postRole = 'card'; row.dataset.postRole = 'reply'; }],
+    ['transient post ID', row => { row.dataset.channel = siblingPost; row.dataset.channel = f.postId; }]
+  ]) {
+    await test('forum refuses ' + label + ' before final message confirmation', () => {
+      f.reset(forumKind);
+      mutate(stage('dialog'));
+      clock.drain();
+      states('stalled', 'failed');
+      equal(threadTargets(), [postMessage]);
+      equal(f.ledger, postDeletion.slice(0, 2));
+      equal(saved(f.first), [false, []]);
+    });
+  }
+
+  for (const [key, invalid] of [['channel', siblingPost], ['parent', otherChannel], ['operationScope', 'forum-card']]) {
+    for (const phase of ['delay', 'outcome']) {
+      await test('forum reaction ' + phase + ' rejects a transient ' + key + ' conflict', () => {
+        f.reset(forumKind);
+        const chip = stage(phase, 'reaction').querySelector('[data-action="toggle-own-reaction"]');
+        const original = chip.dataset[key];
+        chip.dataset[key] = invalid;
+        chip.dataset[key] = original;
+        clock.drain();
+        states('stalled', phase === 'outcome' ? 'unknown' : 'failed');
+        if (phase === 'outcome') {
+          run.resume();
+          run.skip();
+        }
+        equal(threadTargets(), [postReaction]);
+        equal(f.ledger, phase === 'outcome' ? [postClick('reaction', f.first, 'wave', 'normal')] : []);
+        equal(saved(f.first), [false, phase === 'outcome' ? [] : ['wave/normal']]);
+      });
+    }
+  }
+
+  await test('forum stops after reaction dispatch and access loss without touching a second reply', () => {
+    f.reset(forumKind);
+    f.addReaction(f.addRow(f.first, f.peer));
+    f.addRow(f.second);
+    f.behavior.reaction = chip => {
+      postAccess().dataset.access = 'denied';
+      postAccess().dataset.access = 'granted';
+      chip.setAttribute('aria-pressed', 'false');
+    };
+    review();
+    confirm();
+    clock.drain();
+    clock.fireCancelled();
+    run.resume();
+    run.skip();
+    states('stopped', 'unknown', 'pending');
+    equal(threadTargets(), [postReaction, postTarget(f.second, f.operator, 'River', 'message')]);
+    equal(f.ledger, [postClick('reaction', f.first, 'wave', 'normal')]);
+    equal([saved(f.first), saved(f.second)], [[false, ['wave/normal']], [false, []]]);
+  });
+
   return results;
 })()

@@ -10,9 +10,11 @@ const ConversationEvidence = (() => {
   const serverKinds = ['server-text', 'server-announcement'];
   const threadKinds = ['public-thread', 'private-thread'];
   const threadPanes = 'main[data-pane="thread-full"], main > aside[data-pane="thread-side"]';
-  const selectedNav = 'a[aria-current="page"], a[aria-current="true"][aria-label="Selected server"], a[aria-label="Thread parent"]';
-  const threadHeaderParts = '[aria-label="Thread access"], [aria-label="Thread name"]';
+  const forumPane = 'main > aside[data-pane="forum-post"]';
+  const forumLayouts = ['forum-list', 'forum-gallery'];
+  const selectedNav = 'a[aria-current="page"], a[aria-current="true"][aria-label="Selected server"]';
   const historyList = 'ol[aria-label="Message history"]';
+  const replyList = 'ol[aria-label="Post replies"]';
   const resultsArea = 'section[aria-label="Action results"]';
   const rowEvidence = 'a[aria-label="Author"], a[aria-label="Message link"], time[aria-label="Sent"]';
 
@@ -44,7 +46,8 @@ const ConversationEvidence = (() => {
 
   function onTarget(element, target) {
     return inConversation(element, target) && element.dataset.message === target.message &&
-      element.dataset.account === target.operatorId;
+      element.dataset.account === target.operatorId &&
+      (target.conversationKind !== 'forum-post' || element.dataset.operationScope === 'forum-reply');
   }
 
   function selectedServer(server) {
@@ -52,58 +55,74 @@ const ConversationEvidence = (() => {
     return link?.dataset.kind === 'server' && link.getAttribute('href') === '/servers/' + server ? link : null;
   }
 
-  function threadEvidence(base, routeChannel) {
+  function childEvidence(base, routeChannel) {
     const { server, nav, kind, operatorId, layer } = base;
+    const forum = kind === 'forum-post';
     const channel = nav.dataset.channel;
-    const parentLink = one(document, 'nav a[aria-label="Thread parent"]');
+    const parentLink = one(document, forum ? 'nav a[aria-label="Forum parent"]' : 'nav a[aria-label="Thread parent"]');
     const parent = parentLink?.dataset.channel;
     const parentKind = parentLink?.dataset.kind;
     const serverLink = selectedServer(server);
-    const pane = one(document, threadPanes);
+    const pane = one(document, forum ? forumPane : threadPanes);
     if (!serverLink || !pane || !id.test(channel) || !id.test(parent) || channel === parent ||
-        !serverKinds.includes(parentKind)) return null;
+        !(forum ? parentKind === 'forum' : serverKinds.includes(parentKind))) return null;
 
-    const layout = pane.dataset.pane;
+    const layout = (forum ? pane.parentElement : pane).dataset.pane;
     const parentScope = { channel: parent, server };
-    const parentPane = layout === 'thread-side' ? pane.parentElement : null;
+    const parentPane = forum || layout === 'thread-side' ? pane.parentElement : null;
+    const parentLayout = forum ? forumLayouts.includes(layout) : parentPane?.dataset.pane === 'conversation';
     const channelPath = '/channels/' + server + '/' + channel;
     if (nav.getAttribute('href') !== channelPath || !inConversation(parentLink, parentScope) ||
         parentLink.getAttribute('href') !== '/channels/' + server + '/' + parent ||
-        routeChannel !== (parentPane ? parent : channel) ||
-        (parentPane && (parentPane.dataset.pane !== 'conversation' || parentPane.dataset.kind !== parentKind ||
-          !inConversation(parentPane, parentScope)))) return null;
+        !(routeChannel === (parentPane ? parent : channel) || (forum && routeChannel === channel)) ||
+        (parentPane && (!parentLayout || parentPane.dataset.kind !== parentKind || !inConversation(parentPane, parentScope)))) return null;
 
     const ctx = { ...base, channel, channelPath, parent, parentKind, layout, parentLink, pane, parentPane, serverLink };
     const header = one(pane, ':scope > header[data-kind]');
-    const root = one(pane, ':scope > ' + historyList);
+    const root = one(pane, ':scope > ' + (forum ? replyList : historyList));
     const feedback = one(pane, ':scope > ' + resultsArea);
     if (![nav, pane, header, root, layer, feedback].every(el =>
       el && el.dataset.kind === kind && inConversation(el, ctx))) return null;
 
-    const access = one(header, ':scope > [aria-label="Thread access"]');
-    const titleElement = one(header, ':scope > [aria-label="Thread name"]');
+    const access = one(header, forum ? ':scope > [aria-label="Post access"]' : ':scope > [aria-label="Thread access"]');
+    const titleElement = one(header, forum ? ':scope > [aria-label="Post name"]' : ':scope > [aria-label="Thread name"]');
     const title = titleElement?.textContent.trim();
     const membership = access?.dataset.membership;
     if (!title || !access || !inConversation(access, ctx) || access.dataset.account !== operatorId ||
         access.dataset.access !== 'granted' || access.dataset.permission !== 'granted' ||
         access.dataset.open !== 'true' || access.dataset.archived !== 'false' || access.dataset.locked !== 'false' ||
-        !(membership === 'member' || (kind === 'public-thread' && membership === 'nonmember'))) return null;
+        (!forum && !(membership === 'member' || (kind === 'public-thread' && membership === 'nonmember')))) return null;
 
-    return { ...ctx, header, root, feedback, access, titleElement, title, membership };
+    const bound = { ...ctx, header, root, feedback, access, titleElement, title };
+    if (!forum) return { ...bound, membership };
+
+    const starter = one(header, ':scope > a[aria-label="Post starter"]');
+    const starterId = starter?.dataset.message;
+    if (!starter || !id.test(starterId) || !inConversation(starter, ctx) ||
+        starter.getAttribute('href') !== channelPath + '/' + starterId) return null;
+    return { ...bound, starter, starterId };
   }
 
-  function threadContextChanged(ctx, record) {
+  function childContextChanged(ctx, record) {
     const { target, type, attributeName, oldValue } = record;
+    const forum = ctx.kind === 'forum-post';
+    const panes = forum ? forumPane : threadPanes;
+    const parentLabel = forum ? 'Forum parent' : 'Thread parent';
+    const navigation = selectedNav + ', a[aria-label="' + parentLabel + '"]';
+    const listLabel = forum ? 'Post replies' : 'Message history';
+    const headerLabels = forum ? ['Post access', 'Post name', 'Post starter'] : ['Thread access', 'Thread name'];
     if (ctx.titleElement.contains(target)) return true;
     if (type === 'attributes') {
       // The previous value can reveal a competing selection that already reverted.
       if (attributeName === 'aria-current' && target.matches('nav a')) {
-        return oldValue === 'page' || target.matches(selectedNav) ||
+        return oldValue === 'page' || target.matches(navigation) ||
           (oldValue === 'true' && target.getAttribute('aria-label') === 'Selected server');
       }
       if (attributeName === 'data-pane') {
-        return target.matches(threadPanes) || (oldValue === 'thread-full' && target.matches('main')) ||
-          (oldValue === 'thread-side' && target.matches('main > aside'));
+        return target.matches(panes) || (forum
+          ? oldValue === 'forum-post' && target.matches('aside')
+          : (oldValue === 'thread-full' && target.matches('main')) ||
+            (oldValue === 'thread-side' && target.matches('main > aside')));
       }
       if (attributeName === 'data-kind') {
         return target.parentElement === ctx.pane && target.matches('header') &&
@@ -113,21 +132,22 @@ const ConversationEvidence = (() => {
         const labels = [oldValue, target.getAttribute('aria-label')];
         return labels.includes('Message actions layer') ||
           (target.matches('a') && labels.includes('Current account')) ||
-          (target.matches('nav a') && (labels.includes('Thread parent') || labels.includes('Selected server'))) ||
-          (target.parentElement === ctx.pane && ((target.matches('ol') && labels.includes('Message history')) ||
+          (target.matches('nav a') && (labels.includes(parentLabel) || labels.includes('Selected server'))) ||
+          (target.parentElement === ctx.pane && ((target.matches('ol') && labels.includes(listLabel)) ||
             (target.matches('section') && labels.includes('Action results')))) ||
-          (target.parentElement === ctx.header && (labels.includes('Thread access') || labels.includes('Thread name')));
+          (target.parentElement === ctx.header && headerLabels.some(label => labels.includes(label)));
       }
       return false;
     }
     if (type !== 'childList') return false;
-    const globalSlots = threadPanes + ', a[aria-label="Current account"], [aria-label="Message actions layer"]';
+    const globalSlots = panes + ', a[aria-label="Current account"], [aria-label="Message actions layer"]';
+    const headerParts = headerLabels.map(label => '[aria-label="' + label + '"]').join(', ');
     return [...record.addedNodes, ...record.removedNodes].some(node => node.nodeType === Node.ELEMENT_NODE && (
       node.matches(globalSlots) || node.querySelector(globalSlots) ||
-      (target.matches?.('main') && node.matches('aside[data-pane="thread-side"]')) ||
-      (target.closest?.('nav') && node.matches(selectedNav)) || node.querySelector('nav :is(' + selectedNav + ')') ||
-      (target === ctx.pane && node.matches('header[data-kind], ' + historyList + ', ' + resultsArea)) ||
-      (target === ctx.header && node.matches(threadHeaderParts))
+      (target.matches?.('main') && node.matches(forum ? 'aside[data-pane="forum-post"]' : 'aside[data-pane="thread-side"]')) ||
+      (target.closest?.('nav') && node.matches(navigation)) || node.querySelector('nav :is(' + navigation + ')') ||
+      (target === ctx.pane && node.matches('header[data-kind], ' + (forum ? replyList : historyList) + ', ' + resultsArea)) ||
+      (target === ctx.header && node.matches(headerParts))
     ));
   }
 
@@ -163,7 +183,7 @@ const ConversationEvidence = (() => {
     const operatorId = profile(account);
     if (!layer || !operatorId) return null;
     const base = { server, kind, href: location.href, operatorId, nav, account, panel, layer };
-    if (server && threadKinds.includes(kind)) return threadEvidence(base, channel);
+    if (server && (kind === 'forum-post' || threadKinds.includes(kind))) return childEvidence(base, channel);
 
     const supportedKinds = server ? serverKinds : ['one-to-one', 'group-dm'];
     const header = one(document, 'main > header[data-kind]');
@@ -202,7 +222,7 @@ const ConversationEvidence = (() => {
       ? date.getTime() : NaN;
   }
 
-  function filters(settings) {
+  function filters(settings, kind) {
     if (!settings) return null;
     const { displayName, deleteMessages, undoReactions, rangeMode } = settings;
     if (typeof displayName !== 'string' || !displayName.trim() ||
@@ -211,23 +231,25 @@ const ConversationEvidence = (() => {
     const from = rangeMode === 'date' ? boundary(settings.fromDate, false) : -Infinity;
     const to = rangeMode === 'date' ? boundary(settings.toDate, true) : Infinity;
     if (!(from <= to)) return null;
-    return Object.freeze({ displayName: displayName.trim(), deleteMessages, undoReactions, from, to });
+    return Object.freeze({ displayName: kind === 'forum-post' ? displayName : displayName.trim(),
+      deleteMessages, undoReactions, from, to });
   }
 
   function readRow(ctx, row, filter) {
     const message = row?.dataset.message;
     if (!row || !id.test(message) || !visible(row) || row.parentElement !== ctx.root ||
         row.tagName !== 'LI' || row.dataset.kind !== 'ordinary' ||
-        (ctx.parent && (message === ctx.channel || !inConversation(row, ctx) || row.dataset.threadRole !== 'reply')) ||
+        (ctx.parent && (message === ctx.channel || message === ctx.starterId || !inConversation(row, ctx) ||
+          (ctx.kind === 'forum-post' ? row.dataset.postRole : row.dataset.threadRole) !== 'reply')) ||
         (ctx.server && (row.dataset.provenance !== 'local-source' || row.dataset.publication !== 'unpublished'))) return null;
     const permalink = one(row, ':scope > a[aria-label="Message link"]');
     const sender = one(row, ':scope > a[aria-label="Author"]');
     const sent = one(row, ':scope > time[aria-label="Sent"]');
     const author = profile(sender);
-    const name = sender?.textContent.trim();
+    const name = ctx.kind === 'forum-post' ? sender?.textContent : sender?.textContent.trim();
     const timestamp = sent?.dateTime;
     if (permalink?.getAttribute('href') !== ctx.channelPath + '/' + message ||
-        !author || (ctx.kind === 'one-to-one' && author !== ctx.operatorId && author !== ctx.peerId) || !name ||
+        !author || (ctx.kind === 'one-to-one' && author !== ctx.operatorId && author !== ctx.peerId) || !name?.trim() ||
         (ctx.kind === 'group-dm' && !ctx.membership.split(' ').includes(author)) ||
         !timestamp || !instant.test(timestamp) ||
         !Number.isFinite(boundary(timestamp.slice(0, 10), false))) return null;
@@ -294,10 +316,11 @@ const ConversationEvidence = (() => {
       record.oldValue !== record.target.getAttribute(record.attributeName);
   }
 
-  function threadRowChanged(record, row) {
+  function childRowChanged(record, row, kind) {
     if (record.target === row) {
       if (record.type === 'attributes') {
-        return ['data-message', 'data-kind', 'data-channel', 'data-parent', 'data-server', 'data-thread-role']
+        return ['data-message', 'data-kind', 'data-channel', 'data-parent', 'data-server',
+          kind === 'forum-post' ? 'data-post-role' : 'data-thread-role']
           .includes(record.attributeName);
       }
       return [...record.addedNodes, ...record.removedNodes].some(node => node.matches?.(rowEvidence));
@@ -305,6 +328,15 @@ const ConversationEvidence = (() => {
     return [...row.children].some(el => el.matches(rowEvidence) && el.contains(record.target)) ||
       (record.type === 'attributes' && record.target.parentElement === row &&
         record.attributeName === 'aria-label' && ['Author', 'Message link', 'Sent'].includes(record.oldValue));
+  }
+
+  function replyReactionChanged(record, { row, control }) {
+    if (record.type === 'attributes') {
+      if (record.target === control) return record.attributeName !== 'aria-pressed';
+      return row.contains(record.target) && record.target.contains(control) && record.target !== row;
+    }
+    return record.type === 'childList' && [...record.removedNodes, ...record.addedNodes].some(node =>
+      node !== row && row.contains(record.target) && node.contains(control));
   }
 
   function messageControl(ctx, scope, selector, action, target) {
@@ -344,6 +376,6 @@ const ConversationEvidence = (() => {
     return el.dataset.result;
   }
 
-  return { visible, enabled, context, filters, plan, resolve, sourceChanged, threadContextChanged, threadRowChanged,
-    messageControl, reaction, openSurfaces, popup, link, receipt };
+  return { visible, enabled, context, filters, plan, resolve, sourceChanged, childContextChanged, childRowChanged,
+    replyReactionChanged, messageControl, reaction, openSurfaces, popup, link, receipt };
 })();

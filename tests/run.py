@@ -134,6 +134,26 @@ def run():
             ] + [["reaction", *identities, "300000000000002", "wave", "normal"]]
             print(f"PASS  interactive {kind} thread review and parent/child confirmation")
 
+        page.evaluate("""() => {
+            fixture.reset('forum-post', true, { layout: 'forum-gallery', postRoute: true });
+            fixture.addRow(fixture.first);
+            fixture.addReaction(fixture.addRow(fixture.second, fixture.peer));
+        }""")
+        page.locator("#review").click()
+        assert "Fixture server 400000000000001 · parent forum 200000000000001 · post 200000000000021" in page.locator("#plan").inner_text()
+        page.get_by_label("I understand this cannot be undone.").check()
+        page.get_by_label("Type DELETE to confirm").fill("DELETE")
+        assert page.locator("#confirm").is_disabled()
+        page.get_by_label("I confirm this is the selected post and parent forum.").check()
+        page.locator("#confirm").click()
+        page.locator("#progress").filter(has_text="confirmed 2").wait_for(timeout=15000)
+        identities = ["400000000000001", "200000000000001", "200000000000021", "100000000000001"]
+        assert page.evaluate("fixture.ledger") == [
+            [action, *identities, "300000000000001"] for action in ("more", "menu", "confirm")
+        ] + [["reaction", *identities, "300000000000002", "wave", "normal"]]
+        assert page.evaluate("fixture.records.get(fixture.first).deleted && fixture.records.get(fixture.second).reactions.size === 0")
+        print("PASS  interactive forum post review and parent forum confirmation")
+
         results = page.evaluate((ROOT / "tests/regression.js").read_text())
         for label, error in results:
             print(("FAIL  " if error else "PASS  ") + label + ("\n" + error if error else ""))
@@ -163,6 +183,11 @@ def run():
                 for layout in ("thread-full", "thread-side")
                 for parent in ("server-text", "server-announcement")
             ]
+            fixtures += [
+                ("forum-post", {"layout": layout, "postRoute": post_route})
+                for layout in ("forum-list", "forum-gallery")
+                for post_route in (False, True)
+            ]
             for kind, options in fixtures:
                 assert page.evaluate("""([kind, options]) => {
                     fixture.reset(kind, true, options);
@@ -170,12 +195,12 @@ def run():
                     fixture.addReaction(fixture.addRow(fixture.second, fixture.peer));
                     return fixture.review() === null && window.clicks === 0 && fixture.ledger.length === 0;
                 }""", [kind, options])
-        print("PASS  zero automated clicks for all six conversation types on three intercepted production origins")
+        print("PASS  zero automated clicks for all seven conversation types on three intercepted production origins")
         ctx.close()
         browser.close()
     for error in errors:
         print("FAIL ", error)
-    print(f"{len(results) + 8} checks, {failures + len(errors)} failures")
+    print(f"{len(results) + 9} checks, {failures + len(errors)} failures")
     return 1 if failures or errors else 0
 
 
