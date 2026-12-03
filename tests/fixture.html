@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+  <title>Discord Message Wiper · offline fixture</title>
+  <link rel="stylesheet" href="../content/content.css">
+</head>
+<body>
+  <h1>One-on-one DM fixture</h1>
+  <p>Invented local records. Review covers loaded rows only.</p>
+  <div id="scene"></div>
+  <aside id="ddmw-overlay">
+    <header><h2>Discord Message Wiper</h2><h3>Offline review</h3></header>
+    <section>
+      <label>Exact display name <input id="name" value="River"></label>
+      <label><input id="messages" type="checkbox" checked> Delete my messages</label>
+      <label><input id="reactions" type="checkbox" checked> Undo my standalone reactions</label>
+      <label><input id="all" type="checkbox" checked> Everything currently loaded</label>
+      <label>From <input type="date" id="from"></label>
+      <label>Through <input type="date" id="to"></label>
+      <button id="review">Review loaded targets</button>
+    </section>
+    <section>
+      <pre id="plan"></pre>
+      <label><input type="checkbox" id="irreversible"> I understand this cannot be undone.</label>
+      <label><input type="checkbox" id="dm"> I confirm this is a one-on-one DM.</label>
+      <label>Type DELETE to confirm <input id="typed" autocomplete="off"></label>
+      <button id="confirm" disabled>Confirm fixture run</button>
+    </section>
+    <section>
+      <output id="progress"></output>
+      <div><button id="pause">Pause</button><button id="resume">Resume</button><button id="skip">Skip</button><button id="stop">Stop</button><button id="close">Close</button></div>
+    </section>
+  </aside>
+  <script src="../content/evidence.js"></script>
+  <script src="../content/content.js"></script>
+  <script src="fixture.js"></script>
+</body>
+</html>

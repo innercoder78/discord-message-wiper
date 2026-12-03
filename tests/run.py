@@ -1,0 +1,88 @@
+"""Run in a disposable, offline Chromium context. Fulfill requests from this tree only."""
+import json
+import mimetypes
+import os
+from pathlib import Path
+import shutil
+import sys
+from urllib.parse import urlsplit
+
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+ORIGIN = "https://dm-fixture.invalid"
+FILES = {
+    "/tests/fixture.html", "/tests/fixture.js", "/content/content.js",
+    "/content/content.css", "/content/evidence.js", "/popup/popup.html", "/popup/popup.css",
+}
+
+
+def run():
+    manifest = json.loads((ROOT / "manifest.json").read_text())
+    # Cover every extension entry point, including a future accidental injection.
+    assert not any(k in manifest for k in ("content_scripts", "background", "web_accessible_resources"))
+    popup = "/" + manifest["action"]["default_popup"]
+    assert popup in FILES
+    errors = []
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM") or shutil.which("chromium"))
+        ctx = browser.new_context(offline=True, service_workers="block", timezone_id="America/New_York")
+
+        def local(route):
+            uri = urlsplit(route.request.url)
+            if uri.netloc == "dm-fixture.invalid" and uri.path in FILES:
+                route.fulfill(path=ROOT / uri.path[1:], content_type=mimetypes.guess_type(uri.path)[0])
+            elif uri.netloc in ("discord.com", "ptb.discord.com", "canary.discord.com") and route.request.is_navigation_request():
+                route.fulfill(body='<button aria-label="Confirm delete message">Delete</button>', content_type="text/html")
+            else:
+                errors.append("Unexpected request " + uri.netloc + uri.path)
+                route.abort()
+
+        ctx.route("**/*", local)
+        page = ctx.new_page()
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(ORIGIN + "/tests/fixture.html")
+        # Exercise the visible review and confirmation before deterministic race tests.
+        page.get_by_label("I understand this cannot be undone.").check()
+        page.get_by_label("I confirm this is a one-on-one DM.").check()
+        page.get_by_label("Type DELETE to confirm").fill("delete")
+        assert page.locator("#confirm").is_disabled()
+        page.get_by_label("Type DELETE to confirm").fill("DELETE")
+        page.locator("#confirm").click()
+        page.locator("#progress").filter(has_text="confirmed 2").wait_for(timeout=15000)
+        assert page.evaluate("fixture.records.get(fixture.first).deleted && fixture.records.get(fixture.second).reactions.size === 0")
+        print("PASS  interactive review, typed confirmation and real timers")
+        results = page.evaluate((ROOT / "tests/regression.js").read_text())
+        for label, error in results:
+            print(("FAIL  " if error else "PASS  ") + label + ("\n" + error if error else ""))
+        failures = sum(bool(error) for _, error in results)
+
+        page.goto(ORIGIN + popup)
+        assert page.get_by_text("Live actions paused").is_visible()
+        assert page.locator("script,button,input,form,iframe,object,embed,[onclick]").count() == 0
+        print("PASS  manifest-declared popup has no script or action control")
+
+        # Use intercepted production-looking origins, with no real Discord session.
+        # Even manually loading the offline code and exact fixture markup must fail closed.
+        for host, path in [("discord.com", "/channels/@me/200000000000001"),
+                           ("ptb.discord.com", "/channels/400000000000001/200000000000001"),
+                           ("canary.discord.com", "/channels/@me/200000000000002")]:
+            page.goto("https://" + host + path)
+            page.evaluate("window.clicks = 0; document.addEventListener('click', () => window.clicks++)")
+            for file in ["content/evidence.js", "content/content.js"]:
+                page.add_script_tag(content=(ROOT / file).read_text())
+            page.evaluate("(html) => {document.body.innerHTML = new DOMParser().parseFromString(html, 'text/html').body.innerHTML}",
+                          (ROOT / "tests/fixture.html").read_text())
+            page.add_script_tag(content=(ROOT / "tests/fixture.js").read_text())
+            assert page.evaluate("fixture.review() === null && window.clicks === 0 && fixture.ledger.length === 0")
+        print("PASS  zero automated clicks on three intercepted production origins")
+        ctx.close()
+        browser.close()
+    for error in errors:
+        print("FAIL ", error)
+    print(f"{len(results) + 3} checks, {failures + len(errors)} failures")
+    return 1 if failures or errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(run())
