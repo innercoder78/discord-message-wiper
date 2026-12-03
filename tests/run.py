@@ -91,6 +91,25 @@ def run():
         ]
         print("PASS  interactive group review and selected-group confirmation")
 
+        page.evaluate("""() => {
+            fixture.reset('server-announcement', true);
+            fixture.addRow(fixture.first);
+            fixture.addReaction(fixture.addRow(fixture.second, fixture.peer));
+        }""")
+        page.locator("#review").click()
+        assert "Fixture server 400000000000001 · announcement channel 200000000000001" in page.locator("#plan").inner_text()
+        page.get_by_label("I understand this cannot be undone.").check()
+        page.get_by_label("Type DELETE to confirm").fill("DELETE")
+        assert page.locator("#confirm").is_disabled()
+        page.get_by_label("I confirm this is the selected server announcement channel.").check()
+        page.locator("#confirm").click()
+        page.locator("#progress").filter(has_text="confirmed 2").wait_for(timeout=15000)
+        assert page.evaluate("fixture.ledger") == [
+            ["more", "300000000000001"], ["menu", "300000000000001"], ["confirm", "300000000000001"],
+            ["reaction", "300000000000002", "wave", "normal"],
+        ]
+        print("PASS  interactive announcement review and selected-channel confirmation")
+
         results = page.evaluate((ROOT / "tests/regression.js").read_text())
         for label, error in results:
             print(("FAIL  " if error else "PASS  ") + label + ("\n" + error if error else ""))
@@ -113,19 +132,19 @@ def run():
             page.evaluate("(html) => {document.body.innerHTML = new DOMParser().parseFromString(html, 'text/html').body.innerHTML}",
                           (ROOT / "tests/fixture.html").read_text())
             page.add_script_tag(content=(ROOT / "tests/fixture.js").read_text())
-            for kind in ("one-to-one", "server-text", "group-dm"):
+            for kind in ("one-to-one", "server-text", "group-dm", "server-announcement"):
                 assert page.evaluate("""kind => {
                     fixture.reset(kind, true);
                     fixture.addRow(fixture.first);
                     fixture.addReaction(fixture.addRow(fixture.second, fixture.peer));
                     return fixture.review() === null && window.clicks === 0 && fixture.ledger.length === 0;
                 }""", kind)
-        print("PASS  zero automated clicks for all three conversation types on three intercepted production origins")
+        print("PASS  zero automated clicks for all four conversation types on three intercepted production origins")
         ctx.close()
         browser.close()
     for error in errors:
         print("FAIL ", error)
-    print(f"{len(results) + 5} checks, {failures + len(errors)} failures")
+    print(f"{len(results) + 6} checks, {failures + len(errors)} failures")
     return 1 if failures or errors else 0
 
 

@@ -15,9 +15,11 @@ The popup is static, and the manifest registers no content scripts. The extensio
 
 ## What the offline engine does
 
-The offline fixture models one-on-one DMs, group DMs and ordinary server text channels. Review binds one selected conversation and primary message list to the operator account. A one-on-one DM requires a corroborated fixture peer. A group DM requires explicit group evidence and a complete fixture roster with distinct account IDs. The group title is displayed for review. A server text channel requires agreeing fixture evidence for the selected server, channel and primary message list.
+The offline fixture models one-on-one DMs, group DMs, ordinary server text channels and announcement channels. Review binds one selected conversation and primary message list to the operator account. A one-on-one DM requires a corroborated fixture peer. A group DM requires explicit group evidence and a complete fixture roster with distinct account IDs. The group title is displayed for review. A server channel requires agreeing fixture evidence for the selected server, channel kind and primary message list.
 
 The plan shows individual message and reaction targets. Message deletion requires the operator’s author profile ID **and** the exact display name shown on the row, which can be a server nickname. Other authors can share that name. Group ownership and moderation controls grant no deletion authority. Moderator Mode remains unavailable in DMs. Reaction removal applies only to an individually identified emoji and variant selected by the operator on a retained message, including messages by other identified authors. Group membership notices, call events, group management controls, thread starters, reply previews, search results, pins and other panes are outside the fixture plan.
+
+Both server channel kinds require positive fixture evidence that a row is an ordinary, unpublished local source. Published, followed, crossposted and reposted rows are excluded from both operations, including followed copies in ordinary text channels. Changes to source or publication evidence after review block the target. Publishing and following controls are outside the simulation.
 
 **Everything** covers the eligible rows loaded at review. A newly loaded message requires a fresh review. Date ranges use the host message’s original sent time, with inclusive local boundaries from `00:00:00.000` through `23:59:59.999`. Both endpoints may be on the same day. The fixture has no evidence of when a reaction was added.
 

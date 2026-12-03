@@ -1014,5 +1014,272 @@
     equal([f.records.get(f.first).deleted, [...f.records.get(f.second).reactions]], [false, ['wave/normal']]);
   });
 
+  for (const manageMessages of [false, true]) {
+    await test('announcement identifies the selected scope and preserves own-only actions · Manage Messages ' + manageMessages, () => {
+      f.reset('server-announcement', manageMessages);
+      f.addReaction(f.addRow(f.first));
+      const retained = f.addRow(f.second, f.peer);
+      f.addReaction(retained);
+      f.addReaction(retained, 'wave', 'super').dataset.account = f.peer;
+      f.addRow(third, f.operator, 'river');
+      const unidentified = f.addRow(fourth);
+      unidentified.querySelector('[aria-label="Author"]').removeAttribute('href');
+      f.addReaction(unidentified);
+      review();
+      equal(run.conversation, { kind: 'server-announcement', server: f.server, channel: f.channel, operator: f.operator });
+      equal(scopedTargets(), [
+        serverTarget(f.first, f.operator, 'River', 'message'),
+        serverTarget(f.second, f.peer, 'River', 'reaction', 'wave', 'normal')
+      ]);
+      confirm();
+      clock.drain();
+      states('complete', 'confirmed', 'confirmed');
+      equal(f.ledger, [...deletionLedger(f.first), ['reaction', f.second, 'wave', 'normal']]);
+      equal([...f.records].map(([message, record]) => [message, record.deleted, [...record.reactions]]), [
+        [f.first, true, ['wave/normal']], [f.second, false, ['wave/super']],
+        [third, false, []], [fourth, false, ['wave/normal']]
+      ]);
+    });
+  }
+
+  for (const [label, mutate] of [
+    ['missing selected kind', () => delete selectedLink().dataset.kind],
+    ['conflicting header kind', () => { f.scene.querySelector('header').dataset.kind = 'server-text'; }],
+    ['conflicting history kind', () => { f.scene.querySelector('ol').dataset.kind = 'server-text'; }],
+    ['second selected channel', () => selectedLink().after(selectedLink().cloneNode(true))],
+    ['foreign selected server', () => { f.scene.querySelector('[aria-label="Selected server"]').href = '/servers/' + otherServer; }],
+    ['foreign history', () => { f.scene.querySelector('ol').dataset.channel = otherChannel; }],
+    ['missing operator identity', () => f.scene.querySelector('[aria-label="Current account"]').removeAttribute('href')],
+    ['competing primary history', () => f.scene.querySelector('ol').after(f.scene.querySelector('ol').cloneNode(true))]
+  ]) {
+    await test('announcement rejects ' + label, () => {
+      f.reset('server-announcement');
+      f.addRow(f.first);
+      mutate();
+      equal(review(), null);
+      equal(f.ledger, []);
+      equal(f.records.get(f.first).deleted, false);
+    });
+  }
+
+  for (const kind of ['server-announcement', 'server-text']) {
+    await test(kind + ' requires positive source and unpublished evidence for both operations', () => {
+      f.reset(kind, true);
+      f.addRow(f.first);
+      f.addReaction(f.addRow(f.second, f.peer));
+      const excluded = [
+        ['local-source', 'published'], ['followed-copy', 'unpublished'], ['local-source', 'crossposted'],
+        ['crosspost', 'unpublished'], ['repost', 'unpublished'], ['unknown', 'unpublished'],
+        [null, 'unpublished'], ['local-source', null], ['local-source', 'unknown']
+      ].map(([provenance, publication], index) => {
+        const row = f.addRow(String(300000000000010 + index));
+        if (provenance === null) delete row.dataset.provenance;
+        else row.dataset.provenance = provenance;
+        if (publication === null) delete row.dataset.publication;
+        else row.dataset.publication = publication;
+        f.addReaction(row);
+        return row.dataset.message;
+      });
+      review();
+      equal(scopedTargets(), [
+        serverTarget(f.first, f.operator, 'River', 'message'),
+        serverTarget(f.second, f.peer, 'River', 'reaction', 'wave', 'normal')
+      ]);
+      confirm();
+      clock.drain();
+      states('complete', 'confirmed', 'confirmed');
+      equal(f.ledger, [...deletionLedger(f.first), ['reaction', f.second, 'wave', 'normal']]);
+      for (const message of excluded) {
+        const record = f.records.get(message);
+        equal([record.deleted, [...record.reactions]], [false, ['wave/normal']]);
+      }
+    });
+  }
+
+  for (const [phase, clicksBeforeChange] of [['delay', 0], ['hover', 0], ['menu', 1], ['dialog', 2]]) {
+    await test('announcement rechecks publication before ' + phase, () => {
+      f.reset('server-announcement');
+      const row = stage(phase);
+      row.dataset.publication = 'published';
+      clock.drain();
+      states('stalled', 'failed');
+      equal(scopedTargets(), [serverTarget(f.first, f.operator, 'River', 'message')]);
+      equal(f.ledger, deletionLedger(f.first).slice(0, clicksBeforeChange));
+      equal(f.records.get(f.first).deleted, false);
+    });
+  }
+
+  await test('announcement publication changes before confirmation require fresh review even if restored', () => {
+    f.reset('server-announcement');
+    const row = f.addRow(f.first);
+    review();
+    row.dataset.publication = 'published';
+    row.dataset.publication = 'unpublished';
+    confirm();
+    clock.drain();
+    states('stalled', 'failed');
+    equal(scopedTargets(), [serverTarget(f.first, f.operator, 'River', 'message')]);
+    run.resume();
+    clock.drain();
+    equal(f.ledger, []);
+    equal(f.records.get(f.first).deleted, false);
+  });
+
+  await test('announcement rechecks source provenance before a paused reaction can resume', () => {
+    f.reset('server-announcement');
+    const row = stage('delay', 'reaction');
+    run.pause();
+    row.dataset.provenance = 'followed-copy';
+    run.resume();
+    clock.fireCancelled();
+    clock.drain();
+    states('stalled', 'failed');
+    equal(scopedTargets(), [serverTarget(f.first, f.peer, 'River', 'reaction', 'wave', 'normal')]);
+    equal(f.ledger, []);
+    equal([...f.records.get(f.first).reactions], ['wave/normal']);
+  });
+
+  await test('announcement binds primary history and excludes same-scope copies, previews and thread starters', () => {
+    f.reset('server-announcement');
+    const row = f.addRow(f.first);
+    const retained = f.addRow(f.second, f.peer);
+    f.addReaction(retained);
+    const starter = f.addRow(third);
+    starter.dataset.kind = 'thread-starter';
+    f.addReaction(starter);
+    const preview = document.createElement('blockquote');
+    preview.append(row.cloneNode(true), retained.cloneNode(true));
+    retained.prepend(preview);
+    for (const label of ['Search', 'Pinned messages', 'Thread']) {
+      const pane = document.createElement('aside');
+      pane.setAttribute('aria-label', label);
+      pane.append(f.scene.querySelector('ol').cloneNode(true));
+      f.scene.append(pane);
+    }
+    review();
+    equal(scopedTargets(), [
+      serverTarget(f.first, f.operator, 'River', 'message'),
+      serverTarget(f.second, f.peer, 'River', 'reaction', 'wave', 'normal')
+    ]);
+    confirm();
+    clock.drain();
+    states('complete', 'confirmed', 'confirmed');
+    equal(f.ledger, [...deletionLedger(f.first), ['reaction', f.second, 'wave', 'normal']]);
+    equal([f.records.get(third).deleted, [...f.records.get(third).reactions]], [false, ['wave/normal']]);
+  });
+
+  for (const [phase, label, clicksBeforeChange] of [
+    ['hover', 'More actions', 0], ['menu', 'Delete message', 1], ['dialog', 'Confirm delete message', 2]
+  ]) {
+    await test('announcement excludes a publishing control with the ' + label + ' label', () => {
+      f.reset('server-announcement');
+      stage(phase);
+      const control = f.scene.querySelector('button[aria-label="' + label + '"]');
+      control.dataset.action = 'publish';
+      control.onclick = () => f.ledger.push(['publish', f.first]);
+      clock.drain();
+      states('stalled', 'failed');
+      equal(scopedTargets(), [serverTarget(f.first, f.operator, 'River', 'message')]);
+      equal(f.ledger, deletionLedger(f.first).slice(0, clicksBeforeChange));
+      equal(f.records.get(f.first).deleted, false);
+    });
+  }
+
+  await test('announcement freezes inclusive local dates and individually verified own reactions', () => {
+    f.reset('server-announcement');
+    const start = '2026-03-08T05:00:00.000Z';
+    const end = '2026-03-09T03:59:59.999Z';
+    f.addRow(f.first, f.operator, 'River', start);
+    const retained = f.addRow(f.second, f.peer, 'River', end);
+    f.addReaction(retained);
+    f.addReaction(retained, 'wave', 'super');
+    f.addReaction(retained, 'star');
+    f.addReaction(retained, 'star');
+    f.addReaction(f.addRow(third, f.peer, 'River', '2026-03-08T04:59:59.999Z'));
+    f.addRow(fourth, f.operator, 'River', '2026-03-09T04:00:00.000Z');
+    review({ ...f.settings, rangeMode: 'date', fromDate: '2026-03-08', toDate: '2026-03-08' });
+    const reviewed = [
+      serverTarget(f.first, f.operator, 'River', 'message', '', '', start),
+      serverTarget(f.second, f.peer, 'River', 'reaction', 'wave', 'normal', end),
+      serverTarget(f.second, f.peer, 'River', 'reaction', 'wave', 'super', end)
+    ];
+    equal(scopedTargets(), reviewed);
+    equal(Object.isFrozen(run.targets) && run.targets.every(Object.isFrozen), true);
+    const late = '300000000000005';
+    f.addRow(late, f.operator, 'River', start);
+    const lateChip = f.addReaction(retained, 'heart');
+    confirm();
+    clock.drain();
+    states('complete', 'confirmed', 'confirmed', 'confirmed');
+    equal(scopedTargets(), reviewed);
+    equal(f.ledger, [...deletionLedger(f.first), ['reaction', f.second, 'wave', 'normal'], ['reaction', f.second, 'wave', 'super']]);
+    equal([f.records.get(late).deleted, lateChip.getAttribute('aria-pressed'), [...f.records.get(f.second).reactions]],
+      [false, 'true', ['star/normal', 'heart/normal']]);
+  });
+
+  for (const [label, mutate] of [
+    ['channel navigation', () => history.replaceState(null, '', '#/channels/' + f.server + '/' + otherChannel)],
+    ['same-route kind change', () => {
+      for (const el of [selectedLink(), f.scene.querySelector('header'), f.scene.querySelector('ol')]) el.dataset.kind = 'server-text';
+    }],
+    ['primary-list replacement', () => {
+      const list = f.scene.querySelector('ol');
+      list.replaceWith(list.cloneNode(true));
+    }]
+  ]) {
+    await test('announcement invalidates a paused dialog on ' + label, () => {
+      f.reset('server-announcement');
+      stage('dialog');
+      run.pause();
+      mutate();
+      run.resume();
+      clock.fireCancelled();
+      clock.drain();
+      states('stopped', 'pending');
+      equal(scopedTargets(), [serverTarget(f.first, f.operator, 'River', 'message')]);
+      equal(f.ledger, deletionLedger(f.first).slice(0, 2));
+      equal(f.records.get(f.first).deleted, false);
+    });
+  }
+
+  await test('announcement stops after dispatch without replaying or advancing the queue', () => {
+    f.reset('server-announcement');
+    f.behavior.reaction = () => run.stop();
+    f.addReaction(f.addRow(f.first, f.peer));
+    f.addRow(f.second);
+    review();
+    equal(scopedTargets(), [serverTarget(f.first, f.peer, 'River', 'reaction', 'wave', 'normal'),
+      serverTarget(f.second, f.operator, 'River', 'message')]);
+    confirm();
+    clock.drain();
+    clock.fireCancelled();
+    run.resume();
+    run.skip();
+    states('stopped', 'unknown', 'pending');
+    equal(f.ledger, [['reaction', f.first, 'wave', 'normal']]);
+    equal([[...f.records.get(f.first).reactions], f.records.get(f.second).deleted], [['wave/normal'], false]);
+  });
+
+  await test('announcement publication change after dispatch makes a bound deletion receipt uncertain', () => {
+    f.reset('server-announcement');
+    f.behavior.confirm = (control, row) => {
+      row.dataset.publication = 'published';
+      f.receipt(control, row, 'message', 'deleted');
+      row.remove();
+    };
+    f.addRow(f.first);
+    f.addReaction(f.addRow(f.second, f.peer));
+    review();
+    equal(scopedTargets(), [serverTarget(f.first, f.operator, 'River', 'message'),
+      serverTarget(f.second, f.peer, 'River', 'reaction', 'wave', 'normal')]);
+    confirm();
+    clock.drain();
+    run.resume();
+    run.skip();
+    states('stalled', 'unknown', 'pending');
+    equal(f.ledger, deletionLedger(f.first));
+    equal([f.records.get(f.first).deleted, [...f.records.get(f.second).reactions]], [false, ['wave/normal']]);
+  });
+
   return results;
 })()
