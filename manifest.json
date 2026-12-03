@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Discord Message Wiper",
   "version": "1.1",
-  "description": "Wipe your own messages and reactions from the currently open Discord Web one-on-one DM.",
+  "description": "Live automated message deletion and reaction removal are temporarily disabled.",
   "permissions": ["activeTab", "scripting"],
   "host_permissions": ["https://discord.com/*", "https://*.discord.com/*"],
   "icons": {
@@ -20,13 +20,5 @@
       "48": "icons/icon48.png",
       "128": "icons/icon128.png"
     }
-  },
-  "content_scripts": [
-    {
-      "matches": ["https://discord.com/*", "https://*.discord.com/*"],
-      "js": ["content/content.js"],
-      "css": ["content/content.css"],
-      "run_at": "document_idle"
-    }
-  ]
+  }
 }

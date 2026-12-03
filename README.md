@@ -1,127 +1,30 @@
 # Discord Message Wiper
 
-Discord Message Wiper is a local Chrome Manifest V3 extension that helps you wipe your own activity from the currently open Discord Web one-on-one DM.
+**Live automated message deletion and reaction removal are temporarily disabled in version 1.1, including in one-on-one DMs.** The Chrome extension displays the restriction in its popup. Use Discord’s manual controls to delete a message or remove a reaction.
 
-It can:
+Discord restricts normal-account automation. The offline tests also depend on evidence that has never been verified in the live client, including row-bound sender identity, the association between a message and its confirmation dialog, and affirmative action feedback. Enabling live actions would require both sufficient safety evidence and resolution of Discord’s policy concerns. [Compatibility research](docs/discord-compatibility-research.md) · [Discord’s automated user account policy](https://support.discord.com/hc/en-us/articles/115002192352-Automated-User-Accounts-Self-Bots)
 
-- Delete messages that the extension can confidently match to your exact Discord display name.
-- Undo standalone reactions that Discord's visible UI indicates belong to you.
+## Install or update
 
-It is intentionally conservative. If the extension cannot confidently identify an item as yours, it skips it.
+1. Download or clone the [repository](https://github.com/innercoder78/discord-message-wiper).
+2. Open `chrome://extensions`, enable Developer mode, choose **Load unpacked** and select the repository folder.
+3. When updating an existing unpacked copy, click **Reload** for the extension and reload previously open Discord tabs to clear scripts from the earlier version.
+4. Open the extension popup to see **Live actions paused**.
 
-## Supported Discord context
+The popup is static, and the manifest registers no content scripts. The extension keeps its existing permissions and requires no build, backend or runtime dependencies. It does not read conversations, tokens or private client state, call the Discord API, or transmit activity. Group DMs, servers, threads, forums, voice chat, Moderator Mode and the desktop and mobile Discord clients remain unsupported.
 
-Discord Message Wiper works only in Discord Web one-on-one DMs.
+## What the offline engine does
 
-It does not support:
+The fixture models a one-on-one DM. Review binds one conversation, peer, operator account and loaded list. The plan shows the individual message and reaction targets. An own-message target requires a matching author profile ID **and** the exact display name. Reaction removal applies only to an individually identified emoji and variant selected by the operator on a message retained by the plan.
 
-- Group DMs.
-- Servers or server channels.
-- Mobile Discord.
-- Desktop Discord.
+**Everything** covers the eligible rows loaded at review. A newly loaded message requires a fresh review. Date ranges use the host message’s original sent time, with inclusive local boundaries from `00:00:00.000` through `23:59:59.999`. Both endpoints may be on the same day. The fixture has no evidence of when a reaction was added.
 
-Before wiping, you must confirm that the current conversation is a one-on-one DM. You must also confirm that you understand the wipe cannot be undone.
+The fixture requires both acknowledgments and an exact typed `DELETE`. It waits 1–2 seconds before each target and rechecks evidence before each control. Pause cancels the next step. Resume rechecks the same item and phase. Skip advances one uncommitted item. Stop, closing the overlay, starting another review or losing the bound context invalidates pending callbacks.
 
-## Safety and privacy
+Each item has one outcome. **Pending** covers work awaiting action or feedback. **Confirmed** requires affirmative evidence for that target. **Skipped** records an explicit skip before dispatch. **Failed** records a missing prerequisite or an explicit refusal. **Unknown** means a dispatched action could not be verified. Disappearance alone cannot confirm either action. An unknown result suspends the queue, including on the final item.
 
-Discord Message Wiper:
+## Reproduce the regressions
 
-- Only works on Discord Web one-on-one DMs.
-- Never intentionally deletes the other person's messages.
-- Never intentionally undoes the other person's reactions.
-- Deletes only your own messages when ownership is confidently detected.
-- Undoes only your own standalone reactions when ownership is confidently detected.
-- Skips any item when ownership is uncertain.
-- Does not use the Discord API.
-- Does not read or use Discord tokens.
-- Does not use backend servers, analytics, telemetry, external runtimes, package managers, or build steps.
-- Does not send message contents anywhere.
-- Uses Discord Web's visible UI only.
-- Uses slow, visible, UI-based actions with a randomized delay before each delete or undo action.
+With Python Playwright and Chromium available, run `python tests/run.py` from the repository root. The runner serves invented markup from local files inside an offline browser context. Test tooling is separate from extension installation. The fixture contract, commands, results and untested assumptions are recorded in the [regression notes](tests/README.md).
 
-Deleted messages and undone standalone reactions cannot be restored by this extension.
-
-## Discord account policy
-
-Discord prohibits automating normal user accounts outside its approved bot mechanisms. This extension automates interactions in Discord Web, so using it may violate Discord's rules and could lead to account termination. [Discord's automated user account policy](https://support.discord.com/hc/en-us/articles/115002192352-Automated-User-Accounts-Self-Bots)
-
-## Important limitation: loaded and actionable history only
-
-Discord only keeps part of a DM loaded in the page at a time. Discord Message Wiper can only wipe matching items that are currently loaded in Discord Web when they are reviewed, confirmed, and acted on.
-
-Items found earlier while scanning may be skipped if Discord unloads them before confirmation or before the wipe action reaches them. To reduce skipped items, keep the relevant messages visible and loaded while reviewing and wiping.
-
-For `EVERYTHING`, the extension means matching currently loaded and actionable items found in the current DM. It does not mean the entire Discord history that Discord has not loaded into the page.
-
-To include older history, scroll the DM so Discord loads the relevant messages, then keep the messages you want to wipe loaded while you review and confirm.
-
-## Back up first
-
-Before wiping anything, you may want to back up the conversation first with Discord DM Exporter:
-
-https://github.com/innercoder78/discord-dm-exporter
-
-## Install as an unpacked Chrome extension
-
-1. Download or clone the [Discord Message Wiper repository](https://github.com/innercoder78/discord-message-wiper).
-2. Open Chrome and go to `chrome://extensions`.
-3. Use Chrome's extensions page option that allows loading an unpacked extension.
-4. Click `Load unpacked`.
-5. Select this repository folder.
-
-No build command is required.
-
-## Usage
-
-1. Open Discord Web in Chrome.
-2. Open a one-on-one DM.
-3. Click the Discord Message Wiper extension icon.
-4. Enter your exact Discord display name as shown above your messages in Discord.
-5. Choose a date range or `EVERYTHING scanned in this DM`.
-6. Choose whether to delete your messages, undo your standalone reactions, or both.
-7. Click `START`.
-8. In the overlay, scroll through the part of the DM you want included and keep relevant items loaded.
-9. Review the live counts.
-10. If you are sure, complete both required confirmation checkboxes: the irreversible wipe confirmation and the one-on-one DM confirmation.
-11. Type `DELETE` and click `Confirm Wipe`.
-
-The extension waits 1-2 seconds before each action and waits for Discord's UI to confirm that the item disappeared before counting it as complete. If Discord does not confirm progress, it retries the same item once; if confirmation still does not arrive, the wipe pauses rather than blindly continuing.
-
-## Messages and standalone reactions
-
-Message deletion applies only to your own messages when ownership is confidently detected.
-
-Standalone reactions means your reactions on messages that are not being deleted. Reactions on your own messages being deleted are not counted separately, because deleting the message also removes those reactions with the message.
-
-Standalone reaction undo applies only to your own standalone reactions when ownership is confidently detected. If ownership is uncertain, the extension skips the reaction.
-
-## Date ranges
-
-Date filtering uses local browser day boundaries:
-
-- From date starts at local `00:00:00.000`.
-- To date ends at local `23:59:59.999`.
-- Same-day date ranges are valid.
-- Message timestamps are compared as JavaScript `Date` objects using milliseconds.
-
-This avoids excluding local end-of-day messages just because their UTC ISO date falls on the next day.
-
-## Project structure
-
-- `manifest.json` - Chrome Manifest V3 metadata and permissions.
-- `popup/popup.html` - Extension popup markup.
-- `popup/popup.css` - Popup styles.
-- `popup/popup.js` - Popup validation and startup messaging.
-- `content/content.js` - Discord page overlay, scanning, review, and conservative UI-based wipe logic.
-- `content/content.css` - Overlay styles.
-
-## Notes for contributors
-
-Discord's DOM changes frequently. Keep all parsing and deletion behavior conservative:
-
-- Prefer stable Discord snowflake message IDs when present.
-- Dedupe by message ID.
-- Ignore reply preview nodes.
-- Verify ownership again before deleting.
-- Do not advance after a click unless the DOM confirms the item was removed.
-- Skip anything uncertain.
+For a separate conversation backup tool, see [Discord DM Exporter](https://github.com/innercoder78/discord-dm-exporter).
