@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="../content/content.css">
 </head>
 <body>
-  <h1>One-on-one DM fixture</h1>
+  <h1>Offline conversation fixture</h1>
   <p>Invented local records. Review covers loaded rows only.</p>
   <div id="scene"></div>
   <aside id="ddmw-overlay">
@@ -24,7 +24,7 @@
     <section>
       <pre id="plan"></pre>
       <label><input type="checkbox" id="irreversible"> I understand this cannot be undone.</label>
-      <label><input type="checkbox" id="dm"> I confirm this is a one-on-one DM.</label>
+      <label><input type="checkbox" id="selected-conversation"> <span id="conversation-ack">I confirm this is a one-on-one DM.</span></label>
       <label>Type DELETE to confirm <input id="typed" autocomplete="off"></label>
       <button id="confirm" disabled>Confirm fixture run</button>
     </section>

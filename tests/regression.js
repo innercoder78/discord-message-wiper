@@ -530,5 +530,207 @@
     equal(clicks(), ['more', 'menu', 'confirm']);
   });
 
+  function serverTargets() {
+    return run.targets.map(t => [t.server, t.channel, t.operatorId, t.message, t.author, t.name, t.time,
+      t.kind, t.emoji || '', t.variant || '']);
+  }
+
+  function serverTarget(message, author, name, kind, emoji = '', variant = '', time = '2026-03-08T12:00:00Z') {
+    return [f.server, f.channel, f.operator, message, author, name, Date.parse(time), kind, emoji, variant];
+  }
+
+  function deletionLedger(message) {
+    return [['more', message], ['menu', message], ['confirm', message]];
+  }
+
+  const otherAuthor = '100000000000003';
+  const third = '300000000000003';
+  const fourth = '300000000000004';
+  const otherServer = '400000000000002';
+  const otherChannel = '200000000000002';
+
+  for (const manageMessages of [false, true]) {
+    await test('server nicknames and own reactions · Manage Messages ' + manageMessages, () => {
+      f.reset('server-text', manageMessages);
+      f.addReaction(f.addRow(f.first));
+      const other = f.addRow(f.second, f.peer);
+      f.addReaction(other);
+      f.addReaction(other, 'wave', 'super').dataset.account = f.peer;
+      f.addReaction(f.addRow(third, otherAuthor), 'wave', 'super');
+      f.addReaction(f.addRow(fourth, f.operator, 'Different nickname'), 'heart');
+      review();
+      equal(run.conversation, { kind: 'server-text', server: f.server, channel: f.channel, operator: f.operator });
+      equal(serverTargets(), [
+        serverTarget(f.first, f.operator, 'River', 'message'),
+        serverTarget(f.second, f.peer, 'River', 'reaction', 'wave', 'normal'),
+        serverTarget(third, otherAuthor, 'River', 'reaction', 'wave', 'super'),
+        serverTarget(fourth, f.operator, 'Different nickname', 'reaction', 'heart', 'normal')
+      ]);
+      confirm();
+      clock.drain();
+      states('complete', 'confirmed', 'confirmed', 'confirmed', 'confirmed');
+      equal(f.ledger, [...deletionLedger(f.first), ['reaction', f.second, 'wave', 'normal'],
+        ['reaction', third, 'wave', 'super'], ['reaction', fourth, 'heart', 'normal']]);
+      equal([...f.records].map(([message, record]) => [message, record.deleted, [...record.reactions]]), [
+        [f.first, true, ['wave/normal']], [f.second, false, ['wave/super']], [third, false, []], [fourth, false, []]
+      ]);
+    });
+  }
+
+  for (const [label, mutate] of [
+    ['missing selected server', () => f.scene.querySelector('[aria-label="Selected server"]').remove()],
+    ['wrong selected server', () => { f.scene.querySelector('[aria-label="Selected server"]').href = '/servers/' + otherServer; }],
+    ['ambiguous selected server', () => {
+      const serverLink = f.scene.querySelector('[aria-label="Selected server"]');
+      serverLink.after(serverLink.cloneNode(true));
+    }],
+    ['wrong channel navigation evidence', () => { f.scene.querySelector('[aria-current="page"]').dataset.channel = otherChannel; }],
+    ['wrong list server', () => { f.scene.querySelector('ol').dataset.server = otherServer; }],
+    ['competing message list', () => {
+      const root = f.scene.querySelector('ol');
+      root.after(root.cloneNode());
+    }],
+    ['wrong pane', () => { f.scene.querySelector('main').dataset.pane = 'pins'; }],
+    ['missing account', () => f.scene.querySelector('[aria-label="Current account"]').remove()],
+    ...['announcement', 'thread', 'forum-post', 'voice-chat', 'unknown'].map(kind =>
+      [kind, () => {
+        for (const el of f.scene.querySelectorAll('[aria-current="page"], main > header, main > ol')) el.dataset.kind = kind;
+      }])
+  ]) {
+    await test('server rejects ' + label, () => {
+      f.reset('server-text');
+      f.addRow(f.first);
+      mutate();
+      equal(review(), null);
+      equal(f.ledger, []);
+      equal(f.records.get(f.first).deleted, false);
+    });
+  }
+
+  await test('server scope excludes competing panes, nested previews and thread starters', () => {
+    f.reset('server-text');
+    const grouped = f.addRow(f.first);
+    grouped.dataset.grouped = 'true';
+    const reply = f.addRow(f.second, otherAuthor);
+    reply.querySelector('p').remove();
+    const media = document.createElement('figure');
+    media.textContent = 'Invented attachment';
+    const preview = document.createElement('blockquote');
+    preview.append(grouped.cloneNode(true));
+    reply.prepend(preview, media);
+    f.addReaction(reply, 'heart');
+    const unrelated = document.createElement('button');
+    unrelated.setAttribute('aria-pressed', 'true');
+    unrelated.textContent = 'Pin';
+    unrelated.onclick = () => f.ledger.push(['pin', f.second]);
+    reply.append(unrelated);
+    const starter = f.addRow(third);
+    starter.dataset.kind = 'thread-starter';
+    f.addReaction(starter);
+    const orphan = f.addRow(fourth);
+    orphan.dataset.grouped = 'true';
+    orphan.querySelector('[aria-label="Author"]').remove();
+    f.addReaction(orphan);
+    for (const pane of ['Thread pane', 'Search results', 'Pins']) {
+      const outside = document.createElement('ol');
+      outside.setAttribute('aria-label', pane);
+      outside.append(grouped.cloneNode(true), reply.cloneNode(true));
+      f.scene.append(outside);
+    }
+    review();
+    equal(serverTargets(), [serverTarget(f.first, f.operator, 'River', 'message'),
+      serverTarget(f.second, otherAuthor, 'River', 'reaction', 'heart', 'normal')]);
+    confirm();
+    clock.drain();
+    states('complete', 'confirmed', 'confirmed');
+    equal(f.ledger, [...deletionLedger(f.first), ['reaction', f.second, 'heart', 'normal']]);
+    equal([starter.isConnected, orphan.isConnected, f.records.get(third).deleted, [...f.records.get(third).reactions]],
+      [true, true, false, ['wave/normal']]);
+  });
+
+  await test('server local date filter and frozen review exclude newly loaded and foreign rows', () => {
+    f.reset('server-text');
+    const sent = '2026-03-08T05:00:00Z';
+    f.addRow(f.first, f.operator, 'River', sent);
+    f.addRow(f.second, f.operator, 'River', '2026-03-08T04:59:59.999Z');
+    const foreign = f.addRow(third);
+    foreign.querySelector('[aria-label="Message link"]').href = '/channels/' + otherServer + '/' + f.channel + '/' + third;
+    review({ ...f.settings, rangeMode: 'date', fromDate: '2026-03-08', toDate: '2026-03-08' });
+    f.addRow(fourth);
+    equal(serverTargets(), [serverTarget(f.first, f.operator, 'River', 'message', '', '', sent)]);
+    confirm();
+    clock.drain();
+    states('complete', 'confirmed');
+    equal(f.ledger, deletionLedger(f.first));
+  });
+
+  for (const [change, mutate] of [
+    ['server navigation', () => history.replaceState(null, '', '#/channels/' + otherServer + '/' + f.channel)],
+    ['channel navigation', () => history.replaceState(null, '', '#/channels/' + f.server + '/' + otherChannel)],
+    ['account switch', () => { f.scene.querySelector('[aria-label="Current account"]').href = '/users/' + otherAuthor; }]
+  ]) {
+    await test('server invalidates open confirmation after ' + change, () => {
+      f.reset('server-text');
+      stage('dialog');
+      equal(serverTargets(), [serverTarget(f.first, f.operator, 'River', 'message')]);
+      mutate();
+      clock.drain();
+      clock.fireCancelled();
+      states('stopped', 'pending');
+      equal(f.ledger, [['more', f.first], ['menu', f.first]]);
+      equal(f.records.get(f.first).deleted, false);
+    });
+  }
+
+  await test('server duplicate confirm buttons stall before dispatch', () => {
+    f.reset('server-text');
+    stage('dialog');
+    const control = f.scene.querySelector('[aria-label="Confirm delete message"]');
+    control.after(control.cloneNode(true));
+    clock.drain();
+    states('stalled', 'failed');
+    equal(f.ledger, [['more', f.first], ['menu', f.first]]);
+  });
+
+  await test('server dialog for another server cannot commit', () => {
+    f.reset('server-text');
+    stage('dialog');
+    f.scene.querySelector('[role="dialog"]').dataset.server = otherServer;
+    clock.drain();
+    states('stalled', 'failed');
+    equal(f.ledger, [['more', f.first], ['menu', f.first]]);
+  });
+
+  await test('server row that becomes a thread starter fails final revalidation', () => {
+    f.reset('server-text');
+    const row = stage('dialog');
+    row.dataset.kind = 'thread-starter';
+    clock.drain();
+    states('stalled', 'failed');
+    equal(f.ledger, [['more', f.first], ['menu', f.first]]);
+    equal(f.records.get(f.first).deleted, false);
+  });
+
+  await test('server receipt from another server leaves outcome unknown and queue suspended', () => {
+    f.reset('server-text');
+    f.behavior.confirm = (control, row) => {
+      f.receipt(control, row, 'message', 'deleted');
+      f.scene.querySelector('[role="status"]').dataset.server = otherServer;
+      row.remove();
+    };
+    f.addRow(f.first);
+    f.addReaction(f.addRow(f.second, otherAuthor));
+    review();
+    equal(serverTargets(), [serverTarget(f.first, f.operator, 'River', 'message'),
+      serverTarget(f.second, otherAuthor, 'River', 'reaction', 'wave', 'normal')]);
+    confirm();
+    clock.drain();
+    run.resume();
+    run.skip();
+    states('stalled', 'unknown', 'pending');
+    equal(f.ledger, deletionLedger(f.first));
+    equal([f.records.get(f.first).deleted, [...f.records.get(f.second).reactions]], [false, ['wave/normal']]);
+  });
+
   return results;
 })()

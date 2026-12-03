@@ -1,8 +1,8 @@
-// Offline DM run controller. The extension manifest has no content script.
-const DmReview = (() => {
+// Offline conversation run controller. The extension manifest has no content script.
+const ConversationReview = (() => {
   'use strict';
 
-  const evidence = DmEvidence;
+  const evidence = ConversationEvidence;
   let active;
   // A late popup/receipt from a closed run must never satisfy a new attempt.
   const usedLinks = new Set();
@@ -15,7 +15,7 @@ const DmReview = (() => {
 
     const targets = evidence.plan(ctx, filter);
     const outcomes = targets.map(() => 'pending');
-    const bindings = [panel, ctx.nav, ctx.header, ctx.peer, ctx.root, ctx.account, ctx.layer, ctx.feedback];
+    const bindings = Object.values(ctx).filter(value => value instanceof Element);
     let mode = 'review';
     let phase = 'delay';
     let reason = '';
@@ -41,7 +41,9 @@ const DmReview = (() => {
     window.addEventListener('popstate', invalidate, listen);
     window.navigation?.addEventListener('navigate', invalidate, listen);
     const run = Object.freeze({
-      conversation: Object.freeze({ channel: ctx.channel, peer: ctx.peerId, operator: ctx.operatorId }),
+      conversation: Object.freeze({
+        kind: ctx.kind, server: ctx.server, channel: ctx.channel, peer: ctx.peerId, operator: ctx.operatorId
+      }),
       targets, confirm, pause, resume, skip, stop,
       get state() {
         const interrupted = mode === 'paused' || mode === 'stalled';
@@ -147,9 +149,9 @@ const DmReview = (() => {
       schedule(deliberateDelay());
     }
 
-    function confirm(irreversible, oneToOne, text) {
+    function confirm(irreversible, selectedConversation, text) {
       if (mode !== 'review' || !validateContext() || !targets.length ||
-          irreversible !== true || oneToOne !== true || text !== 'DELETE') return false;
+          irreversible !== true || selectedConversation !== true || text !== 'DELETE') return false;
       beginItem();
       return true;
     }

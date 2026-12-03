@@ -1,10 +1,10 @@
 // Evidence contract for the offline fixture. These selectors have no verified
 // meaning in Discord. Neither this file nor the run controller is injected.
-const DmEvidence = (() => {
+const ConversationEvidence = (() => {
   'use strict';
 
   const id = /^\d{15,25}$/;
-  const route = /^#(\/channels\/@me\/(\d{15,25}))(?:\/\d{15,25})?$/;
+  const route = /^#(\/channels\/(@me|\d{15,25})\/(\d{15,25}))(?:\/\d{15,25})?$/;
   const instant = /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
   const surfaces = '[role="menu"], [role="dialog"], [aria-modal="true"]';
 
@@ -29,25 +29,45 @@ const DmEvidence = (() => {
     return link.getAttribute('href')?.match(/^\/users\/(\d{15,25})$/)?.[1];
   }
 
+  function inConversation(element, { channel, server }) {
+    return element.dataset.channel === channel && (element.dataset.server ?? null) === server;
+  }
+
   function context(panel) {
     const offline = location.protocol === 'file:' || location.origin === 'https://dm-fixture.invalid';
     if (!offline || !visible(panel)) return null;
     const path = location.hash.match(route);
+    if (!path) return null;
+    const [, channelPath, area, channel] = path;
+    const server = area === '@me' ? null : area;
+    const kind = server ? 'server-text' : 'one-to-one';
+    const scope = { channel, server };
     const nav = one(document, 'nav a[aria-current="page"]');
     const account = one(document, 'a[aria-label="Current account"]');
     const header = one(document, 'main > header[data-kind]');
-    const peer = header && one(header, ':scope > a[aria-label="DM peer"]');
     const root = one(document, 'main > ol[aria-label="Message history"]');
     const layer = one(document, '[aria-label="Message actions layer"]');
     const feedback = one(document, 'main > section[aria-label="Action results"]');
     const operatorId = profile(account);
-    const peerId = profile(peer);
-    if (!path || !nav || !header || !root || !layer || !feedback || !peerId || !operatorId || peerId === operatorId ||
-        nav.dataset.kind !== 'one-to-one' || header.dataset.kind !== 'one-to-one' ||
-        nav.getAttribute('href') !== path[1] || nav.dataset.peer !== peerId ||
-        header.dataset.channel !== path[2] || root.dataset.channel !== path[2] ||
+    if (!nav || !header || !root || !layer || !feedback || !operatorId ||
+        nav.dataset.kind !== kind || header.dataset.kind !== kind ||
+        nav.getAttribute('href') !== channelPath || !inConversation(header, scope) || !inConversation(root, scope) ||
         feedback.parentElement !== root.parentElement || root.parentElement !== header.parentElement) return null;
-    return { href: location.href, channel: path[2], operatorId, peerId, root, header, nav, account, peer, panel, layer, feedback };
+
+    const ctx = { ...scope, kind, channelPath, href: location.href, operatorId, root, header, nav, account, panel, layer, feedback };
+    if (server) {
+      const selectedServer = one(document, 'nav a[aria-current="true"][aria-label="Selected server"]');
+      if (selectedServer?.dataset.kind !== 'server' || selectedServer.getAttribute('href') !== '/servers/' + server ||
+          !inConversation(nav, scope) || root.dataset.kind !== kind || root.parentElement.dataset.pane !== 'conversation' ||
+          nav.hasAttribute('data-peer') || header.querySelector(':scope > [aria-label="DM peer"]') ||
+          !inConversation(layer, scope) || !inConversation(feedback, scope)) return null;
+      return { ...ctx, selectedServer };
+    }
+
+    const peer = one(header, ':scope > a[aria-label="DM peer"]');
+    const peerId = profile(peer);
+    if (!peerId || peerId === operatorId || nav.dataset.peer !== peerId) return null;
+    return { ...ctx, peer, peerId };
   }
 
   function boundary(value, end) {
@@ -80,8 +100,8 @@ const DmEvidence = (() => {
     const author = profile(sender);
     const name = sender?.textContent.trim();
     const timestamp = sent?.dateTime;
-    if (permalink?.getAttribute('href') !== '/channels/@me/' + ctx.channel + '/' + message ||
-        ![ctx.operatorId, ctx.peerId].includes(author) || !name ||
+    if (permalink?.getAttribute('href') !== ctx.channelPath + '/' + message ||
+        !author || (ctx.kind === 'one-to-one' && author !== ctx.operatorId && author !== ctx.peerId) || !name ||
         !timestamp || !instant.test(timestamp) ||
         !Number.isFinite(boundary(timestamp.slice(0, 10), false))) return null;
     const time = Date.parse(timestamp);
@@ -116,7 +136,7 @@ const DmEvidence = (() => {
     for (const row of ctx.root.children) {
       const info = readRow(ctx, row, filter);
       if (!info || rowsFor(ctx, info.message).length !== 1) continue;
-      const base = { ...info, row, channel: ctx.channel, operatorId: ctx.operatorId };
+      const base = { ...info, row, channel: ctx.channel, server: ctx.server, operatorId: ctx.operatorId };
       if (filter.deleteMessages && info.author === ctx.operatorId && info.name === filter.displayName) {
         targets.push(Object.freeze({ ...base, kind: 'message' }));
       } else if (filter.undoReactions) {
@@ -133,7 +153,7 @@ const DmEvidence = (() => {
     const rows = rowsFor(ctx, target.message);
     const row = rows.length === 1 && rows[0] === target.row && rows[0];
     const info = row && readRow(ctx, row, filter);
-    if (!info || ctx.channel !== target.channel || ctx.operatorId !== target.operatorId ||
+    if (!info || ctx.channel !== target.channel || ctx.server !== target.server || ctx.operatorId !== target.operatorId ||
         info.author !== target.author || info.name !== target.name || info.time !== target.time) return null;
     return row;
   }
@@ -155,7 +175,7 @@ const DmEvidence = (() => {
     if (open.length !== 1 || element.parentElement !== ctx.layer || !element.matches('[role="' + role + '"]') ||
         element.id !== expected || document.querySelectorAll('#' + CSS.escape(expected)).length !== 1 ||
         element.getAttribute('aria-label') !== title ||
-        element.dataset.channel !== target.channel || element.dataset.message !== target.message ||
+        !inConversation(element, target) || element.dataset.message !== target.message ||
         element.dataset.account !== target.operatorId) return null;
     return element;
   }
@@ -163,7 +183,7 @@ const DmEvidence = (() => {
   function receipt(ctx, expected, target, priorReceipts) {
     const el = one(ctx.feedback, ':scope > [role="status"][id="' + expected + '"]');
     if (!el || priorReceipts.has(el) || document.querySelectorAll('#' + CSS.escape(expected)).length !== 1 ||
-        el.dataset.action !== target.kind || el.dataset.channel !== target.channel ||
+        el.dataset.action !== target.kind || !inConversation(el, target) ||
         el.dataset.message !== target.message || el.dataset.author !== target.author ||
         el.dataset.account !== target.operatorId || (target.kind === 'reaction' &&
         (el.dataset.emoji !== target.emoji || el.dataset.variant !== target.variant))) return null;
