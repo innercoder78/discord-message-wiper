@@ -1281,5 +1281,461 @@
     equal([f.records.get(f.first).deleted, [...f.records.get(f.second).reactions]], [false, ['wave/normal']]);
   });
 
+  const threadKinds = ['public-thread', 'private-thread'];
+  const threadAccess = () => f.scene.querySelector('[aria-label="Thread access"]');
+  const parentLink = () => f.scene.querySelector('[aria-label="Thread parent"]');
+  function threadTarget(kind, ...args) {
+    const [server, , ...values] = serverTarget(...args);
+    return [kind, server, f.channel, f.threadId, ...values];
+  }
+  function threadTargets() {
+    return run.targets.map(t => [t.conversationKind, t.server, t.parent, t.channel, t.operatorId, t.message,
+      t.author, t.name, t.time, t.kind, t.emoji || '', t.variant || '']);
+  }
+  function threadClick(action, message = f.first, ...details) {
+    return [action, f.server, f.channel, f.threadId, f.operator, message, ...details];
+  }
+  function threadDeletion(message = f.first) {
+    return ['more', 'menu', 'confirm'].map(action => threadClick(action, message));
+  }
+
+  for (const kind of threadKinds) {
+    for (const layout of ['thread-full', 'thread-side']) {
+      for (const parentKind of ['server-text', 'server-announcement']) {
+        await test([kind, layout, parentKind, 'binds child replies independently'].join(' · '), () => {
+          f.reset(kind, parentKind === 'server-announcement', { layout, parentKind });
+          const sibling = selectedLink().cloneNode(true);
+          sibling.removeAttribute('aria-current');
+          sibling.dataset.channel = otherChannel;
+          sibling.setAttribute('href', '/channels/' + f.server + '/' + otherChannel);
+          selectedLink().after(sibling);
+          equal(sibling.textContent, selectedLink().textContent);
+          f.addReaction(f.addRow(f.first));
+          const retained = f.addRow(f.second, f.peer);
+          f.addReaction(retained);
+          f.addReaction(retained, 'wave', 'super').dataset.account = f.peer;
+          f.addRow(third, f.operator, 'river');
+          const parentRow = f.addRow(fourth);
+          f.addReaction(parentRow);
+          parentRow.dataset.channel = f.channel;
+          delete parentRow.dataset.parent;
+          parentRow.querySelector('[aria-label="Message link"]').setAttribute('href',
+            '/channels/' + f.server + '/' + f.channel + '/' + fourth);
+          if (layout === 'thread-side') {
+            f.scene.querySelector('main > ol').append(parentRow);
+          } else {
+            const parentHistory = document.createElement('ol');
+            parentHistory.setAttribute('aria-label', 'Message history');
+            parentHistory.append(parentRow);
+            f.scene.append(parentHistory);
+          }
+          const preview = document.createElement('blockquote');
+          preview.append(retained.cloneNode(true));
+          f.historyList().firstElementChild.prepend(preview);
+          if (kind === 'public-thread' && parentKind === 'server-text') threadAccess().dataset.membership = 'nonmember';
+          review();
+          equal(run.conversation, { kind, server: f.server, channel: f.threadId, operator: f.operator,
+            parent: f.channel, parentKind, layout, title: f.threadTitle, membership: threadAccess().dataset.membership });
+          equal(threadTargets(), [threadTarget(kind, f.first, f.operator, 'River', 'message'),
+            threadTarget(kind, f.second, f.peer, 'River', 'reaction', 'wave', 'normal')]);
+          confirm();
+          clock.drain();
+          states('complete', 'confirmed', 'confirmed');
+          equal(f.ledger, [...threadDeletion(), threadClick('reaction', f.second, 'wave', 'normal')]);
+          equal([...f.records].map(([message, record]) => [message, record.deleted, [...record.reactions]]), [
+            [f.first, true, ['wave/normal']], [f.second, false, ['wave/super']],
+            [third, false, []], [fourth, false, ['wave/normal']]
+          ]);
+        });
+      }
+    }
+  }
+
+  for (const kind of threadKinds) {
+    await test(kind + ' excludes starters, references, publication copies and ambiguous rows', () => {
+      f.reset(kind, true, { layout: 'thread-side', parentKind: 'server-announcement' });
+      f.addRow(f.first);
+      const exclusions = [
+        { threadRole: 'starter' }, { threadRole: 'starter-reference' }, { threadRole: 'parent-message' },
+        { threadRole: '' }, { kind: 'thread-starter' }, { kind: 'system' },
+        { provenance: 'followed-copy' }, { publication: 'published' }, { publication: 'crossposted' },
+        { publication: '' }, { parent: '' }, { parent: otherChannel }, { channel: f.channel }
+      ].map((changes, i) => {
+        const row = f.addRow(String(300000000000010 + i));
+        Object.assign(row.dataset, changes);
+        return row;
+      });
+      const unidentified = f.addRow(f.second);
+      unidentified.querySelector('[aria-label="Author"]').removeAttribute('href');
+      const duplicate = f.addRow(third);
+      f.historyList().append(duplicate.cloneNode(true));
+      const wrongLink = f.addRow(fourth);
+      wrongLink.querySelector('[aria-label="Message link"]').setAttribute('href',
+        '/channels/' + f.server + '/' + f.channel + '/' + fourth);
+      exclusions.push(unidentified, duplicate, wrongLink);
+      for (const row of exclusions) f.addReaction(row);
+      review();
+      equal(threadTargets(), [threadTarget(kind, f.first, f.operator, 'River', 'message')]);
+      confirm();
+      clock.drain();
+      states('complete', 'confirmed');
+      equal(f.ledger, threadDeletion());
+      for (const row of exclusions) {
+        const record = f.records.get(row.dataset.message);
+        equal([record.deleted, [...record.reactions]], [false, ['wave/normal']]);
+      }
+    });
+  }
+
+  for (const [label, mutate] of [
+    ['missing parent link', () => parentLink().remove()],
+    ['missing parent identity', () => delete parentLink().dataset.channel],
+    ['conflicting parent link', () => parentLink().setAttribute('href', '/channels/' + f.server + '/' + otherChannel)],
+    ['parent kind outside the supported kinds', () => { parentLink().dataset.kind = 'forum'; }],
+    ['conflicting selected parent', () => { selectedLink().dataset.parent = otherChannel; }],
+    ['conflicting parent pane', () => { f.scene.querySelector('main').dataset.channel = otherChannel; }],
+    ['foreign server', () => { parentLink().dataset.server = otherServer; }],
+    ['wrong route for a side pane', () => history.replaceState(null, '', '#' + f.path)],
+    ['conflicting child history', () => { f.historyList().dataset.channel = otherChannel; }],
+    ['conflicting child kind', () => { f.historyList().dataset.kind = 'public-thread'; }],
+    ['conflicting results parent', () => { f.scene.querySelector('[aria-label="Action results"]').dataset.parent = otherChannel; }],
+    ['conflicting action layer parent', () => { f.scene.querySelector('[aria-label="Message actions layer"]').dataset.parent = otherChannel; }],
+    ['generic thread kind', () => { selectedLink().dataset.kind = 'thread'; }],
+    ['forum post kind', () => { selectedLink().dataset.kind = 'forum-post'; }],
+    ['duplicate active pane', () => f.historyList().parentElement.after(f.historyList().parentElement.cloneNode(true))],
+    ['duplicate child history', () => f.historyList().after(f.historyList().cloneNode(true))],
+    ['foreign account in access proof', () => { threadAccess().dataset.account = f.peer; }],
+    ['missing access proof', () => threadAccess().remove()],
+    ['denied access', () => { threadAccess().dataset.access = 'denied'; }],
+    ['missing permission', () => delete threadAccess().dataset.permission],
+    ['nonmember private access', () => { threadAccess().dataset.membership = 'nonmember'; }],
+    ['unknown membership', () => { threadAccess().dataset.membership = 'unknown'; }],
+    ['closed pane state', () => { threadAccess().dataset.open = 'false'; }],
+    ['locked thread', () => { threadAccess().dataset.locked = 'true'; }],
+    ['archived thread', () => { threadAccess().dataset.archived = 'true'; }],
+    ['unknown lock state', () => delete threadAccess().dataset.locked],
+    ['unknown archive state', () => delete threadAccess().dataset.archived]
+  ]) {
+    await test('private side pane rejects ' + label, () => {
+      f.reset('private-thread', true, { layout: 'thread-side' });
+      f.addRow(f.first);
+      mutate();
+      equal(review(), null);
+      equal(f.ledger, []);
+      equal(f.records.get(f.first).deleted, false);
+    });
+  }
+
+  for (const [label, key, value] of [
+    ['missing access', 'access', ''], ['revoked permission', 'permission', 'denied'],
+    ['missing membership', 'membership', ''], ['closed thread', 'open', 'false'],
+    ['locked thread', 'locked', 'true'], ['archived thread', 'archived', 'true']
+  ]) {
+    await test('public full page rejects ' + label, () => {
+      f.reset('public-thread');
+      f.addRow(f.first);
+      threadAccess().dataset[key] = value;
+      equal(review(), null);
+      equal(f.ledger, []);
+    });
+  }
+
+  for (const kind of threadKinds) {
+    for (const [phase, key, invalid, clickCount] of [
+      ['review', 'membership', 'nonmember', 0], ['delay', 'access', 'denied', 0],
+      ['hover', 'permission', 'denied', 0], ['menu', 'open', 'false', 1],
+      ['dialog', 'locked', 'true', 2], ['outcome', 'archived', 'true', 3]
+    ]) {
+      for (const transient of [false, true]) {
+        await test(kind + ' invalidates ' + phase + (transient ? ' on transient ' : ' on ') + key + ' change', () => {
+          f.reset(kind, true, { layout: 'thread-side' });
+          f.addRow(f.first);
+          if (phase === 'review') {
+            f.addRow(f.second);
+            review();
+          } else {
+            f.addReaction(f.addRow(f.second, f.peer));
+            review();
+            confirm();
+            while (run.state.phase !== phase && run.state.mode === 'running') clock.step();
+            equal([run.state.mode, run.state.phase], ['running', phase]);
+          }
+          const reviewed = phase === 'review'
+            ? [threadTarget(kind, f.first, f.operator, 'River', 'message'),
+              threadTarget(kind, f.second, f.operator, 'River', 'message')]
+            : [threadTarget(kind, f.first, f.operator, 'River', 'message'),
+              threadTarget(kind, f.second, f.peer, 'River', 'reaction', 'wave', 'normal')];
+          equal(threadTargets(), reviewed);
+          const prior = threadAccess().dataset[key];
+          threadAccess().dataset[key] = invalid;
+          if (transient) threadAccess().dataset[key] = prior;
+          if (phase === 'review') equal(run.confirm(true, true, 'DELETE'), false);
+          clock.drain();
+          clock.fireCancelled();
+          run.resume();
+          run.skip();
+          states('stopped', phase === 'outcome' ? 'unknown' : 'pending', 'pending');
+          equal(f.ledger, threadDeletion().slice(0, clickCount));
+          equal(f.records.get(f.first).deleted, phase === 'outcome');
+          equal(f.records.get(f.second).deleted, false);
+          equal(threadTargets(), reviewed);
+        });
+      }
+    }
+  }
+
+  for (const [phase, label, clickCount] of [
+    ['hover', 'More actions', 0], ['menu', 'Delete message', 1], ['dialog', 'Confirm delete message', 2]
+  ]) {
+    for (const change of ['management action', 'parent', 'channel']) {
+      await test('thread ' + phase + ' rejects wrong ' + change, () => {
+        f.reset('private-thread');
+        stage(phase);
+        const control = f.scene.querySelector('button[aria-label="' + label + '"]');
+        if (change === 'management action') {
+          control.dataset.action = 'delete-thread';
+          control.onclick = () => f.ledger.push(threadClick('delete-thread', f.threadId));
+        } else {
+          control.dataset[change] = otherChannel;
+        }
+        clock.drain();
+        states('stalled', 'failed');
+        equal(threadTargets(), [threadTarget('private-thread', f.first, f.operator, 'River', 'message')]);
+        equal(f.ledger, threadDeletion().slice(0, clickCount));
+        equal(f.records.get(f.first).deleted, false);
+      });
+    }
+  }
+
+  for (const binding of ['parent', 'channel']) {
+    for (const [role, phase, clickCount] of [['menu', 'menu', 1], ['dialog', 'dialog', 2], ['status', 'outcome', 3]]) {
+      await test('thread ' + role + ' rejects mismatched ' + binding + ' despite exact message ID', () => {
+        f.reset('public-thread');
+        stage(phase);
+        f.scene.querySelector('[role="' + role + '"]').dataset[binding] = otherChannel;
+        clock.drain();
+        states('stalled', phase === 'outcome' ? 'unknown' : 'failed');
+        equal(threadTargets(), [threadTarget('public-thread', f.first, f.operator, 'River', 'message')]);
+        equal(f.ledger, threadDeletion().slice(0, clickCount));
+        equal(f.records.get(f.first).deleted, phase === 'outcome');
+      });
+    }
+  }
+
+  for (const [label, mutate] of [
+    ['parent identity changes', () => { parentLink().dataset.channel = otherChannel; }],
+    ['parent link is replaced', () => parentLink().replaceWith(parentLink().cloneNode(true))],
+    ['transient competing child selection', () => {
+      const sibling = document.createElement('a');
+      sibling.textContent = f.threadTitle;
+      selectedLink().after(sibling);
+      sibling.setAttribute('aria-current', 'page');
+      sibling.removeAttribute('aria-current');
+    }],
+    ['transient second child history', () => {
+      const duplicate = f.historyList().cloneNode(true);
+      f.historyList().after(duplicate);
+      duplicate.remove();
+    }],
+    ['another list briefly claims the child history', () => {
+      const candidate = document.createElement('ol');
+      f.historyList().after(candidate);
+      candidate.setAttribute('aria-label', 'Message history');
+      candidate.setAttribute('aria-label', 'Other list');
+    }],
+    ['side pane closes and returns', () => {
+      const pane = f.historyList().parentElement;
+      const main = pane.parentElement;
+      pane.remove();
+      main.append(pane);
+    }],
+    ['navigation away from the parent and back', () => {
+      const start = location.hash;
+      history.replaceState(null, '', '#/channels/' + f.server + '/' + otherChannel);
+      history.replaceState(null, '', start);
+    }],
+    ['operator changes', () => f.scene.querySelector('[aria-label="Current account"]').setAttribute('href', '/users/' + f.peer)]
+  ]) {
+    await test('private thread invalidates a paused dialog when ' + label, () => {
+      f.reset('private-thread', true, { layout: 'thread-side' });
+      stage('dialog');
+      run.pause();
+      mutate();
+      run.resume();
+      clock.fireCancelled();
+      clock.drain();
+      states('stopped', 'pending');
+      equal(threadTargets(), [threadTarget('private-thread', f.first, f.operator, 'River', 'message')]);
+      equal(f.ledger, threadDeletion().slice(0, 2));
+      equal(f.records.get(f.first).deleted, false);
+    });
+  }
+
+  for (const phase of ['delay', 'outcome']) {
+    for (const transient of [false, true]) {
+      await test('thread reaction ' + phase + ' invalidates on ' + (transient ? 'transient ' : '') + 'parent change', () => {
+        f.reset('public-thread', false, { layout: 'thread-side' });
+        stage(phase, 'reaction');
+        run.pause();
+        const link = parentLink();
+        link.dataset.channel = otherChannel;
+        if (transient) link.dataset.channel = f.channel;
+        run.resume();
+        clock.fireCancelled();
+        clock.drain();
+        const dispatched = phase === 'outcome';
+        states('stopped', dispatched ? 'unknown' : 'pending');
+        equal(threadTargets(), [threadTarget('public-thread', f.first, f.peer, 'River', 'reaction', 'wave', 'normal')]);
+        equal(f.ledger, dispatched ? [threadClick('reaction', f.first, 'wave', 'normal')] : []);
+        equal([...f.records.get(f.first).reactions], dispatched ? [] : ['wave/normal']);
+      });
+    }
+    await test('thread reaction ' + phase + ' rejects a chip with the wrong parent identity', () => {
+      f.reset('private-thread');
+      const row = stage(phase, 'reaction');
+      row.querySelector('[data-action="toggle-own-reaction"]').dataset.parent = otherChannel;
+      clock.drain();
+      const dispatched = phase === 'outcome';
+      states('stalled', dispatched ? 'unknown' : 'failed');
+      equal(threadTargets(), [threadTarget('private-thread', f.first, f.peer, 'River', 'reaction', 'wave', 'normal')]);
+      equal(f.ledger, dispatched ? [threadClick('reaction', f.first, 'wave', 'normal')] : []);
+      equal([...f.records.get(f.first).reactions], dispatched ? [] : ['wave/normal']);
+    });
+  }
+
+  for (const [hook, clickCount] of [['more', 1], ['menu', 2], ['confirm', 3], ['reaction', 1]]) {
+    await test('thread invalidates when permission changes inside the ' + hook + ' handler', () => {
+      f.reset('private-thread');
+      const reaction = hook === 'reaction';
+      const row = f.addRow(f.first, reaction ? f.peer : f.operator);
+      if (reaction) f.addReaction(row);
+      f.behavior[hook] = () => {
+        threadAccess().dataset.permission = 'denied';
+        threadAccess().dataset.permission = 'granted';
+      };
+      f.addRow(f.second);
+      review();
+      confirm();
+      clock.drain();
+      clock.fireCancelled();
+      run.resume();
+      run.skip();
+      states('stopped', hook === 'confirm' || reaction ? 'unknown' : 'pending', 'pending');
+      equal(threadTargets(), [reaction ? threadTarget('private-thread', f.first, f.peer, 'River', 'reaction', 'wave', 'normal')
+        : threadTarget('private-thread', f.first, f.operator, 'River', 'message'),
+      threadTarget('private-thread', f.second, f.operator, 'River', 'message')]);
+      equal(f.ledger, reaction ? [threadClick('reaction', f.first, 'wave', 'normal')] : threadDeletion().slice(0, clickCount));
+      equal([...f.records].map(([message, record]) => [message, record.deleted, [...record.reactions]]),
+        [[f.first, false, reaction ? ['wave/normal'] : []], [f.second, false, []]]);
+    });
+  }
+
+  for (const [hook, role, clicksBeforeLoss] of [['more', 'menu', 1], ['menu', 'dialog', 2]]) {
+    await test('a delayed thread ' + role + ' cannot advance after a transient access loss', () => {
+      f.reset('private-thread', false, { layout: 'thread-side' });
+      let reveal;
+      f.behavior[hook] = (button, row) => { reveal = () => f.surface(role, button, row); };
+      stage(role);
+      clock.step();
+      states('running', 'pending');
+      threadAccess().dataset.access = 'denied';
+      threadAccess().dataset.access = 'granted';
+      reveal();
+      clock.drain();
+      states('stopped', 'pending');
+      equal(threadTargets(), [threadTarget('private-thread', f.first, f.operator, 'River', 'message')]);
+      equal(f.ledger, threadDeletion().slice(0, clicksBeforeLoss));
+      equal(f.records.get(f.first).deleted, false);
+    });
+  }
+
+  await test('thread respects a scoped explicit refusal without replay', () => {
+    f.reset('private-thread');
+    f.behavior.confirm = (control, row) => f.receipt(control, row, 'message', 'refused');
+    const row = stage('outcome');
+    clock.drain();
+    run.resume();
+    run.skip();
+    states('stalled', 'failed');
+    equal(threadTargets(), [threadTarget('private-thread', f.first, f.operator, 'River', 'message')]);
+    equal(f.ledger, threadDeletion());
+    equal([row.isConnected, f.records.get(f.first).deleted], [true, false]);
+  });
+
+  await test('public thread freezes both local date boundaries and own reactions on retained replies', () => {
+    f.reset('public-thread', false, { parentKind: 'server-announcement' });
+    const start = '2026-03-08T05:00:00.000Z';
+    const end = '2026-03-09T03:59:59.999Z';
+    f.addRow(f.first, f.operator, 'River', start);
+    const retained = f.addRow(f.second, f.peer, 'River', end);
+    f.addReaction(retained);
+    f.addReaction(retained, 'wave', 'super');
+    f.addReaction(f.addRow(third, f.peer, 'River', '2026-03-08T04:59:59.999Z'));
+    f.addRow(fourth, f.operator, 'River', '2026-03-09T04:00:00.000Z');
+    review({ ...f.settings, rangeMode: 'date', fromDate: '2026-03-08', toDate: '2026-03-08' });
+    const reviewed = [
+      threadTarget('public-thread', f.first, f.operator, 'River', 'message', '', '', start),
+      threadTarget('public-thread', f.second, f.peer, 'River', 'reaction', 'wave', 'normal', end),
+      threadTarget('public-thread', f.second, f.peer, 'River', 'reaction', 'wave', 'super', end)
+    ];
+    equal(threadTargets(), reviewed);
+    equal(Object.isFrozen(run.conversation) && Object.isFrozen(run.targets) && run.targets.every(Object.isFrozen), true);
+    const late = '300000000000005';
+    f.addRow(late, f.operator, 'River', start);
+    f.addReaction(retained, 'heart');
+    confirm();
+    clock.drain();
+    states('complete', 'confirmed', 'confirmed', 'confirmed');
+    equal(threadTargets(), reviewed);
+    equal(f.ledger, [...threadDeletion(), threadClick('reaction', f.second, 'wave', 'normal'),
+      threadClick('reaction', f.second, 'wave', 'super')]);
+    equal([...f.records].map(([message, record]) => [message, record.deleted, [...record.reactions]]), [
+      [f.first, true, []], [f.second, false, ['heart/normal']], [third, false, ['wave/normal']],
+      [fourth, false, []], [late, false, []]
+    ]);
+  });
+
+  for (const [label, mutate] of [
+    ['same-count row replacement', row => row.replaceWith(row.cloneNode(true))],
+    ['row removal and reinsertion', row => { row.remove(); f.historyList().append(row); }],
+    ['transient recycled row ID', row => { row.dataset.message = third; row.dataset.message = f.first; }],
+    ['transient row parent change', row => { row.dataset.parent = otherChannel; row.dataset.parent = f.channel; }],
+    ['transient publication change', row => { row.dataset.publication = 'published'; row.dataset.publication = 'unpublished'; }],
+    ['transient starter reference', row => { row.dataset.threadRole = 'starter-reference'; row.dataset.threadRole = 'reply'; }],
+    ['transient author reuse', row => {
+      const author = row.querySelector('[aria-label="Author"]');
+      author.setAttribute('href', '/users/' + f.peer);
+      author.setAttribute('href', '/users/' + f.operator);
+    }]
+  ]) {
+    await test('thread freezes the reviewed reply despite ' + label, () => {
+      f.reset('private-thread');
+      const row = stage('dialog');
+      mutate(row);
+      clock.drain();
+      states('stalled', 'failed');
+      equal(threadTargets(), [threadTarget('private-thread', f.first, f.operator, 'River', 'message')]);
+      equal(f.ledger, threadDeletion().slice(0, 2));
+      equal(f.records.get(f.first).deleted, false);
+    });
+  }
+
+  await test('thread keeps a deletion uncertain when the dispatched reply becomes published', () => {
+    f.reset('public-thread', false, { parentKind: 'server-announcement' });
+    f.behavior.confirm = (control, row) => {
+      row.dataset.publication = 'published';
+      f.receipt(control, row, 'message', 'deleted');
+      row.remove();
+    };
+    const row = stage('outcome');
+    clock.drain();
+    run.resume();
+    run.skip();
+    states('stalled', 'unknown');
+    equal(threadTargets(), [threadTarget('public-thread', f.first, f.operator, 'River', 'message')]);
+    equal(f.ledger, threadDeletion());
+    equal([row.isConnected, f.records.get(f.first).deleted], [false, false]);
+  });
+
   return results;
 })()

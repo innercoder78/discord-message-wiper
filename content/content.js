@@ -17,8 +17,8 @@ const ConversationReview = (() => {
     const targets = evidence.plan(ctx, filter);
     const outcomes = targets.map(() => 'pending');
     const bindings = Object.values(ctx).filter(value => value instanceof Element);
-    const sourceRows = new Set(ctx.server ? targets.map(target => target.row) : []);
-    const changedSources = new Set();
+    const serverRows = new Set(ctx.server ? targets.map(target => target.row) : []);
+    const changedRows = new Set();
     let mode = 'review';
     let phase = 'delay';
     let reason = '';
@@ -31,7 +31,7 @@ const ConversationReview = (() => {
     let surfaceId;
     let priorSurfaces;
     let boundSurface;
-    let surfaceReplaced;
+    let surfaceChanged;
     let receiptId;
     let priorReceipts;
 
@@ -48,7 +48,9 @@ const ConversationReview = (() => {
     const run = Object.freeze({
       conversation: Object.freeze({
         kind: ctx.kind, server: ctx.server, channel: ctx.channel, peer: ctx.peerId, operator: ctx.operatorId,
-        ...(ctx.roster && { title: ctx.title, members: Object.freeze(ctx.membership.split(' ')) })
+        ...(ctx.roster && { title: ctx.title, members: Object.freeze(ctx.membership.split(' ')) }),
+        ...(ctx.parent && { parent: ctx.parent, parentKind: ctx.parentKind, layout: ctx.layout,
+          title: ctx.title, membership: ctx.membership })
       }),
       targets, confirm, pause, resume, skip, stop,
       get state() {
@@ -67,7 +69,8 @@ const ConversationReview = (() => {
       const current = evidence.context(panel);
       const mutations = [...records, ...changes.takeRecords()];
       const lostBinding = mutations.some(record => {
-        if (ctx.roster?.contains(record.target) || ctx.groupName?.contains(record.target)) return true;
+        if (ctx.roster?.contains(record.target) || ctx.groupName?.contains(record.target) ||
+            (ctx.parent && evidence.threadContextChanged(ctx, record))) return true;
         if (record.type === 'attributes') return bindings.some(el => record.target.contains(el));
         return Array.from(record.removedNodes).some(node => bindings.some(el => node.contains(el)));
       });
@@ -76,23 +79,45 @@ const ConversationReview = (() => {
         return false;
       }
       for (const record of mutations) {
-        if (sourceRows.has(record.target) && evidence.sourceChanged(record)) changedSources.add(record.target);
+        if (serverRows.has(record.target) && evidence.sourceChanged(record)) changedRows.add(record.target);
+        if (ctx.parent) trackThreadRows(record);
       }
       if (phase === 'menu' || phase === 'dialog') trackSurface(mutations);
       return true;
     }
 
+    function trackThreadRows(record) {
+      if (record.type === 'childList') {
+        for (const row of record.addedNodes) {
+          if (serverRows.has(row)) changedRows.add(row);
+        }
+        if (record.target === ctx.root) {
+          const removalExpected = dispatched && targets[index].kind === 'message' ? targets[index].row : null;
+          for (const row of record.removedNodes) {
+            if (row !== removalExpected && serverRows.has(row)) changedRows.add(row);
+          }
+          return;
+        }
+      }
+      const element = record.target.nodeType === Node.ELEMENT_NODE ? record.target : record.target.parentElement;
+      const row = element?.closest('li');
+      if (serverRows.has(row) && evidence.threadRowChanged(record, row)) changedRows.add(row);
+    }
+
     function trackSurface(mutations) {
       const selector = '#' + CSS.escape(surfaceId);
       for (const mutation of mutations) {
+        if (ctx.parent && boundSurface && mutation.type === 'attributes' && mutation.target === boundSurface) {
+          surfaceChanged = true;
+        }
         for (const node of mutation.addedNodes) {
           if (node.nodeType !== Node.ELEMENT_NODE) continue;
           const match = node.matches(selector) ? node : node.querySelector(selector);
-          if (match && boundSurface && match !== boundSurface) surfaceReplaced = true;
+          if (match && boundSurface && match !== boundSurface) surfaceChanged = true;
           if (match) boundSurface = match;
         }
         if (boundSurface && Array.from(mutation.removedNodes).some(node => node.contains(boundSurface))) {
-          surfaceReplaced = true;
+          surfaceChanged = true;
         }
       }
     }
@@ -198,7 +223,7 @@ const ConversationReview = (() => {
       usedLinks.add(expected);
       surfaceId = expected;
       boundSurface = null;
-      surfaceReplaced = false;
+      surfaceChanged = false;
       opener = button;
       priorSurfaces = new Set(document.querySelectorAll('[role="menu"], [role="dialog"], [aria-modal="true"]'));
       // Set the phase before dispatch. A synchronous Pause/Stop must survive
@@ -247,7 +272,9 @@ const ConversationReview = (() => {
 
     function advance() {
       const target = targets[index];
-      if (changedSources.has(target.row)) return stall('Reviewed source or publication evidence changed');
+      if (changedRows.has(target.row)) {
+        return stall(ctx.parent ? 'Reviewed row evidence changed' : 'Reviewed source or publication evidence changed');
+      }
       const row = evidence.resolve(ctx, target, filter);
       if (phase === 'outcome') return observeOutcome(target, row);
       if (!row) return stall('Reviewed row unavailable or changed');
@@ -261,10 +288,10 @@ const ConversationReview = (() => {
           if (mode === 'running' && validateContext()) schedule(350);
           return;
         }
-        return openPopup(evidence.messageControl(ctx, row, moreActions, 'open-message-actions'), 'menu');
+        return openPopup(evidence.messageControl(ctx, row, moreActions, 'open-message-actions', target), 'menu');
       }
 
-      if (surfaceReplaced) return stall('Expected surface was replaced');
+      if (surfaceChanged) return stall(ctx.parent ? 'Expected surface changed' : 'Expected surface was replaced');
       const open = evidence.openSurfaces();
       if (!open.length) return waitAgain('Expected a unique target-bound ' + phase);
       const surface = evidence.popup(ctx, phase, surfaceId, target, open);
@@ -274,13 +301,13 @@ const ConversationReview = (() => {
       }
       if (phase === 'menu') {
         if (!evidence.enabled(opener) ||
-            opener !== evidence.messageControl(ctx, row, moreActions, 'open-message-actions')) {
+            opener !== evidence.messageControl(ctx, row, moreActions, 'open-message-actions', target)) {
           return stall('Row opener changed');
         }
         return openPopup(evidence.messageControl(ctx, surface,
-          ':scope > button[role="menuitem"][aria-label="Delete message"]', 'open-delete-dialog'), 'dialog');
+          ':scope > button[role="menuitem"][aria-label="Delete message"]', 'open-delete-dialog', target), 'dialog');
       }
-      return commit(evidence.messageControl(ctx, surface, ':scope > button[aria-label="Confirm delete message"]', 'confirm-delete'));
+      return commit(evidence.messageControl(ctx, surface, ':scope > button[aria-label="Confirm delete message"]', 'confirm-delete', target));
     }
   }
 
