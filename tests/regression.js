@@ -530,13 +530,19 @@
     equal(clicks(), ['more', 'menu', 'confirm']);
   });
 
-  function serverTargets() {
+  function scopedTargets() {
     return run.targets.map(t => [t.server, t.channel, t.operatorId, t.message, t.author, t.name, t.time,
       t.kind, t.emoji || '', t.variant || '']);
   }
 
   function serverTarget(message, author, name, kind, emoji = '', variant = '', time = '2026-03-08T12:00:00Z') {
     return [f.server, f.channel, f.operator, message, author, name, Date.parse(time), kind, emoji, variant];
+  }
+
+  function groupTarget(...args) {
+    const target = serverTarget(...args);
+    target[0] = null;
+    return target;
   }
 
   function deletionLedger(message) {
@@ -560,7 +566,7 @@
       f.addReaction(f.addRow(fourth, f.operator, 'Different nickname'), 'heart');
       review();
       equal(run.conversation, { kind: 'server-text', server: f.server, channel: f.channel, operator: f.operator });
-      equal(serverTargets(), [
+      equal(scopedTargets(), [
         serverTarget(f.first, f.operator, 'River', 'message'),
         serverTarget(f.second, f.peer, 'River', 'reaction', 'wave', 'normal'),
         serverTarget(third, otherAuthor, 'River', 'reaction', 'wave', 'super'),
@@ -638,7 +644,7 @@
       f.scene.append(outside);
     }
     review();
-    equal(serverTargets(), [serverTarget(f.first, f.operator, 'River', 'message'),
+    equal(scopedTargets(), [serverTarget(f.first, f.operator, 'River', 'message'),
       serverTarget(f.second, otherAuthor, 'River', 'reaction', 'heart', 'normal')]);
     confirm();
     clock.drain();
@@ -657,7 +663,7 @@
     foreign.querySelector('[aria-label="Message link"]').href = '/channels/' + otherServer + '/' + f.channel + '/' + third;
     review({ ...f.settings, rangeMode: 'date', fromDate: '2026-03-08', toDate: '2026-03-08' });
     f.addRow(fourth);
-    equal(serverTargets(), [serverTarget(f.first, f.operator, 'River', 'message', '', '', sent)]);
+    equal(scopedTargets(), [serverTarget(f.first, f.operator, 'River', 'message', '', '', sent)]);
     confirm();
     clock.drain();
     states('complete', 'confirmed');
@@ -672,7 +678,7 @@
     await test('server invalidates open confirmation after ' + change, () => {
       f.reset('server-text');
       stage('dialog');
-      equal(serverTargets(), [serverTarget(f.first, f.operator, 'River', 'message')]);
+      equal(scopedTargets(), [serverTarget(f.first, f.operator, 'River', 'message')]);
       mutate();
       clock.drain();
       clock.fireCancelled();
@@ -721,8 +727,284 @@
     f.addRow(f.first);
     f.addReaction(f.addRow(f.second, otherAuthor));
     review();
-    equal(serverTargets(), [serverTarget(f.first, f.operator, 'River', 'message'),
+    equal(scopedTargets(), [serverTarget(f.first, f.operator, 'River', 'message'),
       serverTarget(f.second, otherAuthor, 'River', 'reaction', 'wave', 'normal')]);
+    confirm();
+    clock.drain();
+    run.resume();
+    run.skip();
+    states('stalled', 'unknown', 'pending');
+    equal(f.ledger, deletionLedger(f.first));
+    equal([f.records.get(f.first).deleted, [...f.records.get(f.second).reactions]], [false, ['wave/normal']]);
+  });
+
+  await test('group DM identifies a renamed group, colliding authors and own reaction variants', () => {
+    f.reset('group-dm', true);
+    const title = 'River';
+    f.scene.querySelector('[aria-label="Group name"]').textContent = title;
+    f.addReaction(f.addRow(f.first));
+    const peerRow = f.addRow(f.second, f.peer);
+    f.addReaction(peerRow);
+    f.addReaction(peerRow, 'wave', 'super').dataset.account = f.peer;
+    f.addReaction(f.addRow(third, f.member), 'wave', 'super');
+    f.addReaction(f.addRow(fourth, f.operator, 'river'), 'heart');
+    review();
+    equal(run.conversation, { kind: 'group-dm', server: null, channel: f.channel, operator: f.operator,
+      title, members: [f.operator, f.peer, f.member] });
+    equal(Object.isFrozen(run.conversation.members), true);
+    equal(scopedTargets(), [
+      groupTarget(f.first, f.operator, 'River', 'message'),
+      groupTarget(f.second, f.peer, 'River', 'reaction', 'wave', 'normal'),
+      groupTarget(third, f.member, 'River', 'reaction', 'wave', 'super'),
+      groupTarget(fourth, f.operator, 'river', 'reaction', 'heart', 'normal')
+    ]);
+    confirm();
+    clock.drain();
+    states('complete', 'confirmed', 'confirmed', 'confirmed', 'confirmed');
+    equal(f.ledger, [...deletionLedger(f.first), ['reaction', f.second, 'wave', 'normal'],
+      ['reaction', third, 'wave', 'super'], ['reaction', fourth, 'heart', 'normal']]);
+    equal([...f.records].map(([message, record]) => [message, record.deleted, [...record.reactions]]), [
+      [f.first, true, ['wave/normal']], [f.second, false, ['wave/super']], [third, false, []], [fourth, false, []]
+    ]);
+  });
+
+  const roster = () => f.scene.querySelector('[aria-label="Group members"]');
+  const selectedLink = () => f.scene.querySelector('[aria-current="page"]');
+  for (const [change, mutate] of [
+    ['missing kind on the primary list', () => { delete f.scene.querySelector('ol').dataset.kind; }],
+    ['conflicting selected kind', () => { selectedLink().dataset.kind = 'one-to-one'; }],
+    ['explicit peer mixed with group evidence', () => { selectedLink().dataset.peer = f.peer; }],
+    ['conflicting selected scope', () => { selectedLink().dataset.channel = otherChannel; }],
+    ['foreign action layer', () => { f.scene.querySelector('[aria-label="Message actions layer"]').dataset.channel = otherChannel; }],
+    ['foreign roster', () => { roster().dataset.channel = otherChannel; }],
+    ['partial roster', () => { delete roster().dataset.complete; }],
+    ['operator absent from roster', () => roster().firstElementChild.remove()],
+    ['duplicate member profile', () => f.addMember(f.peer)],
+    ['unidentified member', () => roster().lastElementChild.removeAttribute('href')],
+    ['competing primary history', () => {
+      const root = f.scene.querySelector('ol');
+      root.after(root.cloneNode());
+    }],
+    ['pins posing as primary history', () => { f.scene.querySelector('main').dataset.pane = 'pins'; }]
+  ]) {
+    await test('group DM rejects ' + change, () => {
+      f.reset('group-dm');
+      f.addRow(f.first);
+      mutate();
+      equal(review(), null);
+      equal(f.ledger, []);
+      equal(f.records.get(f.first).deleted, false);
+    });
+  }
+
+  await test('group DM kind is explicit even after the roster drops to two accounts', () => {
+    f.reset('group-dm');
+    roster().lastElementChild.remove();
+    f.addRow(f.first);
+    review();
+    equal([run.conversation.kind, run.conversation.members], ['group-dm', [f.operator, f.peer]]);
+    equal(scopedTargets(), [groupTarget(f.first, f.operator, 'River', 'message')]);
+    equal(f.ledger, []);
+  });
+
+  await test('one-on-one DM rejects a conflicting group primary list', () => {
+    f.addRow(f.first);
+    f.scene.querySelector('ol').dataset.kind = 'group-dm';
+    equal(review(), null);
+    equal(f.ledger, []);
+  });
+
+  await test('group DM excludes notices, calls, owner controls, previews, pins and nonmember authors', () => {
+    f.reset('group-dm', true);
+    const own = f.addRow(f.first);
+    const peerRow = f.addRow(f.second, f.peer);
+    f.addReaction(peerRow, 'heart');
+    const preview = document.createElement('blockquote');
+    preview.append(own.cloneNode(true));
+    peerRow.prepend(preview);
+    for (const [message, kind] of [[third, 'membership-notice'], [fourth, 'call-event'],
+      ['300000000000005', 'group-management'], ['300000000000006', 'pin-notice']]) {
+      const excluded = f.addRow(message);
+      excluded.dataset.kind = kind;
+      f.addReaction(excluded);
+    }
+    const unidentified = f.addRow('300000000000007');
+    unidentified.querySelector('[aria-label="Author"]').removeAttribute('href');
+    f.addReaction(unidentified);
+    const former = f.addRow('300000000000008', '100000000000004');
+    f.addReaction(former);
+    for (const label of ['Pins', 'Search results', 'Call history']) {
+      const outside = document.createElement('ol');
+      outside.setAttribute('aria-label', label);
+      outside.append(own.cloneNode(true), peerRow.cloneNode(true));
+      f.scene.querySelector('main').append(outside);
+    }
+    review();
+    equal(scopedTargets(), [groupTarget(f.first, f.operator, 'River', 'message'),
+      groupTarget(f.second, f.peer, 'River', 'reaction', 'heart', 'normal')]);
+    confirm();
+    clock.drain();
+    states('complete', 'confirmed', 'confirmed');
+    equal(f.ledger, [...deletionLedger(f.first), ['reaction', f.second, 'heart', 'normal']]);
+    equal([...f.records.values()].slice(2).map(record => [record.deleted, [...record.reactions]]),
+      Array.from({ length: 6 }, () => [false, ['wave/normal']]));
+  });
+
+  await test('group DM freezes local-day endpoints and excludes late history', () => {
+    f.reset('group-dm');
+    const start = '2026-03-08T05:00:00.000Z';
+    const end = '2026-03-09T03:59:59.999Z';
+    f.addRow(f.first, f.operator, 'River', start);
+    f.addReaction(f.addRow(f.second, f.member, 'River', end));
+    f.addRow(third, f.operator, 'River', '2026-03-08T04:59:59.999Z');
+    f.addReaction(f.addRow(fourth, f.peer, 'River', '2026-03-09T04:00:00.000Z'));
+    review({ ...f.settings, rangeMode: 'date', fromDate: '2026-03-08', toDate: '2026-03-08' });
+    const late = '300000000000005';
+    f.addRow(late);
+    equal(scopedTargets(), [groupTarget(f.first, f.operator, 'River', 'message', '', '', start),
+      groupTarget(f.second, f.member, 'River', 'reaction', 'wave', 'normal', end)]);
+    confirm();
+    clock.drain();
+    states('complete', 'confirmed', 'confirmed');
+    equal(f.ledger, [...deletionLedger(f.first), ['reaction', f.second, 'wave', 'normal']]);
+    equal(f.records.get(late).deleted, false);
+  });
+
+  for (const [change, mutate] of [
+    ['member joins', () => f.addMember('100000000000004')],
+    ['member leaves', () => roster().lastElementChild.remove()],
+    ['membership changes and returns in the same task', () => f.addMember('100000000000004').remove()],
+    ['roster is replaced with identical profiles', () => roster().replaceWith(roster().cloneNode(true))],
+    ['account switches to a same-name member', () => {
+      f.scene.querySelector('[aria-label="Current account"]').href = '/users/' + f.peer;
+    }],
+    ['another group is selected', () => history.pushState(null, '', '#/channels/@me/' + otherChannel)],
+    ['the primary history is replaced', () => {
+      const root = f.scene.querySelector('ol');
+      root.replaceWith(root.cloneNode(true));
+    }]
+  ]) {
+    await test('group DM invalidates review and in-flight controls when ' + change, () => {
+      for (const phase of ['review', 'dialog']) {
+        f.reset('group-dm');
+        if (phase === 'dialog') stage(phase);
+        else {
+          f.addRow(f.first);
+          review();
+        }
+        equal(scopedTargets(), [groupTarget(f.first, f.operator, 'River', 'message')]);
+        mutate();
+        if (phase === 'review') equal(run.confirm(true, true, 'DELETE'), false);
+        clock.drain();
+        clock.fireCancelled();
+        states('stopped', 'pending');
+        equal(f.ledger, phase === 'review' ? [] : deletionLedger(f.first).slice(0, 2));
+        equal(f.records.get(f.first).deleted, false);
+      }
+    });
+  }
+
+  await test('group-to-one-on-one navigation invalidates a paused run with the same route and row', () => {
+    f.reset('group-dm');
+    stage('hover');
+    run.pause();
+    roster().remove();
+    const header = f.scene.querySelector('header');
+    const peerLink = f.scene.querySelector('[aria-label="Current account"]').cloneNode(true);
+    peerLink.setAttribute('aria-label', 'DM peer');
+    peerLink.setAttribute('href', '/users/' + f.peer);
+    header.replaceChildren(peerLink);
+    for (const node of [selectedLink(), header, f.scene.querySelector('ol')]) node.dataset.kind = 'one-to-one';
+    selectedLink().dataset.peer = f.peer;
+    run.resume();
+    clock.fireCancelled();
+    states('stopped', 'pending');
+    equal(f.ledger, []);
+    review();
+    equal(run.conversation.kind, 'one-to-one');
+    equal(scopedTargets(), [groupTarget(f.first, f.operator, 'River', 'message')]);
+  });
+
+  await test('group DM cannot commit a replaced reviewed row after pause', () => {
+    f.reset('group-dm');
+    const row = stage('dialog');
+    run.pause();
+    row.replaceWith(row.cloneNode(true));
+    run.resume();
+    clock.fireCancelled();
+    clock.drain();
+    states('stalled', 'failed');
+    equal(scopedTargets(), [groupTarget(f.first, f.operator, 'River', 'message')]);
+    equal(f.ledger, deletionLedger(f.first).slice(0, 2));
+    equal(f.records.get(f.first).deleted, false);
+  });
+
+  await test('group DM rename clears confirmation readiness when the review is idle', async () => {
+    f.reset('group-dm');
+    f.addRow(f.first);
+    review();
+    const initialTitle = run.conversation.title;
+    const confirmButton = f.panel.querySelector('#confirm');
+    f.panel.querySelector('#irreversible').checked = true;
+    f.panel.querySelector('#selected-conversation').checked = true;
+    const typed = f.panel.querySelector('#typed');
+    typed.value = 'DELETE';
+    typed.dispatchEvent(new Event('input'));
+    equal(confirmButton.disabled, false);
+    f.scene.querySelector('[aria-label="Group name"]').textContent = 'Renamed group';
+    await Promise.resolve();
+    states('stopped', 'pending');
+    equal([confirmButton.disabled, run.conversation.title], [true, initialTitle]);
+    equal(scopedTargets(), [groupTarget(f.first, f.operator, 'River', 'message')]);
+    equal(f.ledger, []);
+  });
+
+  await test('group DM roster changes after dispatch leave the selected reaction unknown', () => {
+    f.reset('group-dm');
+    f.behavior.reaction = () => roster().lastElementChild.remove();
+    f.addReaction(f.addRow(f.first, f.peer));
+    f.addRow(f.second);
+    review();
+    equal(scopedTargets(), [groupTarget(f.first, f.peer, 'River', 'reaction', 'wave', 'normal'),
+      groupTarget(f.second, f.operator, 'River', 'message')]);
+    confirm();
+    clock.drain();
+    run.resume();
+    run.skip();
+    states('stopped', 'unknown', 'pending');
+    equal(f.ledger, [['reaction', f.first, 'wave', 'normal']]);
+    equal([[...f.records.get(f.first).reactions], f.records.get(f.second).deleted], [['wave/normal'], false]);
+  });
+
+  await test('group DM reaction disappearance stays unknown and cannot replay or advance', () => {
+    f.reset('group-dm');
+    f.behavior.reaction = chip => chip.remove();
+    f.addReaction(f.addRow(f.first, f.peer));
+    f.addRow(f.second);
+    review();
+    equal(scopedTargets(), [groupTarget(f.first, f.peer, 'River', 'reaction', 'wave', 'normal'),
+      groupTarget(f.second, f.operator, 'River', 'message')]);
+    confirm();
+    clock.drain();
+    run.resume();
+    run.skip();
+    states('stalled', 'unknown', 'pending');
+    equal(f.ledger, [['reaction', f.first, 'wave', 'normal']]);
+    equal([[...f.records.get(f.first).reactions], f.records.get(f.second).deleted], [['wave/normal'], false]);
+  });
+
+  await test('group DM deletion cannot be confirmed by a receipt for another group', () => {
+    f.reset('group-dm');
+    f.behavior.confirm = (control, row) => {
+      f.receipt(control, row, 'message', 'deleted');
+      f.scene.querySelector('[role="status"]').dataset.channel = otherChannel;
+      row.remove();
+    };
+    f.addRow(f.first);
+    f.addReaction(f.addRow(f.second, f.member));
+    review();
+    equal(scopedTargets(), [groupTarget(f.first, f.operator, 'River', 'message'),
+      groupTarget(f.second, f.member, 'River', 'reaction', 'wave', 'normal')]);
     confirm();
     clock.drain();
     run.resume();
