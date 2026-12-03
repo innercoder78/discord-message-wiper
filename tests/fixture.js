@@ -6,9 +6,9 @@ const fixture = (() => {
   const operator = '100000000000001';
   const peer = '100000000000002';
   const channel = '200000000000001';
+  const server = '400000000000001';
   const first = '300000000000001';
   const second = '300000000000002';
-  const path = '/channels/@me/' + channel;
   const settings = { rangeMode: 'everything', displayName: 'River', deleteMessages: true, undoReactions: true };
   const ledger = [];
   const records = new Map();
@@ -17,6 +17,8 @@ const fixture = (() => {
   let nextId = 0;
   let run;
   let behavior = {};
+  let activeServer;
+  let path;
   const get = id => document.getElementById(id);
 
   function button(label, handler) {
@@ -30,6 +32,7 @@ const fixture = (() => {
 
   function bind(target, row) {
     Object.assign(target.dataset, { channel, message: row.dataset.message, account: operator });
+    if (activeServer) target.dataset.server = activeServer;
   }
 
   function receipt(control, row, kind, result) {
@@ -53,7 +56,7 @@ const fixture = (() => {
     Object.assign(chip.dataset, { action: 'toggle-own-reaction', account: operator, emoji, variant });
     chip.setAttribute('aria-pressed', String(selected));
     chip.setAttribute('aria-details', 'feedback-' + ++nextId);
-    row.querySelector('[aria-label="Reactions"]').append(chip);
+    row.querySelector(':scope > [aria-label="Reactions"]').append(chip);
     if (selected) records.get(row.dataset.message).reactions.add(emoji + '/' + variant);
     return chip;
   }
@@ -73,6 +76,7 @@ const fixture = (() => {
       ledger.push(['more', message]);
       if (behavior.more) return behavior.more(more, row);
       const menu = surface('menu', more, row);
+      if (activeServer && author !== operator && scene.querySelector('main').dataset.manageMessages !== 'true') return;
       const item = button('Delete message', () => {
         ledger.push(['menu', message]);
         menu.remove();
@@ -111,35 +115,54 @@ const fixture = (() => {
     return el;
   }
 
-  function reset() {
+  function reset(kind = 'one-to-one', manageMessages = false) {
     run?.stop();
     ledger.length = 0;
     records.clear();
     behavior = {};
+    activeServer = kind === 'server-text' ? server : null;
+    path = '/channels/' + (activeServer ?? '@me') + '/' + channel;
     history.replaceState(null, '', '#' + path);
     scene.innerHTML = `
       <a data-kind="user" aria-label="Current account">Operator</a>
-      <nav><a aria-current="page" data-kind="one-to-one">Fixture DM</a></nav>
+      <nav>${activeServer ? '<a aria-current="true" aria-label="Selected server" data-kind="server">Fixture server</a>' : ''}
+        <a aria-current="page" data-kind="${kind}">Fixture conversation</a>
+      </nav>
       <main>
-        <header data-kind="one-to-one"><a data-kind="user" aria-label="DM peer">Peer</a></header>
+        <header data-kind="${kind}">${activeServer ? 'Fixture text channel' : '<a data-kind="user" aria-label="DM peer">Peer</a>'}</header>
         <ol aria-label="Message history"></ol>
         <section aria-label="Action results"></section>
       </main>
       <div aria-label="Message actions layer"></div>`;
     scene.querySelector('[aria-label="Current account"]').setAttribute('href', '/users/' + operator);
-    scene.querySelector('nav a').setAttribute('href', path);
-    scene.querySelector('nav a').dataset.peer = peer;
+    const selected = scene.querySelector('nav [aria-current="page"]');
+    selected.setAttribute('href', path);
     scene.querySelector('header').dataset.channel = scene.querySelector('ol').dataset.channel = channel;
-    scene.querySelector('[aria-label="DM peer"]').setAttribute('href', '/users/' + peer);
+    if (activeServer) {
+      scene.querySelector('[aria-label="Selected server"]').setAttribute('href', '/servers/' + server);
+      scene.querySelector('ol').dataset.kind = kind;
+      Object.assign(scene.querySelector('main').dataset, { pane: 'conversation', manageMessages: String(manageMessages) });
+      for (const element of [selected, ...scene.querySelectorAll('header, ol, [aria-label="Action results"], [aria-label="Message actions layer"]')]) {
+        Object.assign(element.dataset, { server, channel });
+      }
+    } else {
+      selected.dataset.peer = peer;
+      scene.querySelector('[aria-label="DM peer"]').setAttribute('href', '/users/' + peer);
+    }
   }
 
   function review(options = settings, clock = window) {
-    run = DmReview.open(panel, options, render, clock);
-    get('irreversible').checked = get('dm').checked = false;
+    run = ConversationReview.open(panel, options, render, clock);
+    get('irreversible').checked = get('selected-conversation').checked = false;
     get('typed').value = '';
+    get('conversation-ack').textContent = run?.conversation.kind === 'server-text'
+      ? 'I confirm this is the selected server text channel.'
+      : 'I confirm this is a one-on-one DM.';
+    const conversation = run?.conversation;
     get('plan').textContent = run ? [
-      'Fixture DM ' + run.conversation.channel,
-      'Peer ' + run.conversation.peer + ' · operator ' + run.conversation.operator,
+      conversation.server ? 'Fixture server ' + conversation.server + ' · text channel ' + conversation.channel
+        : 'Fixture DM ' + conversation.channel + ' · peer ' + conversation.peer,
+      'Operator ' + conversation.operator,
       'Display name ' + options.displayName,
       options.rangeMode === 'date' ? options.fromDate + ' through ' + options.toDate : 'All loaded dates',
       run.targets.filter(t => t.kind === 'message').length + ' messages · ' +
@@ -162,7 +185,7 @@ const fixture = (() => {
       label => label + ' ' + (state?.outcomes.filter(s => s === label).length || 0));
     get('progress').textContent = state ? [state.mode, state.reason, ...counts].filter(Boolean).join(' · ') : '';
     get('confirm').disabled = !(state?.mode === 'review' && run.targets.length &&
-      get('irreversible').checked && get('dm').checked && get('typed').value === 'DELETE');
+      get('irreversible').checked && get('selected-conversation').checked && get('typed').value === 'DELETE');
   }
 
   function reviewForm() {
@@ -172,17 +195,17 @@ const fixture = (() => {
     });
   }
 
-  for (const id of ['irreversible', 'dm', 'typed']) get(id).oninput = render;
+  for (const id of ['irreversible', 'selected-conversation', 'typed']) get(id).oninput = render;
   for (const id of ['name', 'messages', 'reactions', 'all', 'from', 'to']) get(id).oninput = () => run?.stop('Filters changed. Review again.');
   for (const id of ['pause', 'resume', 'skip', 'stop']) get(id).onclick = () => run?.[id]();
   get('review').onclick = reviewForm;
-  get('confirm').onclick = () => run?.confirm(get('irreversible').checked, get('dm').checked, get('typed').value);
+  get('confirm').onclick = () => run?.confirm(get('irreversible').checked, get('selected-conversation').checked, get('typed').value);
   get('close').onclick = () => { run?.stop('Closed'); panel.remove(); };
 
   reset();
   addRow(first);
   addReaction(addRow(second, peer));
   reviewForm();
-  return { operator, peer, channel, first, second, path, settings, ledger, records, scene, panel, reset, review,
+  return { operator, peer, channel, server, first, second, get path() { return path; }, settings, ledger, records, scene, panel, reset, review,
     addRow, addReaction, surface, receipt, get behavior() { return behavior; } };
 })();

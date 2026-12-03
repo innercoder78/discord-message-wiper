@@ -15,11 +15,13 @@ The popup is static, and the manifest registers no content scripts. The extensio
 
 ## What the offline engine does
 
-The fixture models a one-on-one DM. Review binds one conversation, peer, operator account and loaded list. The plan shows the individual message and reaction targets. An own-message target requires a matching author profile ID **and** the exact display name. Reaction removal applies only to an individually identified emoji and variant selected by the operator on a message retained by the plan.
+The offline fixture models one-on-one DMs and ordinary server text channels. Review binds one selected conversation and loaded message list to the operator account. A DM also requires a verified fixture peer. A server text channel requires agreeing fixture evidence for the selected server, channel and primary message list.
+
+The plan shows individual message and reaction targets. Message deletion requires the operator’s author profile ID **and** the exact display name shown on the row, which can be a server nickname. Other authors can share that name. Moderation permissions do not affect eligibility. Reaction removal applies only to an individually identified emoji and variant selected by the operator on a retained message, including messages by other identified authors. Thread starters, reply previews, search results, pins and other panes are outside the fixture plan.
 
 **Everything** covers the eligible rows loaded at review. A newly loaded message requires a fresh review. Date ranges use the host message’s original sent time, with inclusive local boundaries from `00:00:00.000` through `23:59:59.999`. Both endpoints may be on the same day. The fixture has no evidence of when a reaction was added.
 
-The fixture requires both acknowledgments and an exact typed `DELETE`. It waits 1–2 seconds before each target and rechecks evidence before each control. Pause cancels the next step. Resume rechecks the same item and phase. Skip advances one uncommitted item. Stop, closing the overlay, starting another review or losing the bound context invalidates pending callbacks.
+The fixture requires acknowledgment of irreversibility, acknowledgment of the selected conversation and an exact typed `DELETE`. It waits 1–2 seconds before each target and rechecks evidence before each control. Pause cancels the next step. Resume rechecks the same item and phase. Skip advances one uncommitted item. Stop, closing the overlay, starting another review or losing the bound context invalidates pending callbacks.
 
 Each item has one outcome. **Pending** covers work awaiting action or feedback. **Confirmed** requires affirmative evidence for that target. **Skipped** records an explicit skip before dispatch. **Failed** records a missing prerequisite or an explicit refusal. **Unknown** means a dispatched action could not be verified. Disappearance alone cannot confirm either action. An unknown result suspends the queue, including on the final item.
 
