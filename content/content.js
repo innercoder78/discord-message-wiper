@@ -42,7 +42,8 @@ const ConversationReview = (() => {
     window.navigation?.addEventListener('navigate', invalidate, listen);
     const run = Object.freeze({
       conversation: Object.freeze({
-        kind: ctx.kind, server: ctx.server, channel: ctx.channel, peer: ctx.peerId, operator: ctx.operatorId
+        kind: ctx.kind, server: ctx.server, channel: ctx.channel, peer: ctx.peerId, operator: ctx.operatorId,
+        ...(ctx.roster && { title: ctx.title, members: Object.freeze(ctx.membership.split(' ')) })
       }),
       targets, confirm, pause, resume, skip, stop,
       get state() {
@@ -61,6 +62,7 @@ const ConversationReview = (() => {
       const current = evidence.context(panel);
       const mutations = [...records, ...changes.takeRecords()];
       const lostBinding = mutations.some(record => {
+        if (ctx.roster?.contains(record.target) || ctx.groupName?.contains(record.target)) return true;
         if (record.type === 'attributes') return bindings.some(el => record.target.contains(el));
         return Array.from(record.removedNodes).some(node => bindings.some(el => node.contains(el)));
       });

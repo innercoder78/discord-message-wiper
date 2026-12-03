@@ -33,6 +33,23 @@ const ConversationEvidence = (() => {
     return element.dataset.channel === channel && (element.dataset.server ?? null) === server;
   }
 
+  function groupEvidence(ctx) {
+    const { nav, header, root, layer, feedback, operatorId } = ctx;
+    if (!inConversation(nav, ctx) || root.dataset.kind !== ctx.kind ||
+        root.parentElement.dataset.pane !== 'conversation' || nav.hasAttribute('data-peer') ||
+        header.querySelector(':scope > [aria-label="DM peer"]') ||
+        !inConversation(layer, ctx) || !inConversation(feedback, ctx)) return null;
+
+    const roster = one(header, ':scope > [aria-label="Group members"]');
+    const groupName = one(header, ':scope > [aria-label="Group name"]');
+    const title = groupName?.textContent.trim();
+    if (!title || !roster || !inConversation(roster, ctx) || roster.dataset.complete !== 'true') return null;
+    const members = Array.from(roster.children, link => link.matches('a') && visible(link) && profile(link));
+    if (members.length < 2 || members.some(member => !member) ||
+        new Set(members).size !== members.length || !members.includes(operatorId)) return null;
+    return { ...ctx, roster, groupName, title, membership: members.sort().join(' ') };
+  }
+
   function context(panel) {
     const offline = location.protocol === 'file:' || location.origin === 'https://dm-fixture.invalid';
     if (!offline || !visible(panel)) return null;
@@ -40,16 +57,16 @@ const ConversationEvidence = (() => {
     if (!path) return null;
     const [, channelPath, area, channel] = path;
     const server = area === '@me' ? null : area;
-    const kind = server ? 'server-text' : 'one-to-one';
     const scope = { channel, server };
     const nav = one(document, 'nav a[aria-current="page"]');
+    const kind = server ? 'server-text' : nav?.dataset.kind;
     const account = one(document, 'a[aria-label="Current account"]');
     const header = one(document, 'main > header[data-kind]');
     const root = one(document, 'main > ol[aria-label="Message history"]');
     const layer = one(document, '[aria-label="Message actions layer"]');
     const feedback = one(document, 'main > section[aria-label="Action results"]');
     const operatorId = profile(account);
-    if (!nav || !header || !root || !layer || !feedback || !operatorId ||
+    if ((!server && !['one-to-one', 'group-dm'].includes(kind)) || !nav || !header || !root || !layer || !feedback || !operatorId ||
         nav.dataset.kind !== kind || header.dataset.kind !== kind ||
         nav.getAttribute('href') !== channelPath || !inConversation(header, scope) || !inConversation(root, scope) ||
         feedback.parentElement !== root.parentElement || root.parentElement !== header.parentElement) return null;
@@ -63,6 +80,10 @@ const ConversationEvidence = (() => {
           !inConversation(layer, scope) || !inConversation(feedback, scope)) return null;
       return { ...ctx, selectedServer };
     }
+
+    if (kind === 'group-dm') return groupEvidence(ctx);
+    if ((root.hasAttribute('data-kind') && root.dataset.kind !== kind) ||
+        header.querySelector(':scope > [aria-label="Group members"], :scope > [aria-label="Group name"]')) return null;
 
     const peer = one(header, ':scope > a[aria-label="DM peer"]');
     const peerId = profile(peer);
@@ -102,6 +123,7 @@ const ConversationEvidence = (() => {
     const timestamp = sent?.dateTime;
     if (permalink?.getAttribute('href') !== ctx.channelPath + '/' + message ||
         !author || (ctx.kind === 'one-to-one' && author !== ctx.operatorId && author !== ctx.peerId) || !name ||
+        (ctx.kind === 'group-dm' && !ctx.membership.split(' ').includes(author)) ||
         !timestamp || !instant.test(timestamp) ||
         !Number.isFinite(boundary(timestamp.slice(0, 10), false))) return null;
     const time = Date.parse(timestamp);

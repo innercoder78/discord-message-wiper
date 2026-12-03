@@ -5,6 +5,8 @@ const fixture = (() => {
 
   const operator = '100000000000001';
   const peer = '100000000000002';
+  const member = '100000000000003';
+  const groupTitle = 'Weekend plans';
   const channel = '200000000000001';
   const server = '400000000000001';
   const first = '300000000000001';
@@ -61,6 +63,16 @@ const fixture = (() => {
     return chip;
   }
 
+  function addMember(memberId) {
+    const roster = scene.querySelector('[aria-label="Group members"]');
+    const link = document.createElement('a');
+    link.dataset.kind = 'user';
+    link.setAttribute('href', '/users/' + memberId);
+    link.textContent = 'River';
+    roster.append(link);
+    return link;
+  }
+
   function addRow(message, author = operator, name = 'River', timestamp = '2026-03-08T12:00:00Z') {
     const row = document.createElement('li');
     Object.assign(row.dataset, { message, kind: 'ordinary' });
@@ -115,12 +127,16 @@ const fixture = (() => {
     return el;
   }
 
-  function reset(kind = 'one-to-one', manageMessages = false) {
+  function reset(kind = 'one-to-one', privilegedControls = false) {
     run?.stop();
     ledger.length = 0;
     records.clear();
     behavior = {};
     activeServer = kind === 'server-text' ? server : null;
+    const group = kind === 'group-dm';
+    const heading = activeServer ? 'Fixture text channel' : group
+      ? '<span aria-label="Group name"></span><div aria-label="Group members" data-complete="true"></div>'
+      : '<a data-kind="user" aria-label="DM peer">Peer</a>';
     path = '/channels/' + (activeServer ?? '@me') + '/' + channel;
     history.replaceState(null, '', '#' + path);
     scene.innerHTML = `
@@ -129,7 +145,7 @@ const fixture = (() => {
         <a aria-current="page" data-kind="${kind}">Fixture conversation</a>
       </nav>
       <main>
-        <header data-kind="${kind}">${activeServer ? 'Fixture text channel' : '<a data-kind="user" aria-label="DM peer">Peer</a>'}</header>
+        <header data-kind="${kind}">${heading}</header>
         <ol aria-label="Message history"></ol>
         <section aria-label="Action results"></section>
       </main>
@@ -138,12 +154,25 @@ const fixture = (() => {
     const selected = scene.querySelector('nav [aria-current="page"]');
     selected.setAttribute('href', path);
     scene.querySelector('header').dataset.channel = scene.querySelector('ol').dataset.channel = channel;
-    if (activeServer) {
-      scene.querySelector('[aria-label="Selected server"]').setAttribute('href', '/servers/' + server);
+    if (activeServer || group) {
+      const pane = scene.querySelector('main');
+      if (activeServer) {
+        scene.querySelector('[aria-label="Selected server"]').setAttribute('href', '/servers/' + server);
+        pane.dataset.manageMessages = String(privilegedControls);
+      }
       scene.querySelector('ol').dataset.kind = kind;
-      Object.assign(scene.querySelector('main').dataset, { pane: 'conversation', manageMessages: String(manageMessages) });
+      pane.dataset.pane = 'conversation';
       for (const element of [selected, ...scene.querySelectorAll('header, ol, [aria-label="Action results"], [aria-label="Message actions layer"]')]) {
-        Object.assign(element.dataset, { server, channel });
+        element.dataset.channel = channel;
+        if (activeServer) element.dataset.server = activeServer;
+      }
+      if (group) {
+        const header = scene.querySelector('header');
+        header.querySelector('[aria-label="Group name"]').textContent = groupTitle;
+        header.querySelector('[aria-label="Group members"]').dataset.channel = channel;
+        for (const memberId of [operator, peer, member]) addMember(memberId);
+        header.append(button('Start group call', () => ledger.push(['call', channel])));
+        if (privilegedControls) header.append(button('Remove group member', () => ledger.push(['remove-member', peer])));
       }
     } else {
       selected.dataset.peer = peer;
@@ -157,10 +186,14 @@ const fixture = (() => {
     get('typed').value = '';
     get('conversation-ack').textContent = run?.conversation.kind === 'server-text'
       ? 'I confirm this is the selected server text channel.'
-      : 'I confirm this is a one-on-one DM.';
+      : run?.conversation.kind === 'group-dm'
+        ? 'I confirm this is the selected group DM.'
+        : 'I confirm this is a one-on-one DM.';
     const conversation = run?.conversation;
     get('plan').textContent = run ? [
       conversation.server ? 'Fixture server ' + conversation.server + ' · text channel ' + conversation.channel
+        : conversation.kind === 'group-dm' ? 'Fixture group DM ' + conversation.channel + ' · ' + conversation.title +
+          ' · members ' + conversation.members.join(', ')
         : 'Fixture DM ' + conversation.channel + ' · peer ' + conversation.peer,
       'Operator ' + conversation.operator,
       'Display name ' + options.displayName,
@@ -207,5 +240,5 @@ const fixture = (() => {
   addReaction(addRow(second, peer));
   reviewForm();
   return { operator, peer, channel, server, first, second, get path() { return path; }, settings, ledger, records, scene, panel, reset, review,
-    addRow, addReaction, surface, receipt, get behavior() { return behavior; } };
+    member, addMember, addRow, addReaction, surface, receipt, get behavior() { return behavior; } };
 })();

@@ -74,6 +74,12 @@ Every conversation PR needs a positive fixture review, a competing or ambiguous 
 
 Use corrective PRs for compatibility evidence gaps after PR 2, shared state and UI defects before integration, and audit or packaging fixes before release. Re-run the affected gate after each correction. If a surface still lacks evidence, keep it disabled and list it as unsupported. If a shared safety or installation gate fails, delay the beta.
 
+### Stage 3 offline evidence
+
+The group DM fixture uses the same route shape as a one-on-one DM. Its selected link, header and primary list positively identify the group kind, and the roster, action layer and results area agree on the group ID. The invented roster explicitly marks completeness and lists distinct profile IDs, including the operator and at least one other member. Custom titles and member names may collide. Review invalidates on changes to the bound title, roster, account or conversation. Rows that lack an independently identified current member as author are excluded, including former members whose authorship cannot be corroborated by the fixture roster.
+
+The [regression notes](../tests/README.md) record the fixture results. Stage 3 still requires passive visibility evidence from an authorized group DM with invented content. Verify group kind and stable identity on renamed groups and groups with only two accounts, roster completeness and changes, current account identity, primary-list ownership, and separation from member notices and call or management UI. Record browser, client build where visible, locale, theme, layout and ownership state. Row authorship, original timestamps, own reaction state, control linkage and outcome evidence remain open. Live group DM compatibility is unverified and integrated review and live automated actions stay disabled.
+
 ## Evidence required for release
 
 - Record the candidate commit and package checksum, the tested browser versions and environments, the adapter matrix, observed gaps, tests run and results. Each matrix entry identifies kind, layout, locale, theme, permissions and evidence status. Use controlled accounts and invented content for passive checks.
