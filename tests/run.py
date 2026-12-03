@@ -154,6 +154,26 @@ def run():
         assert page.evaluate("fixture.records.get(fixture.first).deleted && fixture.records.get(fixture.second).reactions.size === 0")
         print("PASS  interactive forum post review and parent forum confirmation")
 
+        page.evaluate("""() => {
+            fixture.reset('voice-chat');
+            fixture.addRow(fixture.first);
+            fixture.addReaction(fixture.addRow(fixture.second, fixture.peer));
+        }""")
+        page.locator("#review").click()
+        assert "Fixture server 400000000000001 · voice channel 200000000000001 text chat" in page.locator("#plan").inner_text()
+        page.get_by_label("I understand this cannot be undone.").check()
+        page.get_by_label("Type DELETE to confirm").fill("DELETE")
+        assert page.locator("#confirm").is_disabled()
+        page.get_by_label("I confirm this is the open text chat for the selected voice channel.").check()
+        page.locator("#confirm").click()
+        page.locator("#progress").filter(has_text="confirmed 2").wait_for(timeout=15000)
+        identities = ["400000000000001", "200000000000001", "100000000000001", "voice-chat-200000000000001"]
+        assert page.evaluate("fixture.ledger") == [
+            [action, *identities, "300000000000001"] for action in ("more", "menu", "confirm")
+        ] + [["reaction", *identities, "300000000000002", "wave", "normal"]]
+        assert page.evaluate("fixture.records.get(fixture.first).deleted && fixture.records.get(fixture.second).reactions.size === 0")
+        print("PASS  interactive voice text chat review and selected-chat confirmation")
+
         results = page.evaluate((ROOT / "tests/regression.js").read_text())
         for label, error in results:
             print(("FAIL  " if error else "PASS  ") + label + ("\n" + error if error else ""))
@@ -166,6 +186,7 @@ def run():
 
         # Use intercepted production-looking origins, with no real Discord session.
         # Even manually loading the offline code and exact fixture markup must fail closed.
+        production_scenarios = 0
         for host, path in [("discord.com", "/channels/@me/200000000000001"),
                            ("ptb.discord.com", "/channels/400000000000001/200000000000001"),
                            ("canary.discord.com", "/channels/@me/200000000000002")]:
@@ -188,6 +209,7 @@ def run():
                 for layout in ("forum-list", "forum-gallery")
                 for post_route in (False, True)
             ]
+            fixtures += [("voice-chat", {"connected": connected}) for connected in (False, True)]
             for kind, options in fixtures:
                 assert page.evaluate("""([kind, options]) => {
                     fixture.reset(kind, true, options);
@@ -195,12 +217,13 @@ def run():
                     fixture.addReaction(fixture.addRow(fixture.second, fixture.peer));
                     return fixture.review() === null && window.clicks === 0 && fixture.ledger.length === 0;
                 }""", [kind, options])
-        print("PASS  zero automated clicks for all seven conversation types on three intercepted production origins")
+                production_scenarios += 1
+        print(f"PASS  zero automated clicks across {production_scenarios} intercepted production scenarios")
         ctx.close()
         browser.close()
     for error in errors:
         print("FAIL ", error)
-    print(f"{len(results) + 9} checks, {failures + len(errors)} failures")
+    print(f"{len(results) + 10} checks, {failures + len(errors)} failures")
     return 1 if failures or errors else 0
 
 

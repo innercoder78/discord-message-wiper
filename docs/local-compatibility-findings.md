@@ -29,6 +29,8 @@ Investigation date **2026-12-03**. Verified baseline `5bb7d70af859d284dd8dbd2e03
 
 Live scope is empty across locales and layouts. The single offline locale and desktop viewport provide no live coverage for another locale, theme, viewport, browser or alternate client layout.
 
+The stage 7 [offline evidence](beta-readiness-plan.md#stage-7-offline-evidence) extends the historical voice-chat rejection case with an invented open pane, positive access evidence and separately scoped text actions. Live voice-chat evidence remains unverified.
+
 ## Evidence compared with the fixture
 
 [Evidence module](../content/evidence.js) · [Offline controller](../content/content.js) · [Fixture contract and coverage](../tests/README.md)

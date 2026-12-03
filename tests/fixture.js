@@ -13,6 +13,7 @@ const fixture = (() => {
   const postId = '200000000000021';
   const starterId = '300000000000021';
   const postTitle = 'Weekend plans';
+  const voiceTitle = 'Weekend voice';
   const server = '400000000000001';
   const first = '300000000000001';
   const second = '300000000000002';
@@ -29,10 +30,11 @@ const fixture = (() => {
   let activeParent;
   let announcement;
   let forum;
+  let chatPaneId;
   let path;
   const get = id => document.getElementById(id);
-  const historyList = () => scene.querySelector(forum ? '[data-pane="forum-post"] > ol' :
-    activeParent ? '[data-pane^="thread-"] > ol' : 'ol');
+  const historyList = () => scene.querySelector(chatPaneId ? '[data-pane="voice-chat"] > ol' :
+    forum ? '[data-pane="forum-post"] > ol' : activeParent ? '[data-pane^="thread-"] > ol' : 'ol');
 
   function button(label, handler) {
     const el = document.createElement('button');
@@ -48,10 +50,12 @@ const fixture = (() => {
     if (activeServer) target.dataset.server = activeServer;
     if (activeParent) target.dataset.parent = activeParent;
     if (forum) target.dataset.operationScope = 'forum-reply';
+    if (chatPaneId) Object.assign(target.dataset, { operationScope: 'voice-chat-message', chatPane: chatPaneId });
   }
 
   function log(action, message, ...details) {
-    const scope = activeParent ? [activeServer, activeParent, activeChannel, operator] : [];
+    const scope = activeParent ? [activeServer, activeParent, activeChannel, operator]
+      : chatPaneId ? [activeServer, activeChannel, operator, chatPaneId] : [];
     ledger.push([action, ...scope, message, ...details]);
   }
 
@@ -74,7 +78,7 @@ const fixture = (() => {
       records.get(row.dataset.message).reactions.delete(emoji + '/' + variant);
     });
     Object.assign(chip.dataset, { action: 'toggle-own-reaction', account: operator, emoji, variant });
-    if (activeParent) bind(chip, row);
+    if (activeParent || chatPaneId) bind(chip, row);
     chip.setAttribute('aria-pressed', String(selected));
     chip.setAttribute('aria-details', 'feedback-' + ++nextId);
     row.querySelector(':scope > [aria-label="Reactions"]').append(chip);
@@ -99,6 +103,7 @@ const fixture = (() => {
     if (activeParent) Object.assign(row.dataset, {
       server: activeServer, parent: activeParent, channel: activeChannel, [forum ? 'postRole' : 'threadRole']: 'reply'
     });
+    if (chatPaneId) Object.assign(row.dataset, { server: activeServer, channel: activeChannel, chatRole: 'message' });
     row.innerHTML = '<a data-kind="user" aria-label="Author"></a> <time aria-label="Sent"></time> <a aria-label="Message link">Message link</a><p>Invented message</p><div role="group" aria-label="Reactions"></div>';
     const sender = row.querySelector('[aria-label="Author"]');
     sender.setAttribute('href', '/users/' + author);
@@ -126,12 +131,12 @@ const fixture = (() => {
           row.remove();
         });
         confirm.dataset.action = 'confirm-delete';
-        if (activeParent) bind(confirm, row);
+        if (activeParent || chatPaneId) bind(confirm, row);
         confirm.setAttribute('aria-details', 'feedback-' + ++nextId);
         dialog.append(confirm);
       });
       item.dataset.action = 'open-delete-dialog';
-      if (activeParent) bind(item, row);
+      if (activeParent || chatPaneId) bind(item, row);
       item.setAttribute('role', 'menuitem');
       item.setAttribute('aria-haspopup', 'dialog');
       item.setAttribute('aria-controls', 'dialog-' + ++nextId);
@@ -150,7 +155,7 @@ const fixture = (() => {
       }
     });
     more.dataset.action = 'open-message-actions';
-    if (activeParent) bind(more, row);
+    if (activeParent || chatPaneId) bind(more, row);
     more.setAttribute('aria-haspopup', 'menu');
     more.setAttribute('aria-controls', 'menu-' + ++nextId);
     row.append(more);
@@ -164,7 +169,7 @@ const fixture = (() => {
     el.setAttribute('role', role);
     el.setAttribute('aria-label', role === 'menu' ? 'Message actions' : 'Delete message');
     bind(el, row);
-    if (activeParent) el.dataset.action = role === 'menu' ? 'message-actions' : 'confirm-delete';
+    if (activeParent || chatPaneId) el.dataset.action = role === 'menu' ? 'message-actions' : 'confirm-delete';
     scene.querySelector('[aria-label="Message actions layer"]').append(el);
     return el;
   }
@@ -229,6 +234,42 @@ const fixture = (() => {
     }
   }
 
+  function setupVoice(connected) {
+    const main = scene.querySelector('main');
+    const selected = scene.querySelector('nav [aria-current="page"]');
+    const scope = { server: activeServer, channel: activeChannel, kind: 'voice-chat' };
+    const pane = document.createElement('aside');
+    pane.id = chatPaneId;
+    pane.dataset.pane = 'voice-chat';
+    pane.append(...main.children, scene.querySelector('[aria-label="Message actions layer"]'));
+    const toggle = button('Voice text chat', () => log('toggle-chat', activeChannel));
+    toggle.setAttribute('aria-expanded', 'true');
+    toggle.setAttribute('aria-controls', pane.id);
+    selected.textContent = voiceTitle;
+    selected.after(toggle);
+    for (const element of [selected, toggle, pane, ...pane.children]) Object.assign(element.dataset, scope);
+    pane.querySelector('ol').setAttribute('aria-label', 'Voice text history');
+    const header = pane.querySelector('header');
+    header.innerHTML = '<span aria-label="Voice channel name"></span><p aria-label="Voice chat access">Chat access</p>';
+    header.querySelector('span').textContent = voiceTitle;
+    Object.assign(header.querySelector('p').dataset, scope, {
+      account: operator, access: 'granted', permission: 'granted', open: 'true'
+    });
+    main.innerHTML = '<header data-kind="server-text">Background channel</header><ol aria-label="Message history"></ol>' +
+      '<section aria-label="Voice call"><ol aria-label="Call participants"></ol><ol aria-label="Message previews"></ol></section>';
+    const call = main.querySelector('[aria-label="Voice call"]');
+    call.dataset.connected = String(connected);
+    for (const [operation, label] of [
+      ['join-call', 'Join call'], ['leave-call', 'Leave call'], ['microphone', 'Toggle microphone'],
+      ['camera', 'Toggle camera'], ['voice-settings', 'Voice settings'], ['remove-participant', 'Remove participant']
+    ]) {
+      const control = button(label, () => log(operation, activeChannel));
+      control.dataset.action = operation;
+      call.append(control);
+    }
+    main.append(pane);
+  }
+
   function reset(kind = 'one-to-one', privilegedControls = false, options = {}) {
     run?.stop();
     ledger.length = 0;
@@ -236,12 +277,14 @@ const fixture = (() => {
     behavior = {};
     announcement = kind === 'server-announcement';
     forum = kind === 'forum-post';
+    const voice = kind === 'voice-chat';
     const thread = ['public-thread', 'private-thread'].includes(kind);
     const { layout = forum ? 'forum-list' : 'thread-full', parentKind = forum ? 'forum' : 'server-text',
-      post = postId, postRoute = false } = options;
-    activeServer = kind === 'server-text' || announcement || thread || forum ? server : null;
+      post = postId, postRoute = false, voiceChannel = channel, connected = false } = options;
+    activeServer = kind === 'server-text' || announcement || thread || forum || voice ? server : null;
     activeParent = thread || forum ? channel : null;
-    activeChannel = forum ? post : thread ? threadId : channel;
+    activeChannel = forum ? post : thread ? threadId : voice ? voiceChannel : channel;
+    chatPaneId = voice ? 'voice-chat-' + activeChannel : null;
     const group = kind === 'group-dm';
     const heading = activeServer ? 'Fixture ' + (announcement ? 'announcement' : 'text') + ' channel' : group
       ? '<span aria-label="Group name"></span><div aria-label="Group members" data-complete="true"></div>'
@@ -294,6 +337,7 @@ const fixture = (() => {
       scene.querySelector('[aria-label="DM peer"]').setAttribute('href', '/users/' + peer);
     }
     if (thread || forum) setupChild(kind, layout, parentKind);
+    if (voice) setupVoice(connected);
   }
 
   function review(options = settings, clock = window) {
@@ -302,10 +346,12 @@ const fixture = (() => {
     get('typed').value = '';
     const conversation = run?.conversation;
     const post = conversation?.kind === 'forum-post';
+    const voice = conversation?.kind === 'voice-chat';
     const threadType = conversation?.parent && !post && (conversation.kind === 'private-thread' ? 'private' : 'public');
     const channelType = (conversation?.parentKind ?? conversation?.kind) === 'server-announcement' ? 'announcement' : 'text';
     get('conversation-ack').textContent = post ? 'I confirm this is the selected post and parent forum.'
       : threadType ? 'I confirm this is the selected ' + threadType + ' thread and parent channel.'
+      : voice ? 'I confirm this is the open text chat for the selected voice channel.'
       : conversation?.server
         ? 'I confirm this is the selected server ' + channelType + ' channel.'
         : conversation?.kind === 'group-dm'
@@ -316,6 +362,8 @@ const fixture = (() => {
         ' · post ' + conversation.channel + ' · ' + conversation.title
         : threadType ? 'Fixture server ' + conversation.server + ' · parent ' + channelType + ' channel ' + conversation.parent +
         ' · ' + threadType + ' thread ' + conversation.channel + ' · ' + conversation.title
+        : voice ? 'Fixture server ' + conversation.server + ' · voice channel ' + conversation.channel +
+          ' text chat · ' + conversation.title
         : conversation.server ? 'Fixture server ' + conversation.server + ' · ' + channelType + ' channel ' + conversation.channel
         : conversation.kind === 'group-dm' ? 'Fixture group DM ' + conversation.channel + ' · ' + conversation.title +
           ' · members ' + conversation.members.join(', ')
@@ -364,7 +412,7 @@ const fixture = (() => {
   addRow(first);
   addReaction(addRow(second, peer));
   reviewForm();
-  return { operator, peer, channel, server, threadId, threadTitle, postId, starterId, postTitle, first, second, historyList,
+  return { operator, peer, channel, server, threadId, threadTitle, postId, starterId, postTitle, voiceTitle, first, second, historyList,
     get path() { return path; }, settings, ledger, records, scene, panel, reset, review,
     member, addMember, addRow, addReaction, surface, receipt, get behavior() { return behavior; } };
 })();

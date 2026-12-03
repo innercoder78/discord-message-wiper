@@ -2227,5 +2227,405 @@
     equal([saved(f.first), saved(f.second)], [[false, ['wave/normal']], [false, []]]);
   });
 
+  const voiceKind = 'voice-chat';
+  const voicePane = () => f.historyList().parentElement;
+  const voiceToggle = () => f.scene.querySelector('[aria-label="Voice text chat"]');
+  const voiceAccess = () => f.scene.querySelector('[aria-label="Voice chat access"]');
+  const voiceCall = () => f.scene.querySelector('[aria-label="Voice call"]');
+  const voicePaneId = channel => 'voice-chat-' + channel;
+
+  function voiceTarget(...args) {
+    return [voiceKind, voicePaneId(f.channel), ...serverTarget(...args)];
+  }
+
+  function voiceTargets() {
+    return run.targets.map(t => [t.conversationKind, t.chatPaneId, t.server, t.channel, t.operatorId, t.message,
+      t.author, t.name, t.time, t.kind, t.emoji || '', t.variant || '']);
+  }
+
+  function voiceClick(action, message = f.first, ...details) {
+    return [action, f.server, f.channel, f.operator, voicePaneId(f.channel), message, ...details];
+  }
+
+  const voiceDeletion = ['more', 'menu', 'confirm'].map(action => voiceClick(action));
+  const voiceMessage = voiceTarget(f.first, f.operator, 'River', 'message');
+  const voiceReaction = voiceTarget(f.first, f.peer, 'River', 'reaction', 'wave', 'normal');
+
+  for (const connected of [false, true]) {
+    for (const manageMessages of [false, true]) {
+      await test('voice text scope with call connected=' + connected + ' and Manage Messages=' + manageMessages, () => {
+        f.reset(voiceKind, manageMessages, { connected });
+        const other = selectedLink().cloneNode(true);
+        other.removeAttribute('aria-current');
+        other.href = '/channels/' + f.server + '/' + otherChannel;
+        other.dataset.channel = otherChannel;
+        selectedLink().after(other);
+        equal(other.textContent, selectedLink().textContent);
+        equal(voiceCall().dataset.connected, String(connected));
+        f.addReaction(f.addRow(f.first));
+        const peerRow = f.addRow(f.second, f.peer);
+        f.addReaction(peerRow);
+        f.addReaction(peerRow, 'heart').dataset.account = f.peer;
+        f.addReaction(peerRow, 'star').dataset.operationScope = 'voice-call';
+        f.addReaction(peerRow, 'moon', 'normal', false);
+        f.addRow(third, f.operator, 'river');
+        f.addRow(fourth, f.operator, 'River ');
+        for (const [index, label] of ['Message history', 'Call participants', 'Message previews'].entries()) {
+          const row = f.addRow(String(300000000000030 + index));
+          f.addReaction(row);
+          f.scene.querySelector('ol[aria-label="' + label + '"]').append(row);
+        }
+        review();
+        equal(run.conversation, { kind: voiceKind, server: f.server, channel: f.channel, operator: f.operator,
+          chatPaneId: voicePaneId(f.channel), title: f.voiceTitle });
+        const reviewed = [voiceMessage, voiceTarget(f.second, f.peer, 'River', 'reaction', 'wave', 'normal')];
+        equal(voiceTargets(), reviewed);
+        confirm();
+        clock.step();
+        voiceCall().dataset.connected = String(!connected);
+        clock.drain();
+        equal(voiceTargets(), reviewed);
+        states('complete', 'confirmed', 'confirmed');
+        equal(f.ledger, [...voiceDeletion, voiceClick('reaction', f.second, 'wave', 'normal')]);
+        equal([...f.records.keys()].map(saved), [
+          [true, ['wave/normal']], [false, ['heart/normal', 'star/normal']], [false, []], [false, []],
+          [false, ['wave/normal']], [false, ['wave/normal']], [false, ['wave/normal']]
+        ]);
+      });
+    }
+  }
+
+  await test('voice name filter preserves whitespace in the requested Display Name', () => {
+    f.reset(voiceKind);
+    f.addRow(f.first);
+    f.addRow(f.second, f.operator, 'River ');
+    review({ ...f.settings, displayName: 'River ' });
+    equal(voiceTargets(), [voiceTarget(f.second, f.operator, 'River ', 'message')]);
+    confirm();
+    clock.drain();
+    states('complete', 'confirmed');
+    equal(f.ledger, ['more', 'menu', 'confirm'].map(action => voiceClick(action, f.second)));
+    equal([saved(f.first), saved(f.second)], [[false, []], [true, []]]);
+  });
+
+  await test('voice review excludes system and call rows, copies, publications and ambiguous messages', () => {
+    f.reset(voiceKind, true);
+    const excluded = [
+      row => { row.dataset.kind = 'system'; },
+      row => { row.dataset.chatRole = 'call-notification'; },
+      row => { row.dataset.chatRole = 'preview'; },
+      row => { row.dataset.provenance = 'copied'; },
+      row => { row.dataset.publication = 'published'; },
+      row => delete row.dataset.chatRole,
+      row => { row.dataset.channel = otherChannel; },
+      row => { row.querySelector('[aria-label="Author"]').remove(); },
+      row => row.after(row.cloneNode(true))
+    ];
+    for (const [index, mutate] of excluded.entries()) {
+      const row = f.addRow(String(300000000000030 + index));
+      f.addReaction(row);
+      mutate(row);
+    }
+    review();
+    equal(voiceTargets(), []);
+    equal(run.confirm(true, true, 'DELETE'), false);
+    equal(f.ledger, []);
+    equal([...f.records.keys()].map(saved), excluded.map(() => [false, ['wave/normal']]));
+  });
+
+  await test('voice reactions reject duplicate variants and wrong channel or operator evidence', () => {
+    f.reset(voiceKind);
+    const row = f.addRow(f.first, f.peer);
+    f.addReaction(row);
+    f.addReaction(row);
+    f.addReaction(row, 'heart').dataset.channel = otherChannel;
+    f.addReaction(row, 'star').dataset.account = f.peer;
+    f.addReaction(row, 'wave', 'super');
+    review();
+    equal(voiceTargets(), [voiceTarget(f.first, f.peer, 'River', 'reaction', 'wave', 'super')]);
+    confirm();
+    clock.drain();
+    states('complete', 'confirmed');
+    equal(f.ledger, [voiceClick('reaction', f.first, 'wave', 'super')]);
+    equal(saved(f.first), [false, ['wave/normal', 'heart/normal', 'star/normal']]);
+  });
+
+  for (const [label, mutate] of [
+    ['missing voice kind', () => delete selectedLink().dataset.kind],
+    ['missing selected server', () => f.scene.querySelector('[aria-label="Selected server"]').remove()],
+    ['missing operator', () => f.scene.querySelector('[aria-label="Current account"]').removeAttribute('href')],
+    ['missing toggle', () => voiceToggle().remove()],
+    ['unexpanded toggle', () => voiceToggle().setAttribute('aria-expanded', 'false')],
+    ['wrong toggle scope', () => { voiceToggle().dataset.channel = otherChannel; }],
+    ['wrong toggle linkage', () => voiceToggle().setAttribute('aria-controls', 'other-pane')],
+    ['ambiguous pane ID', () => {
+      const decoy = document.createElement('div');
+      decoy.id = voicePane().id;
+      voicePane().after(decoy);
+    }],
+    ['wrong selected channel', () => { selectedLink().href = '/channels/' + f.server + '/' + otherChannel; }],
+    ['wrong pane channel', () => { voicePane().dataset.channel = otherChannel; }],
+    ['wrong header channel', () => { voicePane().querySelector('header').dataset.channel = otherChannel; }],
+    ['missing history identity', () => delete f.historyList().dataset.channel],
+    ['wrong history server', () => { f.historyList().dataset.server = otherServer; }],
+    ['ambiguous history', () => f.historyList().after(f.historyList().cloneNode())],
+    ['second chat pane', () => {
+      const pane = voicePane().cloneNode();
+      pane.id = 'competing-chat';
+      pane.dataset.channel = otherChannel;
+      voicePane().after(pane);
+    }],
+    ['pane under call controls', () => voiceCall().append(voicePane())],
+    ['wrong result area', () => { voicePane().querySelector('[aria-label="Action results"]').dataset.channel = otherChannel; }],
+    ['action layer outside chat', () => voiceCall().append(voicePane().querySelector('[aria-label="Message actions layer"]'))],
+    ['access for another operator', () => { voiceAccess().dataset.account = f.peer; }],
+    ['missing access evidence', () => delete voiceAccess().dataset.access],
+    ['unknown permission', () => { voiceAccess().dataset.permission = 'unknown'; }],
+    ['closed pane access', () => { voiceAccess().dataset.open = 'false'; }]
+  ]) {
+    await test('voice review rejects ' + label, () => {
+      f.reset(voiceKind, true, { connected: true });
+      f.addRow(f.first);
+      mutate();
+      equal(review(), null);
+      equal(f.ledger, []);
+      equal(saved(f.first), [false, []]);
+    });
+  }
+
+  for (const [phase, prefix] of [['review', 0], ['delay', 0], ['menu', 1], ['dialog', 2], ['outcome', 3]]) {
+    for (const [label, mutate] of [
+      ['permission loss', () => {
+        voiceAccess().dataset.permission = 'denied';
+        voiceAccess().dataset.permission = 'granted';
+      }],
+      ['chat closure', () => {
+        voiceToggle().setAttribute('aria-expanded', 'false');
+        voiceToggle().setAttribute('aria-expanded', 'true');
+      }],
+      ['channel conflict', () => {
+        f.historyList().dataset.channel = otherChannel;
+        f.historyList().dataset.channel = f.channel;
+      }]
+    ]) {
+      await test('voice invalidates ' + phase + ' after transient ' + label, () => {
+        f.reset(voiceKind);
+        if (phase === 'review') {
+          f.addRow(f.first);
+          review();
+        } else {
+          stage(phase);
+        }
+        mutate();
+        if (phase === 'review') equal(run.confirm(true, true, 'DELETE'), false);
+        clock.drain();
+        clock.fireCancelled();
+        run.resume();
+        run.skip();
+        states('stopped', phase === 'outcome' ? 'unknown' : 'pending');
+        equal(voiceTargets(), [voiceMessage]);
+        equal(f.ledger, voiceDeletion.slice(0, prefix));
+        equal(saved(f.first), [phase === 'outcome', []]);
+      });
+    }
+  }
+
+  await test('voice navigation to an identical channel title expires a paused review', () => {
+    f.reset(voiceKind);
+    stage('delay');
+    run.pause();
+    const prior = run;
+    const old = selectedLink();
+    const next = old.cloneNode(true);
+    next.dataset.channel = otherChannel;
+    next.href = '/channels/' + f.server + '/' + otherChannel;
+    old.replaceWith(next);
+    history.replaceState(null, '', '#' + next.getAttribute('href'));
+    run.resume();
+    clock.fireCancelled();
+    states('stopped', 'pending');
+    equal(voiceTargets(), [voiceMessage]);
+    equal([next.textContent, f.ledger, saved(f.first)], [f.voiceTitle, [], [false, []]]);
+    equal(review(), null);
+    f.reset(voiceKind, false, { voiceChannel: otherChannel });
+    f.addRow(f.first);
+    review();
+    const expected = voiceMessage.slice();
+    expected[1] = voicePaneId(otherChannel);
+    expected[3] = otherChannel;
+    equal(voiceTargets(), [expected]);
+    equal(prior.confirm(true, true, 'DELETE'), false);
+  });
+
+  await test('voice competing chat inserted and removed invalidates a paused run', () => {
+    f.reset(voiceKind);
+    stage('delay');
+    run.pause();
+    const pane = voicePane().cloneNode();
+    pane.id = 'competing-chat';
+    voicePane().after(pane);
+    pane.remove();
+    run.resume();
+    clock.fireCancelled();
+    states('stopped', 'pending');
+    equal(voiceTargets(), [voiceMessage]);
+    equal([f.ledger, saved(f.first)], [[], [false, []]]);
+  });
+
+  await test('voice chat pane removal and reopening requires a fresh review', () => {
+    f.reset(voiceKind);
+    f.addRow(f.first);
+    review();
+    const pane = voicePane();
+    const parent = pane.parentElement;
+    pane.remove();
+    equal(run.confirm(true, true, 'DELETE'), false);
+    states('stopped', 'pending');
+    parent.append(pane);
+    review();
+    equal(voiceTargets(), [voiceMessage]);
+    confirm();
+    clock.drain();
+    states('complete', 'confirmed');
+    equal(f.ledger, voiceDeletion);
+    equal(saved(f.first), [true, []]);
+  });
+
+  for (const [phase, label, prefix, voiceAction] of [
+    ['hover', 'More actions', 0, 'join-call'],
+    ['menu', 'Delete message', 1, 'remove-participant'],
+    ['dialog', 'Confirm delete message', 2, 'leave-call']
+  ]) {
+    for (const [key, value] of [['action', voiceAction], ['channel', otherChannel], ['chatPane', 'other-pane']]) {
+      await test('voice refuses ' + phase + ' control with wrong ' + key, () => {
+        f.reset(voiceKind, true, { connected: true });
+        stage(phase);
+        const control = f.scene.querySelector('button[aria-label="' + label + '"]');
+        control.dataset[key] = value;
+        control.onclick = () => f.ledger.push(voiceClick(voiceAction));
+        clock.drain();
+        states('stalled', 'failed');
+        equal(voiceTargets(), [voiceMessage]);
+        equal(f.ledger, voiceDeletion.slice(0, prefix));
+        equal(saved(f.first), [false, []]);
+      });
+    }
+  }
+
+  for (const [phase, role, prefix] of [['menu', 'menu', 1], ['dialog', 'dialog', 2], ['outcome', 'status', 3]]) {
+    await test('voice rejects ' + role + ' evidence moved outside the chat', () => {
+      f.reset(voiceKind);
+      stage(phase);
+      voiceCall().append(f.scene.querySelector('[role="' + role + '"]'));
+      clock.drain();
+      states('stalled', phase === 'outcome' ? 'unknown' : 'failed');
+      equal(voiceTargets(), [voiceMessage]);
+      equal(f.ledger, voiceDeletion.slice(0, prefix));
+      equal(saved(f.first), [phase === 'outcome', []]);
+    });
+  }
+
+  await test('voice freezes local date boundaries and retained reactions', () => {
+    f.reset(voiceKind);
+    const start = '2026-03-08T05:00:00.000Z';
+    const end = '2026-03-09T03:59:59.999Z';
+    f.addRow(third, f.operator, 'River', '2026-03-08T04:59:59.999Z');
+    f.addRow(f.first, f.operator, 'River', start);
+    const retained = f.addRow(f.second, f.peer, 'River', end);
+    f.addReaction(retained);
+    f.addReaction(retained, 'wave', 'super');
+    f.addReaction(f.addRow(fourth, f.peer, 'River', '2026-03-09T04:00:00.000Z'));
+    review({ ...f.settings, rangeMode: 'date', fromDate: '2026-03-08', toDate: '2026-03-08' });
+    const reviewed = [voiceTarget(f.first, f.operator, 'River', 'message', '', '', start),
+      voiceTarget(f.second, f.peer, 'River', 'reaction', 'wave', 'normal', end),
+      voiceTarget(f.second, f.peer, 'River', 'reaction', 'wave', 'super', end)];
+    equal(voiceTargets(), reviewed);
+    const late = '300000000000040';
+    f.addRow(late, f.operator, 'River', start);
+    f.addReaction(retained, 'heart');
+    confirm();
+    clock.drain();
+    states('complete', 'confirmed', 'confirmed', 'confirmed');
+    equal(voiceTargets(), reviewed);
+    equal(f.ledger, [...voiceDeletion, voiceClick('reaction', f.second, 'wave', 'normal'),
+      voiceClick('reaction', f.second, 'wave', 'super')]);
+    equal([f.first, f.second, third, fourth, late].map(saved),
+      [[true, []], [false, ['heart/normal']], [false, []], [false, ['wave/normal']], [false, []]]);
+  });
+
+  for (const [label, mutate] of [
+    ['replaced row', row => row.replaceWith(row.cloneNode(true))],
+    ['transient call notification', row => { row.dataset.chatRole = 'call-notification'; row.dataset.chatRole = 'message'; }],
+    ['transient copied history', row => { row.dataset.provenance = 'copied'; row.dataset.provenance = 'local-source'; }]
+  ]) {
+    await test('voice confirmation refuses ' + label, () => {
+      f.reset(voiceKind);
+      mutate(stage('dialog'));
+      clock.drain();
+      states('stalled', 'failed');
+      equal(voiceTargets(), [voiceMessage]);
+      equal(f.ledger, voiceDeletion.slice(0, 2));
+      equal(saved(f.first), [false, []]);
+    });
+  }
+
+  for (const [phase, press] of [['delay', 'true'], ['outcome', 'false']]) {
+    for (const [key, conflict, restored] of [
+      ['data-chat-pane', 'other-pane', voicePaneId(f.channel)],
+      ['aria-pressed', String(press === 'false'), press]
+    ]) {
+      await test('voice reaction ' + phase + ' rejects transient ' + key + ' conflict', () => {
+        f.reset(voiceKind);
+        const chip = stage(phase, 'reaction').querySelector('[data-action="toggle-own-reaction"]');
+        chip.setAttribute(key, conflict);
+        chip.setAttribute(key, restored);
+        clock.drain();
+        states('stalled', phase === 'outcome' ? 'unknown' : 'failed');
+        equal(voiceTargets(), [voiceReaction]);
+        equal(f.ledger, phase === 'outcome' ? [voiceClick('reaction', f.first, 'wave', 'normal')] : []);
+        equal(saved(f.first), [false, phase === 'outcome' ? [] : ['wave/normal']]);
+      });
+    }
+  }
+
+  await test('voice deletion with a transient wrong-chat receipt stays unknown and stops the queue', () => {
+    f.reset(voiceKind);
+    f.addRow(f.first);
+    f.addReaction(f.addRow(f.second, f.peer));
+    review();
+    confirm();
+    while (run.state.phase !== 'outcome') clock.step();
+    const receipt = voicePane().querySelector('[role="status"]');
+    receipt.dataset.chatPane = 'other-pane';
+    receipt.dataset.chatPane = voicePaneId(f.channel);
+    clock.drain();
+    run.resume();
+    run.skip();
+    states('stalled', 'unknown', 'pending');
+    equal(voiceTargets(), [voiceMessage, voiceTarget(f.second, f.peer, 'River', 'reaction', 'wave', 'normal')]);
+    equal(f.ledger, voiceDeletion);
+    equal([saved(f.first), saved(f.second)], [[true, []], [false, ['wave/normal']]]);
+  });
+
+  await test('voice reaction with access loss after dispatch stays unknown and stops the queue', () => {
+    f.reset(voiceKind);
+    f.addReaction(f.addRow(f.first, f.peer));
+    f.addRow(f.second);
+    f.behavior.reaction = chip => {
+      voiceAccess().dataset.access = 'denied';
+      chip.setAttribute('aria-pressed', 'false');
+    };
+    review();
+    confirm();
+    clock.drain();
+    clock.fireCancelled();
+    run.resume();
+    run.skip();
+    states('stopped', 'unknown', 'pending');
+    equal(voiceTargets(), [voiceReaction, voiceTarget(f.second, f.operator, 'River', 'message')]);
+    equal(f.ledger, [voiceClick('reaction', f.first, 'wave', 'normal')]);
+    equal([saved(f.first), saved(f.second)], [[false, ['wave/normal']], [false, []]]);
+  });
+
   return results;
 })()
