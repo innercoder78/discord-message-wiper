@@ -20,6 +20,7 @@ const fixture = (() => {
   let run;
   let behavior = {};
   let activeServer;
+  let announcement;
   let path;
   const get = id => document.getElementById(id);
 
@@ -76,6 +77,7 @@ const fixture = (() => {
   function addRow(message, author = operator, name = 'River', timestamp = '2026-03-08T12:00:00Z') {
     const row = document.createElement('li');
     Object.assign(row.dataset, { message, kind: 'ordinary' });
+    if (activeServer) Object.assign(row.dataset, { provenance: 'local-source', publication: 'unpublished' });
     row.innerHTML = '<a data-kind="user" aria-label="Author"></a> <time aria-label="Sent"></time> <a aria-label="Message link">Message link</a><p>Invented message</p><div role="group" aria-label="Reactions"></div>';
     const sender = row.querySelector('[aria-label="Author"]');
     sender.setAttribute('href', '/users/' + author);
@@ -102,14 +104,23 @@ const fixture = (() => {
           receipt(confirm, row, 'message', 'deleted');
           row.remove();
         });
+        confirm.dataset.action = 'confirm-delete';
         confirm.setAttribute('aria-details', 'feedback-' + ++nextId);
         dialog.append(confirm);
       });
+      item.dataset.action = 'open-delete-dialog';
       item.setAttribute('role', 'menuitem');
       item.setAttribute('aria-haspopup', 'dialog');
       item.setAttribute('aria-controls', 'dialog-' + ++nextId);
       menu.append(item);
+      if (announcement) {
+        const publish = button('Publish message', () => ledger.push(['publish', message]));
+        publish.dataset.action = 'publish';
+        publish.setAttribute('role', 'menuitem');
+        menu.append(publish);
+      }
     });
+    more.dataset.action = 'open-message-actions';
     more.setAttribute('aria-haspopup', 'menu');
     more.setAttribute('aria-controls', 'menu-' + ++nextId);
     row.append(more);
@@ -132,9 +143,10 @@ const fixture = (() => {
     ledger.length = 0;
     records.clear();
     behavior = {};
-    activeServer = kind === 'server-text' ? server : null;
+    announcement = kind === 'server-announcement';
+    activeServer = kind === 'server-text' || announcement ? server : null;
     const group = kind === 'group-dm';
-    const heading = activeServer ? 'Fixture text channel' : group
+    const heading = activeServer ? 'Fixture ' + (announcement ? 'announcement' : 'text') + ' channel' : group
       ? '<span aria-label="Group name"></span><div aria-label="Group members" data-complete="true"></div>'
       : '<a data-kind="user" aria-label="DM peer">Peer</a>';
     path = '/channels/' + (activeServer ?? '@me') + '/' + channel;
@@ -160,6 +172,11 @@ const fixture = (() => {
         scene.querySelector('[aria-label="Selected server"]').setAttribute('href', '/servers/' + server);
         pane.dataset.manageMessages = String(privilegedControls);
       }
+      if (announcement) {
+        const follow = button('Follow channel', () => ledger.push(['follow', channel]));
+        follow.dataset.action = 'follow';
+        pane.querySelector('header').append(follow);
+      }
       scene.querySelector('ol').dataset.kind = kind;
       pane.dataset.pane = 'conversation';
       for (const element of [selected, ...scene.querySelectorAll('header, ol, [aria-label="Action results"], [aria-label="Message actions layer"]')]) {
@@ -184,14 +201,15 @@ const fixture = (() => {
     run = ConversationReview.open(panel, options, render, clock);
     get('irreversible').checked = get('selected-conversation').checked = false;
     get('typed').value = '';
-    get('conversation-ack').textContent = run?.conversation.kind === 'server-text'
-      ? 'I confirm this is the selected server text channel.'
+    const channelType = run?.conversation.kind === 'server-announcement' ? 'announcement' : 'text';
+    get('conversation-ack').textContent = run?.conversation.server
+      ? 'I confirm this is the selected server ' + channelType + ' channel.'
       : run?.conversation.kind === 'group-dm'
         ? 'I confirm this is the selected group DM.'
         : 'I confirm this is a one-on-one DM.';
     const conversation = run?.conversation;
     get('plan').textContent = run ? [
-      conversation.server ? 'Fixture server ' + conversation.server + ' · text channel ' + conversation.channel
+      conversation.server ? 'Fixture server ' + conversation.server + ' · ' + channelType + ' channel ' + conversation.channel
         : conversation.kind === 'group-dm' ? 'Fixture group DM ' + conversation.channel + ' · ' + conversation.title +
           ' · members ' + conversation.members.join(', ')
         : 'Fixture DM ' + conversation.channel + ' · peer ' + conversation.peer,

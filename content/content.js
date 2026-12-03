@@ -3,6 +3,7 @@ const ConversationReview = (() => {
   'use strict';
 
   const evidence = ConversationEvidence;
+  const moreActions = ':scope > button[aria-label="More actions"]';
   let active;
   // A late popup/receipt from a closed run must never satisfy a new attempt.
   const usedLinks = new Set();
@@ -16,6 +17,8 @@ const ConversationReview = (() => {
     const targets = evidence.plan(ctx, filter);
     const outcomes = targets.map(() => 'pending');
     const bindings = Object.values(ctx).filter(value => value instanceof Element);
+    const sourceRows = new Set(ctx.server ? targets.map(target => target.row) : []);
+    const changedSources = new Set();
     let mode = 'review';
     let phase = 'delay';
     let reason = '';
@@ -35,7 +38,9 @@ const ConversationReview = (() => {
     const changes = new MutationObserver(validateContext);
     const lifetime = new AbortController();
     const listen = { signal: lifetime.signal };
-    changes.observe(document.documentElement, { attributes: true, childList: true, subtree: true, characterData: true });
+    changes.observe(document.documentElement, {
+      attributeOldValue: true, childList: true, subtree: true, characterData: true
+    });
     window.addEventListener('pagehide', invalidate, listen);
     window.addEventListener('hashchange', invalidate, listen);
     window.addEventListener('popstate', invalidate, listen);
@@ -69,6 +74,9 @@ const ConversationReview = (() => {
       if (lostBinding || !current || Object.keys(ctx).some(key => ctx[key] !== current[key])) {
         invalidate();
         return false;
+      }
+      for (const record of mutations) {
+        if (sourceRows.has(record.target) && evidence.sourceChanged(record)) changedSources.add(record.target);
       }
       if (phase === 'menu' || phase === 'dialog') trackSurface(mutations);
       return true;
@@ -239,6 +247,7 @@ const ConversationReview = (() => {
 
     function advance() {
       const target = targets[index];
+      if (changedSources.has(target.row)) return stall('Reviewed source or publication evidence changed');
       const row = evidence.resolve(ctx, target, filter);
       if (phase === 'outcome') return observeOutcome(target, row);
       if (!row) return stall('Reviewed row unavailable or changed');
@@ -252,7 +261,7 @@ const ConversationReview = (() => {
           if (mode === 'running' && validateContext()) schedule(350);
           return;
         }
-        return openPopup(evidence.one(row, ':scope > button[aria-label="More actions"]'), 'menu');
+        return openPopup(evidence.messageControl(ctx, row, moreActions, 'open-message-actions'), 'menu');
       }
 
       if (surfaceReplaced) return stall('Expected surface was replaced');
@@ -264,12 +273,14 @@ const ConversationReview = (() => {
         return stall('Unrelated, stale or ambiguous surface');
       }
       if (phase === 'menu') {
-        if (!evidence.enabled(opener) || opener !== evidence.one(row, ':scope > button[aria-label="More actions"]')) {
+        if (!evidence.enabled(opener) ||
+            opener !== evidence.messageControl(ctx, row, moreActions, 'open-message-actions')) {
           return stall('Row opener changed');
         }
-        return openPopup(evidence.one(surface, ':scope > button[role="menuitem"][aria-label="Delete message"]'), 'dialog');
+        return openPopup(evidence.messageControl(ctx, surface,
+          ':scope > button[role="menuitem"][aria-label="Delete message"]', 'open-delete-dialog'), 'dialog');
       }
-      return commit(evidence.one(surface, ':scope > button[aria-label="Confirm delete message"]'));
+      return commit(evidence.messageControl(ctx, surface, ':scope > button[aria-label="Confirm delete message"]', 'confirm-delete'));
     }
   }
 

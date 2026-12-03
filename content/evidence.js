@@ -59,15 +59,16 @@ const ConversationEvidence = (() => {
     const server = area === '@me' ? null : area;
     const scope = { channel, server };
     const nav = one(document, 'nav a[aria-current="page"]');
-    const kind = server ? 'server-text' : nav?.dataset.kind;
+    const kind = nav?.dataset.kind;
+    const supportedKinds = server ? ['server-text', 'server-announcement'] : ['one-to-one', 'group-dm'];
     const account = one(document, 'a[aria-label="Current account"]');
     const header = one(document, 'main > header[data-kind]');
     const root = one(document, 'main > ol[aria-label="Message history"]');
     const layer = one(document, '[aria-label="Message actions layer"]');
     const feedback = one(document, 'main > section[aria-label="Action results"]');
     const operatorId = profile(account);
-    if ((!server && !['one-to-one', 'group-dm'].includes(kind)) || !nav || !header || !root || !layer || !feedback || !operatorId ||
-        nav.dataset.kind !== kind || header.dataset.kind !== kind ||
+    if (!supportedKinds.includes(kind) || !header || !root || !layer || !feedback || !operatorId ||
+        header.dataset.kind !== kind ||
         nav.getAttribute('href') !== channelPath || !inConversation(header, scope) || !inConversation(root, scope) ||
         feedback.parentElement !== root.parentElement || root.parentElement !== header.parentElement) return null;
 
@@ -114,7 +115,8 @@ const ConversationEvidence = (() => {
   function readRow(ctx, row, filter) {
     const message = row?.dataset.message;
     if (!row || !id.test(message) || !visible(row) || row.parentElement !== ctx.root ||
-        row.tagName !== 'LI' || row.dataset.kind !== 'ordinary') return null;
+        row.tagName !== 'LI' || row.dataset.kind !== 'ordinary' ||
+        (ctx.server && (row.dataset.provenance !== 'local-source' || row.dataset.publication !== 'unpublished'))) return null;
     const permalink = one(row, ':scope > a[aria-label="Message link"]');
     const sender = one(row, ':scope > a[aria-label="Author"]');
     const sent = one(row, ':scope > time[aria-label="Sent"]');
@@ -180,6 +182,17 @@ const ConversationEvidence = (() => {
     return row;
   }
 
+  function sourceChanged(record) {
+    return record.type === 'attributes' &&
+      ['data-provenance', 'data-publication'].includes(record.attributeName) &&
+      record.oldValue !== record.target.getAttribute(record.attributeName);
+  }
+
+  function messageControl(ctx, scope, selector, action) {
+    const button = one(scope, selector);
+    return ctx.kind === 'server-announcement' && button?.dataset.action !== action ? null : button;
+  }
+
   function openSurfaces() {
     return Array.from(document.querySelectorAll(surfaces)).filter(visible);
   }
@@ -212,5 +225,5 @@ const ConversationEvidence = (() => {
     return el.dataset.result;
   }
 
-  return { visible, enabled, one, context, filters, plan, resolve, reaction, openSurfaces, popup, link, receipt };
+  return { visible, enabled, context, filters, plan, resolve, sourceChanged, messageControl, reaction, openSurfaces, popup, link, receipt };
 })();
