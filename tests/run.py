@@ -174,6 +174,33 @@ def run():
         assert page.evaluate("fixture.records.get(fixture.first).deleted && fixture.records.get(fixture.second).reactions.size === 0")
         print("PASS  interactive voice text chat review and selected-chat confirmation")
 
+        page.goto(ORIGIN + "/tests/fixture.html?fixture=server-text")
+        mode = page.get_by_label("Server / Channel Moderator Mode")
+        assert mode.is_enabled() and not mode.is_checked()
+        mode.check()
+        assert page.get_by_text("Enabling this option may permanently delete messages from multiple users "
+                                "if they share the same Display Name.", exact=True).is_visible()
+        authors = page.locator("#authors input")
+        assert authors.count() == 2 and not authors.nth(0).is_checked() and not authors.nth(1).is_checked()
+        intended = page.get_by_label("Account 100000000000002 · 1 message")
+        intended.check()
+        assert "1 message · 0 standalone reactions" in page.locator("#plan").inner_text()
+        page.get_by_label("I understand this cannot be undone.").check()
+        page.get_by_label("I confirm this is the selected server text channel.").check()
+        page.get_by_label("Type DELETE to confirm", exact=True).fill("DELETE")
+        submit = page.locator("#confirm")
+        assert submit.is_disabled()
+        page.get_by_label("I acknowledge deletion for the selected authors in this channel.").check()
+        page.get_by_label("Type MODERATOR DELETE to confirm", exact=True).fill("moderator delete")
+        assert submit.is_disabled()
+        page.get_by_label("Type MODERATOR DELETE to confirm", exact=True).fill("MODERATOR DELETE")
+        submit.click()
+        page.locator("#progress").filter(has_text="confirmed 1").wait_for(timeout=15000)
+        assert page.evaluate("fixture.ledger") == [[action, "300000000000002"] for action in ("more", "menu", "confirm")]
+        assert page.evaluate("!fixture.records.get(fixture.first).deleted && fixture.records.get(fixture.second).deleted")
+        assert not mode.is_checked()
+        print("PASS  interactive moderator author selection and both typed confirmations")
+
         results = page.evaluate((ROOT / "tests/regression.js").read_text())
         for label, error in results:
             print(("FAIL  " if error else "PASS  ") + label + ("\n" + error if error else ""))
@@ -218,12 +245,18 @@ def run():
                     return fixture.review() === null && window.clicks === 0 && fixture.ledger.length === 0;
                 }""", [kind, options])
                 production_scenarios += 1
+                assert page.evaluate("""() => {
+                    const run = fixture.review({ ...fixture.settings, moderator: true, selectedAuthors: [fixture.peer] });
+                    return run === null && document.getElementById('moderator').disabled &&
+                        window.clicks === 0 && fixture.ledger.length === 0;
+                }""")
+                production_scenarios += 1
         print(f"PASS  zero automated clicks across {production_scenarios} intercepted production scenarios")
         ctx.close()
         browser.close()
     for error in errors:
         print("FAIL ", error)
-    print(f"{len(results) + 10} checks, {failures + len(errors)} failures")
+    print(f"{len(results) + 11} checks, {failures + len(errors)} failures")
     return 1 if failures or errors else 0
 
 

@@ -47,7 +47,10 @@ const fixture = (() => {
 
   function bind(target, row) {
     Object.assign(target.dataset, { channel: activeChannel, message: row.dataset.message, account: operator });
-    if (activeServer) target.dataset.server = activeServer;
+    if (activeServer) {
+      target.dataset.server = activeServer;
+      target.dataset.author = records.get(row.dataset.message).author;
+    }
     if (activeParent) target.dataset.parent = activeParent;
     if (forum) target.dataset.operationScope = 'forum-reply';
     if (chatPaneId) Object.assign(target.dataset, { operationScope: 'voice-chat-message', chatPane: chatPaneId });
@@ -78,7 +81,7 @@ const fixture = (() => {
       records.get(row.dataset.message).reactions.delete(emoji + '/' + variant);
     });
     Object.assign(chip.dataset, { action: 'toggle-own-reaction', account: operator, emoji, variant });
-    if (activeParent || chatPaneId) bind(chip, row);
+    if (activeServer) bind(chip, row);
     chip.setAttribute('aria-pressed', String(selected));
     chip.setAttribute('aria-details', 'feedback-' + ++nextId);
     row.querySelector(':scope > [aria-label="Reactions"]').append(chip);
@@ -99,7 +102,9 @@ const fixture = (() => {
   function addRow(message, author = operator, name = 'River', timestamp = '2026-03-08T12:00:00Z') {
     const row = document.createElement('li');
     Object.assign(row.dataset, { message, kind: 'ordinary' });
-    if (activeServer) Object.assign(row.dataset, { provenance: 'local-source', publication: 'unpublished' });
+    if (activeServer) Object.assign(row.dataset, {
+      author, server: activeServer, channel: activeChannel, provenance: 'local-source', publication: 'unpublished'
+    });
     if (activeParent) Object.assign(row.dataset, {
       server: activeServer, parent: activeParent, channel: activeChannel, [forum ? 'postRole' : 'threadRole']: 'reply'
     });
@@ -131,12 +136,12 @@ const fixture = (() => {
           row.remove();
         });
         confirm.dataset.action = 'confirm-delete';
-        if (activeParent || chatPaneId) bind(confirm, row);
+        if (activeServer) bind(confirm, row);
         confirm.setAttribute('aria-details', 'feedback-' + ++nextId);
         dialog.append(confirm);
       });
       item.dataset.action = 'open-delete-dialog';
-      if (activeParent || chatPaneId) bind(item, row);
+      if (activeServer) bind(item, row);
       item.setAttribute('role', 'menuitem');
       item.setAttribute('aria-haspopup', 'dialog');
       item.setAttribute('aria-controls', 'dialog-' + ++nextId);
@@ -155,7 +160,7 @@ const fixture = (() => {
       }
     });
     more.dataset.action = 'open-message-actions';
-    if (activeParent || chatPaneId) bind(more, row);
+    if (activeServer) bind(more, row);
     more.setAttribute('aria-haspopup', 'menu');
     more.setAttribute('aria-controls', 'menu-' + ++nextId);
     row.append(more);
@@ -169,7 +174,7 @@ const fixture = (() => {
     el.setAttribute('role', role);
     el.setAttribute('aria-label', role === 'menu' ? 'Message actions' : 'Delete message');
     bind(el, row);
-    if (activeParent || chatPaneId) el.dataset.action = role === 'menu' ? 'message-actions' : 'confirm-delete';
+    if (activeServer) el.dataset.action = role === 'menu' ? 'message-actions' : 'confirm-delete';
     scene.querySelector('[aria-label="Message actions layer"]').append(el);
     return el;
   }
@@ -313,6 +318,14 @@ const fixture = (() => {
         scene.querySelector('[aria-label="Selected server"]').setAttribute('href', '/servers/' + server);
         pane.dataset.manageMessages = String(privilegedControls);
       }
+      if (kind === 'server-text') {
+        const marker = document.createElement('p');
+        marker.setAttribute('aria-label', 'Effective Manage Messages');
+        const effective = privilegedControls ? 'granted' : 'denied';
+        Object.assign(marker.dataset, { server, channel, account: operator, effective });
+        marker.textContent = 'Manage Messages ' + effective + ' for ' + operator + ' in channel ' + channel;
+        pane.querySelector('header').append(marker);
+      }
       if (announcement) {
         const follow = button('Follow channel', () => ledger.push(['follow', channel]));
         follow.dataset.action = 'follow';
@@ -338,10 +351,59 @@ const fixture = (() => {
     }
     if (thread || forum) setupChild(kind, layout, parentKind);
     if (voice) setupVoice(connected);
+    resetModerator();
+    updateModeratorAvailability();
+  }
+
+  function updateModeratorAvailability() {
+    if (!panel.isConnected) return;
+    get('moderator').disabled = !ConversationEvidence.moderatorPermission(ConversationEvidence.context(panel));
+  }
+
+  function resetModerator() {
+    get('moderator').checked = false;
+    get('moderator-options').hidden = get('moderator-confirmation').hidden = true;
+    get('moderator-ack').checked = false;
+    get('moderator-typed').value = '';
+    get('authors').replaceChildren();
+    get('message-label').textContent = 'Delete my messages';
+  }
+
+  function counted(count, noun) {
+    return count + ' ' + noun + (count === 1 ? '' : 's');
+  }
+
+  function showAuthors(scope) {
+    const summary = counted(scope.authors.length, 'identified matching author');
+    get('authors').replaceChildren(summary);
+    for (const { id, count } of scope.authors) {
+      const label = document.createElement('label');
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.value = id;
+      input.checked = scope.selectedAuthors.includes(id);
+      label.append(input, 'Account ' + id + ' · ' + counted(count, 'message'));
+      get('authors').append(label);
+    }
+    if (scope.unresolved) get('authors').append('Matching authorship is unresolved. Confirmation is blocked.');
+    else if (!scope.authors.length) get('authors').append('No matching authors.');
   }
 
   function review(options = settings, clock = window) {
-    run = ConversationReview.open(panel, options, render, clock);
+    run = ConversationReview.open(panel, options, render, clock, filter => {
+      if (!panel.isConnected || get('moderator').checked !== filter.moderator) return false;
+      if (!filter.moderator) return true;
+      const selected = selectedAuthors();
+      return selected.length === filter.selectedAuthors.length && filter.selectedAuthors.every(id => selected.includes(id));
+    });
+    resetModerator();
+    updateModeratorAvailability();
+    if (run?.moderator) {
+      get('moderator').checked = true;
+      get('moderator-options').hidden = get('moderator-confirmation').hidden = false;
+      get('message-label').textContent = 'Delete messages by selected authors';
+      showAuthors(run.moderator);
+    }
     get('irreversible').checked = get('selected-conversation').checked = false;
     get('typed').value = '';
     const conversation = run?.conversation;
@@ -368,11 +430,13 @@ const fixture = (() => {
         : conversation.kind === 'group-dm' ? 'Fixture group DM ' + conversation.channel + ' · ' + conversation.title +
           ' · members ' + conversation.members.join(', ')
         : 'Fixture DM ' + conversation.channel + ' · peer ' + conversation.peer,
+      run.moderator ? 'Moderator Mode · effective Manage Messages granted · selected authors ' +
+        (run.moderator.selectedAuthors.join(', ') || 'none') : 'Normal mode',
       'Operator ' + conversation.operator,
       'Display name ' + options.displayName,
       options.rangeMode === 'date' ? options.fromDate + ' through ' + options.toDate : 'All loaded dates',
-      run.targets.filter(t => t.kind === 'message').length + ' messages · ' +
-        run.targets.filter(t => t.kind === 'reaction').length + ' standalone reactions',
+      counted(run.targets.filter(t => t.kind === 'message').length, 'message') + ' · ' +
+        counted(run.targets.filter(t => t.kind === 'reaction').length, 'standalone reaction'),
       ...run.targets.map(t => [t.kind, t.message, t.name, t.author, new Date(t.time).toLocaleString(), t.emoji, t.variant]
         .filter(Boolean).join(' '))
     ].join('\n') : 'Context or filters could not be verified.';
@@ -383,6 +447,10 @@ const fixture = (() => {
   function render() {
     if (!panel.isConnected) return;
     const state = run?.state;
+    if (state?.mode === 'stopped' || state?.mode === 'complete') {
+      resetModerator();
+      updateModeratorAvailability();
+    }
     get('pause').disabled = state?.mode !== 'running';
     get('resume').disabled = !state?.canResume;
     get('skip').disabled = !state?.canSkip;
@@ -391,26 +459,47 @@ const fixture = (() => {
       label => label + ' ' + (state?.outcomes.filter(s => s === label).length || 0));
     get('progress').textContent = state ? [state.mode, state.reason, ...counts].filter(Boolean).join(' · ') : '';
     get('confirm').disabled = !(state?.mode === 'review' && run.targets.length &&
-      get('irreversible').checked && get('selected-conversation').checked && get('typed').value === 'DELETE');
+      get('irreversible').checked && get('selected-conversation').checked && get('typed').value === 'DELETE' &&
+      (!run.moderator || (!run.moderator.unresolved && run.moderator.selectedAuthors.length &&
+        get('moderator-ack').checked && get('moderator-typed').value === 'MODERATOR DELETE')));
   }
 
-  function reviewForm() {
+  function reviewForm(selectedAuthors = []) {
     return review({
+      moderator: get('moderator').checked, selectedAuthors,
       displayName: get('name').value, deleteMessages: get('messages').checked, undoReactions: get('reactions').checked,
       rangeMode: get('all').checked ? 'everything' : 'date', fromDate: get('from').value, toDate: get('to').value
     });
   }
 
-  for (const id of ['irreversible', 'selected-conversation', 'typed']) get(id).oninput = render;
+  for (const id of ['irreversible', 'selected-conversation', 'typed', 'moderator-ack', 'moderator-typed']) get(id).oninput = render;
   for (const id of ['name', 'messages', 'reactions', 'all', 'from', 'to']) get(id).oninput = () => run?.stop('Filters changed. Review again.');
   for (const id of ['pause', 'resume', 'skip', 'stop']) get(id).onclick = () => run?.[id]();
-  get('review').onclick = reviewForm;
-  get('confirm').onclick = () => run?.confirm(get('irreversible').checked, get('selected-conversation').checked, get('typed').value);
+  function selectedAuthors() {
+    return [...get('authors').querySelectorAll('input:checked')].map(input => input.value);
+  }
+  function changeScope(authors) {
+    if (['running', 'paused', 'stalled'].includes(run?.state.mode)) {
+      run.stop('Mode or author selection changed. Start a new review.');
+    } else reviewForm(authors);
+  }
+  get('moderator').oninput = () => changeScope([]);
+  get('authors').oninput = () => changeScope(selectedAuthors());
+  get('review').onclick = () => {
+    if (run?.state.mode !== 'review') resetModerator();
+    reviewForm(selectedAuthors());
+  };
+  get('confirm').onclick = () => run?.confirm(get('irreversible').checked, get('selected-conversation').checked,
+    get('typed').value, get('moderator-ack').checked, get('moderator-typed').value);
   get('close').onclick = () => { run?.stop('Closed'); panel.remove(); };
 
-  reset();
+  const demo = new URLSearchParams(location.search).get('fixture') === 'server-text';
+  reset(demo ? 'server-text' : 'one-to-one', demo);
   addRow(first);
   addReaction(addRow(second, peer));
+  new MutationObserver(updateModeratorAvailability).observe(scene, {
+    attributes: true, childList: true, characterData: true, subtree: true
+  });
   reviewForm();
   return { operator, peer, channel, server, threadId, threadTitle, postId, starterId, postTitle, voiceTitle, first, second, historyList,
     get path() { return path; }, settings, ledger, records, scene, panel, reset, review,

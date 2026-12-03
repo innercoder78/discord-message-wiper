@@ -52,6 +52,7 @@ const ConversationEvidence = (() => {
   function onTarget(element, target) {
     return inConversation(element, target) && element.dataset.message === target.message &&
       element.dataset.account === target.operatorId &&
+      (target.conversationKind !== 'server-text' || element.dataset.author === target.author) &&
       (target.conversationKind !== 'forum-post' || element.dataset.operationScope === 'forum-reply') &&
       (!target.chatPaneId || (element.dataset.operationScope === 'voice-chat-message' &&
         element.dataset.chatPane === target.chatPaneId));
@@ -256,6 +257,35 @@ const ConversationEvidence = (() => {
     return { ...ctx, peer, peerId };
   }
 
+  function moderatorPermission(ctx) {
+    if (ctx?.kind !== 'server-text') return null;
+    const marker = one(ctx.header, ':scope > [aria-label="Effective Manage Messages"]');
+    return marker && inConversation(marker, ctx) && marker.dataset.account === ctx.operatorId &&
+      marker.dataset.effective === 'granted' &&
+      marker.textContent === 'Manage Messages granted for ' + ctx.operatorId + ' in channel ' + ctx.channel
+      ? marker : null;
+  }
+
+  function moderatorContextChanged(ctx, record) {
+    const { target, type, attributeName, oldValue } = record;
+    if (ctx.header.contains(target) || ctx.nav.closest('nav').contains(target)) return true;
+    const globalSlots = 'a[aria-label="Current account"], ' + actionsLayer;
+    const mainSlots = 'header[data-kind], ' + historyList + ', ' + resultsArea;
+    if (type === 'attributes') {
+      if (attributeName === 'aria-current' && target.closest('nav')) return true;
+      if (attributeName === 'data-kind' && target.matches('main > header')) return true;
+      if (attributeName !== 'aria-label') return false;
+      return [oldValue, target.getAttribute(attributeName)].some(label =>
+        ['Current account', 'Message actions layer', 'Message history', 'Action results'].includes(label));
+    }
+    if (type !== 'childList') return false;
+    const selectors = globalSlots + ', nav :is(' + selectedNav + '), main > :is(' + mainSlots + ')';
+    return [...record.addedNodes, ...record.removedNodes].some(node => node.nodeType === Node.ELEMENT_NODE &&
+      (node.matches(globalSlots) || node.querySelector(selectors) ||
+        (target.closest?.('nav') && node.matches(selectedNav)) ||
+        (target.matches?.('main') && node.matches(mainSlots))));
+  }
+
   function boundary(value, end) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return NaN;
     const [year, month, day] = value.split('-').map(Number);
@@ -273,36 +303,40 @@ const ConversationEvidence = (() => {
     const from = rangeMode === 'date' ? boundary(settings.fromDate, false) : -Infinity;
     const to = rangeMode === 'date' ? boundary(settings.toDate, true) : Infinity;
     if (!(from <= to)) return null;
-    return Object.freeze({ displayName: exactName(kind, displayName),
+    const { moderator = false, selectedAuthors = [] } = settings;
+    if (typeof moderator !== 'boolean' || (moderator && (kind !== 'server-text' ||
+        !Array.isArray(selectedAuthors) || !selectedAuthors.every(author => typeof author === 'string' && id.test(author)) ||
+        new Set(selectedAuthors).size !== selectedAuthors.length))) return null;
+    return Object.freeze({ displayName, moderator, selectedAuthors: Object.freeze(moderator ? [...selectedAuthors] : []),
       deleteMessages, undoReactions, from, to });
   }
 
-  function exactName(kind, value) {
-    return kind === 'forum-post' || kind === voiceKind ? value : value?.trim();
-  }
-
-  function readRow(ctx, row, filter) {
+  function rowEnvelope(ctx, row, filter) {
     const message = row?.dataset.message;
-    if (!row || !id.test(message) || !visible(row) || row.parentElement !== ctx.root ||
+    if (!row || !visible(row) || row.parentElement !== ctx.root ||
         row.tagName !== 'LI' || row.dataset.kind !== 'ordinary' ||
         (ctx.parent && (message === ctx.channel || message === ctx.starterId || !inConversation(row, ctx) ||
           (ctx.kind === 'forum-post' ? row.dataset.postRole : row.dataset.threadRole) !== 'reply')) ||
         (ctx.chatPaneId && (!inConversation(row, ctx) || row.dataset.chatRole !== 'message')) ||
         (ctx.server && (row.dataset.provenance !== 'local-source' || row.dataset.publication !== 'unpublished'))) return null;
+    const timestamp = one(row, ':scope > time[aria-label="Sent"]')?.dateTime;
+    const time = timestamp && instant.test(timestamp) && Number.isFinite(boundary(timestamp.slice(0, 10), false))
+      ? Date.parse(timestamp) : NaN;
+    if (time < filter.from || time > filter.to) return null;
+    return { message, time };
+  }
+
+  function readRow(ctx, row, filter, envelope = rowEnvelope(ctx, row, filter)) {
+    if (!envelope || !id.test(envelope.message) || !Number.isFinite(envelope.time)) return null;
     const permalink = one(row, ':scope > a[aria-label="Message link"]');
+    if (permalink?.getAttribute('href') !== ctx.channelPath + '/' + envelope.message) return null;
     const sender = one(row, ':scope > a[aria-label="Author"]');
-    const sent = one(row, ':scope > time[aria-label="Sent"]');
     const author = profile(sender);
-    const name = exactName(ctx.kind, sender?.textContent);
-    const timestamp = sent?.dateTime;
-    if (permalink?.getAttribute('href') !== ctx.channelPath + '/' + message ||
-        !author || (ctx.kind === 'one-to-one' && author !== ctx.operatorId && author !== ctx.peerId) || !name?.trim() ||
-        (ctx.kind === 'group-dm' && !ctx.membership.split(' ').includes(author)) ||
-        !timestamp || !instant.test(timestamp) ||
-        !Number.isFinite(boundary(timestamp.slice(0, 10), false))) return null;
-    const time = Date.parse(timestamp);
-    if (!(time >= filter.from && time <= filter.to)) return null;
-    return { message, author, name, time };
+    const name = sender?.textContent;
+    if (!author || !name?.trim() || (ctx.kind === 'server-text' && (row.dataset.author !== author || !inConversation(row, ctx))) ||
+        (ctx.kind === 'one-to-one' && author !== ctx.operatorId && author !== ctx.peerId) ||
+        (ctx.kind === 'group-dm' && !ctx.membership.split(' ').includes(author))) return null;
+    return { ...envelope, author, name };
   }
 
   function rowsFor(ctx, message) {
@@ -323,9 +357,32 @@ const ConversationEvidence = (() => {
     if (matches.length !== 1 || button !== target.control || !enabled(button) || !target.emoji.trim() ||
         button.getAttribute('aria-label') !== target.emoji ||
         button.dataset.account !== target.operatorId ||
-        ((target.parent || target.chatPaneId) && !onTarget(button, target)) ||
+        (target.conversationKind && !onTarget(button, target)) ||
         button.getAttribute('aria-pressed') !== String(pressed)) return null;
     return button;
+  }
+
+  function matchingAuthors(ctx, filter) {
+    const counts = new Map();
+    const rows = new Set();
+    let unresolved = false;
+    for (const row of ctx.root.children) {
+      const envelope = rowEnvelope(ctx, row, filter);
+      if (!envelope) continue;
+      const labels = [...row.querySelectorAll(':scope > [aria-label="Author"]')];
+      if (labels.length && labels.every(el => el.textContent.trim() && el.textContent !== filter.displayName)) continue;
+      rows.add(row);
+      const info = readRow(ctx, row, filter, envelope);
+      if (labels.length !== 1 || !info || rowsFor(ctx, info.message).length !== 1) unresolved = true;
+      else counts.set(info.author, (counts.get(info.author) ?? 0) + 1);
+    }
+    const authors = Array.from(counts, ([id, count]) => Object.freeze({ id, count }));
+    return { authors: Object.freeze(authors), unresolved, rows };
+  }
+
+  function mayDelete(ctx, filter, info) {
+    return filter.deleteMessages && info.name === filter.displayName &&
+      (filter.moderator ? filter.selectedAuthors.includes(info.author) : info.author === ctx.operatorId);
   }
 
   function plan(ctx, filter) {
@@ -334,10 +391,10 @@ const ConversationEvidence = (() => {
       const info = readRow(ctx, row, filter);
       if (!info || rowsFor(ctx, info.message).length !== 1) continue;
       const base = { ...info, row, channel: ctx.channel, server: ctx.server, operatorId: ctx.operatorId,
-        ...((ctx.parent || ctx.chatPaneId) && { conversationKind: ctx.kind }),
+        ...((ctx.parent || ctx.chatPaneId || ctx.kind === 'server-text') && { conversationKind: ctx.kind }),
         ...(ctx.parent && { parent: ctx.parent }),
         ...(ctx.chatPaneId && { chatPaneId: ctx.chatPaneId }) };
-      if (filter.deleteMessages && info.author === ctx.operatorId && info.name === filter.displayName) {
+      if (mayDelete(ctx, filter, info)) {
         targets.push(Object.freeze({ ...base, kind: 'message' }));
       } else if (filter.undoReactions) {
         for (const button of reactionButtons(row)) {
@@ -356,6 +413,7 @@ const ConversationEvidence = (() => {
     if (!info || ctx.channel !== target.channel || ctx.server !== target.server || ctx.parent !== target.parent ||
         ctx.chatPaneId !== target.chatPaneId ||
         (target.conversationKind && ctx.kind !== target.conversationKind) || ctx.operatorId !== target.operatorId ||
+        (target.kind === 'message' && !mayDelete(ctx, filter, info)) ||
         info.author !== target.author || info.name !== target.name || info.time !== target.time) return null;
     return row;
   }
@@ -369,7 +427,7 @@ const ConversationEvidence = (() => {
   function scopedRowChanged(record, row, kind) {
     if (record.target === row) {
       if (record.type === 'attributes') {
-        return ['data-message', 'data-kind', 'data-channel', 'data-parent', 'data-server',
+        return ['data-message', 'data-author', 'data-kind', 'data-channel', 'data-parent', 'data-server',
           kind === voiceKind ? 'data-chat-role' : kind === 'forum-post' ? 'data-post-role' : 'data-thread-role']
           .includes(record.attributeName);
       }
@@ -391,7 +449,7 @@ const ConversationEvidence = (() => {
 
   function messageControl(ctx, scope, selector, action, target) {
     const button = one(scope, selector);
-    const scoped = ctx.parent || ctx.chatPaneId;
+    const scoped = Boolean(target.conversationKind);
     if ((ctx.kind === 'server-announcement' || scoped) && button?.dataset.action !== action) return null;
     return scoped && !onTarget(button, target) ? null : button;
   }
@@ -413,7 +471,7 @@ const ConversationEvidence = (() => {
     if (open.length !== 1 || element.parentElement !== ctx.layer || !element.matches('[role="' + role + '"]') ||
         element.id !== expected || document.querySelectorAll('#' + CSS.escape(expected)).length !== 1 ||
         element.getAttribute('aria-label') !== title ||
-        ((target.parent || target.chatPaneId) &&
+        (target.conversationKind &&
           element.dataset.action !== (role === 'menu' ? 'message-actions' : 'confirm-delete')) ||
         !onTarget(element, target)) return null;
     return element;
@@ -428,6 +486,6 @@ const ConversationEvidence = (() => {
     return el.dataset.result;
   }
 
-  return { visible, enabled, context, filters, plan, resolve, sourceChanged, paneContextChanged, scopedRowChanged,
-    scopedReactionChanged, messageControl, reaction, openSurfaces, popup, link, receipt };
+  return { visible, enabled, context, moderatorPermission, moderatorContextChanged, matchingAuthors, filters, plan, resolve, sourceChanged,
+    paneContextChanged, scopedRowChanged, scopedReactionChanged, messageControl, reaction, openSurfaces, popup, link, receipt };
 })();

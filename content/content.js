@@ -8,18 +8,31 @@ const ConversationReview = (() => {
   // A late popup/receipt from a closed run must never satisfy a new attempt.
   const usedLinks = new Set();
 
-  function open(panel, settings, changed = () => {}, clock = window) {
+  function open(panel, settings, changed = () => {}, clock = window, selectionCurrent = () => true) {
     active?.stop('Review replaced');
     const ctx = evidence.context(panel);
     const filter = evidence.filters(settings, ctx?.kind);
     if (!ctx || !filter) return null;
 
+    const permission = filter.moderator && evidence.moderatorPermission(ctx);
+    if (filter.moderator && !permission) return null;
+    const matches = permission && evidence.matchingAuthors(ctx, filter);
+    if (permission && filter.selectedAuthors.some(id => !matches.authors.some(author => author.id === id))) return null;
+    const moderator = permission && Object.freeze({
+      permission: Object.freeze({ server: ctx.server, channel: ctx.channel, operator: ctx.operatorId,
+        name: 'Manage Messages', effective: permission.dataset.effective }),
+      authors: matches.authors, selectedAuthors: filter.selectedAuthors, unresolved: matches.unresolved
+    });
     const targets = evidence.plan(ctx, filter);
     const outcomes = targets.map(() => 'pending');
     const bindings = Object.values(ctx).filter(value => value instanceof Element);
     const scopedPane = Boolean(ctx.parent || ctx.chatPaneId);
-    const trackOutcome = ctx.kind === 'forum-post' || Boolean(ctx.chatPaneId);
+    const trackOutcome = filter.moderator || ctx.kind === 'forum-post' || Boolean(ctx.chatPaneId);
     const serverRows = new Set(ctx.server ? targets.map(target => target.row) : []);
+    if (moderator) {
+      for (const row of matches.rows) serverRows.add(row);
+    }
+    const confirmedDeletions = new Set();
     const changedRows = new Set();
     const scopedChips = new Map();
     if (trackOutcome) {
@@ -65,7 +78,7 @@ const ConversationReview = (() => {
         ...(ctx.membership && ctx.parent && { membership: ctx.membership }),
         ...(ctx.starterId && { starter: ctx.starterId })
       }),
-      targets, confirm, pause, resume, skip, stop,
+      moderator, targets, confirm, pause, resume, skip, stop,
       get state() {
         const interrupted = mode === 'paused' || mode === 'stalled';
         const canResume = interrupted && (!dispatched || outcomes[index] === 'pending');
@@ -79,6 +92,10 @@ const ConversationReview = (() => {
 
     function validateContext(records = []) {
       if (active !== run) return false;
+      if (!selectionCurrent(filter)) {
+        stop('Mode or author selection changed. Start a new review.');
+        return false;
+      }
       const current = evidence.context(panel);
       const mutations = [...records, ...changes.takeRecords()];
       const lostBinding = mutations.some(record => {
@@ -87,17 +104,33 @@ const ConversationReview = (() => {
         if (record.type === 'attributes') return bindings.some(el => record.target.contains(el));
         return Array.from(record.removedNodes).some(node => bindings.some(el => node.contains(el)));
       });
-      if (lostBinding || !current || Object.keys(ctx).some(key => ctx[key] !== current[key])) {
+      if (lostBinding || !current || Object.keys(ctx).some(key => ctx[key] !== current[key]) ||
+          (moderator && moderatorScopeChanged(current, mutations))) {
         invalidate();
         return false;
       }
       for (const record of mutations) {
         if (serverRows.has(record.target) && evidence.sourceChanged(record)) changedRows.add(record.target);
-        if (scopedPane) trackScopedRows(record);
+        if (scopedPane || moderator) trackScopedRows(record);
+      }
+      if (moderator && (changedRows.size || changedChips.size)) {
+        invalidate();
+        return false;
       }
       if (phase === 'menu' || phase === 'dialog') trackSurface(mutations, surfaceId);
       if (phase === 'outcome' && trackOutcome) trackSurface(mutations, receiptId);
       return true;
+    }
+
+    function moderatorScopeChanged(current, mutations) {
+      if (evidence.moderatorPermission(current) !== permission) return true;
+      // A permission or navigation change expires the review even if it reverted before observation.
+      if (mutations.some(record => evidence.moderatorContextChanged(ctx, record))) return true;
+      const live = evidence.matchingAuthors(current, filter);
+      if (live.unresolved !== matches.unresolved || [...live.rows].some(row => !matches.rows.has(row))) return true;
+      const deleting = dispatched && targets[index]?.kind === 'message' ? targets[index].row : null;
+      return [...matches.rows].some(row => !live.rows.has(row) && !confirmedDeletions.has(row) &&
+        !(row === deleting && !row.isConnected));
     }
 
     function trackScopedRows(record) {
@@ -118,7 +151,7 @@ const ConversationReview = (() => {
       if (serverRows.has(row) && evidence.scopedRowChanged(record, row, ctx.kind)) changedRows.add(row);
       for (const target of scopedChips.get(row) ?? []) {
         if (evidence.scopedReactionChanged(record, target)) changedChips.add(target.control);
-        if (ctx.chatPaneId && record.target === target.control && record.attributeName === 'aria-pressed' &&
+        if ((ctx.chatPaneId || moderator) && record.target === target.control && record.attributeName === 'aria-pressed' &&
             !(dispatched && targets[index] === target && record.oldValue === 'true' &&
               target.control.getAttribute('aria-pressed') === 'false')) changedChips.add(target.control);
       }
@@ -127,7 +160,8 @@ const ConversationReview = (() => {
     function trackSurface(mutations, expectedId) {
       const selector = '#' + CSS.escape(expectedId);
       for (const mutation of mutations) {
-        if (scopedPane && boundSurface && mutation.type === 'attributes' && mutation.target === boundSurface) {
+        if (boundSurface && mutation.type === 'attributes' &&
+            ((scopedPane && mutation.target === boundSurface) || (moderator && boundSurface.contains(mutation.target)))) {
           surfaceChanged = true;
         }
         for (const node of mutation.addedNodes) {
@@ -184,6 +218,7 @@ const ConversationReview = (() => {
 
     function stall(message) {
       outcomes[index] = dispatched ? 'unknown' : 'failed';
+      if (moderator) return finish('stopped', message);
       mode = 'stalled';
       reason = message;
       changed();
@@ -204,8 +239,10 @@ const ConversationReview = (() => {
       schedule(deliberateDelay());
     }
 
-    function confirm(irreversible, selectedConversation, text) {
+    function confirm(irreversible, selectedConversation, text, moderatorAck, moderatorText) {
       if (mode !== 'review' || !validateContext() || !targets.length ||
+          (moderator && (moderator.unresolved || !moderator.selectedAuthors.length ||
+            moderatorAck !== true || moderatorText !== 'MODERATOR DELETE')) ||
           irreversible !== true || selectedConversation !== true || text !== 'DELETE') return false;
       beginItem();
       return true;
@@ -291,6 +328,7 @@ const ConversationReview = (() => {
         ? result === 'deleted' && rowGone && !target.row.isConnected
         : row && evidence.reaction(row, target, false);
       if (!confirmed) return waitAgain('Outcome unknown. Review stopped at this item.');
+      if (moderator && target.kind === 'message') confirmedDeletions.add(target.row);
       outcomes[index++] = 'confirmed';
       beginItem();
     }
