@@ -1301,6 +1301,51 @@
 
   for (const kind of threadKinds) {
     for (const layout of ['thread-full', 'thread-side']) {
+      for (const operation of ['message', 'reaction']) {
+        const label = [kind, layout, operation].join(' · ');
+        const reaction = operation === 'reaction';
+        const author = reaction ? f.peer : f.operator;
+        const reviewed = [threadTarget(kind, f.first, author, 'River', operation,
+          ...(reaction ? ['wave', 'normal'] : []))];
+        await test(label + ' excludes a starter labeled as an ordinary reply', () => {
+          f.reset(kind, true, { layout });
+          f.addReaction(f.addRow(f.threadId, author));
+          const reply = f.addRow(f.first, author);
+          if (reaction) f.addReaction(reply);
+          review();
+          equal(threadTargets(), reviewed);
+          confirm();
+          clock.drain();
+          states('complete', 'confirmed');
+          equal(f.ledger, reaction ? [threadClick('reaction', f.first, 'wave', 'normal')] : threadDeletion());
+          const starter = f.records.get(f.threadId);
+          equal([starter.deleted, [...starter.reactions]], [false, ['wave/normal']]);
+        });
+
+        await test(label + ' blocks a reviewed reply that acquires the thread ID', () => {
+          f.reset(kind, true, { layout });
+          const row = stage('delay', operation);
+          equal(threadTargets(), reviewed);
+          row.dataset.message = f.threadId;
+          row.querySelector('[aria-label="Message link"]').setAttribute('href', f.path + '/' + f.threadId);
+          // Even consistent lookup evidence must reject the starter ID.
+          const ctx = ConversationEvidence.context(f.panel);
+          const filter = ConversationEvidence.filters(f.settings);
+          const starterKey = { ...run.targets[0], message: f.threadId };
+          equal(ConversationEvidence.resolve(ctx, starterKey, filter), null);
+          clock.drain();
+          states('stalled', 'failed');
+          equal(threadTargets(), reviewed);
+          equal(f.ledger, []);
+          const record = f.records.get(f.first);
+          equal([record.deleted, [...record.reactions]], [false, reaction ? ['wave/normal'] : []]);
+        });
+      }
+    }
+  }
+
+  for (const kind of threadKinds) {
+    for (const layout of ['thread-full', 'thread-side']) {
       for (const parentKind of ['server-text', 'server-announcement']) {
         await test([kind, layout, parentKind, 'binds child replies independently'].join(' · '), () => {
           f.reset(kind, parentKind === 'server-announcement', { layout, parentKind });

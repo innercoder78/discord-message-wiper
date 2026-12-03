@@ -218,7 +218,7 @@ const ConversationEvidence = (() => {
     const message = row?.dataset.message;
     if (!row || !id.test(message) || !visible(row) || row.parentElement !== ctx.root ||
         row.tagName !== 'LI' || row.dataset.kind !== 'ordinary' ||
-        (ctx.parent && (!inConversation(row, ctx) || row.dataset.threadRole !== 'reply')) ||
+        (ctx.parent && (message === ctx.channel || !inConversation(row, ctx) || row.dataset.threadRole !== 'reply')) ||
         (ctx.server && (row.dataset.provenance !== 'local-source' || row.dataset.publication !== 'unpublished'))) return null;
     const permalink = one(row, ':scope > a[aria-label="Message link"]');
     const sender = one(row, ':scope > a[aria-label="Author"]');
