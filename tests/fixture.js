@@ -10,6 +10,9 @@ const fixture = (() => {
   const channel = '200000000000001';
   const threadId = '200000000000011';
   const threadTitle = 'Weekend thread';
+  const postId = '200000000000021';
+  const starterId = '300000000000021';
+  const postTitle = 'Weekend plans';
   const server = '400000000000001';
   const first = '300000000000001';
   const second = '300000000000002';
@@ -25,9 +28,11 @@ const fixture = (() => {
   let activeChannel;
   let activeParent;
   let announcement;
+  let forum;
   let path;
   const get = id => document.getElementById(id);
-  const historyList = () => scene.querySelector(activeParent ? '[data-pane^="thread-"] > ol' : 'ol');
+  const historyList = () => scene.querySelector(forum ? '[data-pane="forum-post"] > ol' :
+    activeParent ? '[data-pane^="thread-"] > ol' : 'ol');
 
   function button(label, handler) {
     const el = document.createElement('button');
@@ -42,6 +47,7 @@ const fixture = (() => {
     Object.assign(target.dataset, { channel: activeChannel, message: row.dataset.message, account: operator });
     if (activeServer) target.dataset.server = activeServer;
     if (activeParent) target.dataset.parent = activeParent;
+    if (forum) target.dataset.operationScope = 'forum-reply';
   }
 
   function log(action, message, ...details) {
@@ -91,7 +97,7 @@ const fixture = (() => {
     Object.assign(row.dataset, { message, kind: 'ordinary' });
     if (activeServer) Object.assign(row.dataset, { provenance: 'local-source', publication: 'unpublished' });
     if (activeParent) Object.assign(row.dataset, {
-      server: activeServer, parent: activeParent, channel: activeChannel, threadRole: 'reply'
+      server: activeServer, parent: activeParent, channel: activeChannel, [forum ? 'postRole' : 'threadRole']: 'reply'
     });
     row.innerHTML = '<a data-kind="user" aria-label="Author"></a> <time aria-label="Sent"></time> <a aria-label="Message link">Message link</a><p>Invented message</p><div role="group" aria-label="Reactions"></div>';
     const sender = row.querySelector('[aria-label="Author"]');
@@ -130,6 +136,12 @@ const fixture = (() => {
       item.setAttribute('aria-haspopup', 'dialog');
       item.setAttribute('aria-controls', 'dialog-' + ++nextId);
       menu.append(item);
+      if (forum) {
+        const deletePost = button('Delete post', () => log('delete-post', activeChannel));
+        deletePost.dataset.action = 'delete-post';
+        deletePost.setAttribute('role', 'menuitem');
+        menu.append(deletePost);
+      }
       if (announcement) {
         const publish = button('Publish message', () => ledger.push(['publish', message]));
         publish.dataset.action = 'publish';
@@ -157,7 +169,7 @@ const fixture = (() => {
     return el;
   }
 
-  function setupThread(kind, layout, parentKind) {
+  function setupChild(kind, layout, parentKind) {
     const main = scene.querySelector('main');
     const nav = scene.querySelector('nav');
     const selected = nav.querySelector('[aria-current="page"]');
@@ -165,55 +177,77 @@ const fixture = (() => {
     const parentScope = { server: activeServer, channel: activeParent, kind: parentKind };
     const scope = { server: activeServer, channel: activeChannel, parent: activeParent, kind };
     const parentLink = document.createElement('a');
-    parentLink.setAttribute('aria-label', 'Thread parent');
+    parentLink.setAttribute('aria-label', forum ? 'Forum parent' : 'Thread parent');
     parentLink.setAttribute('href', parentPath);
     Object.assign(parentLink.dataset, parentScope);
-    parentLink.textContent = 'Fixture parent channel';
+    parentLink.textContent = forum ? 'Fixture parent forum' : 'Fixture parent channel';
     nav.insertBefore(parentLink, selected);
-    selected.textContent = threadTitle;
+    const title = forum ? postTitle : threadTitle;
+    selected.textContent = title;
 
     let pane = main;
-    if (layout === 'thread-side') {
+    if (forum || layout === 'thread-side') {
       pane = document.createElement('aside');
       pane.append(...main.children);
       Object.assign(main.dataset, parentScope);
-      main.innerHTML = '<header>Fixture parent channel</header><ol aria-label="Message history"></ol>';
+      main.innerHTML = forum ? '<header>Fixture parent forum</header><section aria-label="Forum posts"></section>'
+        : '<header>Fixture parent channel</header><ol aria-label="Message history"></ol>';
       main.append(pane);
     }
-    pane.dataset.pane = layout;
+    pane.dataset.pane = forum ? 'forum-post' : layout;
     for (const element of [selected, pane, ...pane.children, scene.querySelector('[aria-label="Message actions layer"]')]) {
       Object.assign(element.dataset, scope);
     }
     const header = pane.querySelector('header');
-    header.innerHTML = '<span aria-label="Thread name"></span><p aria-label="Thread access">Thread access</p>';
-    header.querySelector('[aria-label="Thread name"]').textContent = threadTitle;
-    Object.assign(header.querySelector('[aria-label="Thread access"]').dataset, scope, {
-      account: operator, access: 'granted', permission: 'granted', membership: 'member',
+    const nameLabel = forum ? 'Post name' : 'Thread name';
+    const accessLabel = forum ? 'Post access' : 'Thread access';
+    header.innerHTML = `<span aria-label="${nameLabel}"></span><p aria-label="${accessLabel}">${accessLabel}</p>`;
+    header.querySelector('span').textContent = title;
+    Object.assign(header.querySelector('p').dataset, scope, {
+      account: operator, access: 'granted', permission: 'granted',
+      ...(!forum && { membership: 'member' }),
       open: 'true', archived: 'false', locked: 'false'
     });
-    for (const action of ['Join', 'Reopen', 'Unlock', 'Archive', 'Delete']) {
-      const control = button(action + ' thread', () => log(action.toLowerCase() + '-thread', threadId));
-      control.dataset.action = action.toLowerCase() + '-thread';
+    if (forum) {
+      main.dataset.pane = layout;
+      pane.querySelector('ol').setAttribute('aria-label', 'Post replies');
+      const starter = document.createElement('a');
+      starter.setAttribute('aria-label', 'Post starter');
+      starter.href = path + '/' + starterId;
+      starter.textContent = 'Invented starter';
+      Object.assign(starter.dataset, scope, { message: starterId });
+      header.append(starter);
+    }
+    const noun = forum ? 'post' : 'thread';
+    const actions = forum ? ['Close', 'Reopen', 'Lock', 'Unlock', 'Archive', 'Rename', 'Delete']
+      : ['Join', 'Reopen', 'Unlock', 'Archive', 'Delete'];
+    for (const action of actions) {
+      const operation = action.toLowerCase() + '-' + noun;
+      const control = button(action + ' ' + noun, () => log(operation, activeChannel));
+      control.dataset.action = operation;
       header.append(control);
     }
   }
 
-  function reset(kind = 'one-to-one', privilegedControls = false, { layout = 'thread-full', parentKind = 'server-text' } = {}) {
+  function reset(kind = 'one-to-one', privilegedControls = false, options = {}) {
     run?.stop();
     ledger.length = 0;
     records.clear();
     behavior = {};
     announcement = kind === 'server-announcement';
+    forum = kind === 'forum-post';
     const thread = ['public-thread', 'private-thread'].includes(kind);
-    activeServer = kind === 'server-text' || announcement || thread ? server : null;
-    activeParent = thread ? channel : null;
-    activeChannel = thread ? threadId : channel;
+    const { layout = forum ? 'forum-list' : 'thread-full', parentKind = forum ? 'forum' : 'server-text',
+      post = postId, postRoute = false } = options;
+    activeServer = kind === 'server-text' || announcement || thread || forum ? server : null;
+    activeParent = thread || forum ? channel : null;
+    activeChannel = forum ? post : thread ? threadId : channel;
     const group = kind === 'group-dm';
     const heading = activeServer ? 'Fixture ' + (announcement ? 'announcement' : 'text') + ' channel' : group
       ? '<span aria-label="Group name"></span><div aria-label="Group members" data-complete="true"></div>'
       : '<a data-kind="user" aria-label="DM peer">Peer</a>';
     path = '/channels/' + (activeServer ?? '@me') + '/' + activeChannel;
-    const routeChannel = thread && layout === 'thread-side' ? activeParent : activeChannel;
+    const routeChannel = (forum && !postRoute) || (thread && layout === 'thread-side') ? activeParent : activeChannel;
     history.replaceState(null, '', '#/channels/' + (activeServer ?? '@me') + '/' + routeChannel);
     scene.innerHTML = `
       <a data-kind="user" aria-label="Current account">Operator</a>
@@ -259,7 +293,7 @@ const fixture = (() => {
       selected.dataset.peer = peer;
       scene.querySelector('[aria-label="DM peer"]').setAttribute('href', '/users/' + peer);
     }
-    if (thread) setupThread(kind, layout, parentKind);
+    if (thread || forum) setupChild(kind, layout, parentKind);
   }
 
   function review(options = settings, clock = window) {
@@ -267,17 +301,20 @@ const fixture = (() => {
     get('irreversible').checked = get('selected-conversation').checked = false;
     get('typed').value = '';
     const conversation = run?.conversation;
-    const threadType = conversation?.parent && (conversation.kind === 'private-thread' ? 'private' : 'public');
+    const post = conversation?.kind === 'forum-post';
+    const threadType = conversation?.parent && !post && (conversation.kind === 'private-thread' ? 'private' : 'public');
     const channelType = (conversation?.parentKind ?? conversation?.kind) === 'server-announcement' ? 'announcement' : 'text';
-    get('conversation-ack').textContent = threadType
-      ? 'I confirm this is the selected ' + threadType + ' thread and parent channel.'
+    get('conversation-ack').textContent = post ? 'I confirm this is the selected post and parent forum.'
+      : threadType ? 'I confirm this is the selected ' + threadType + ' thread and parent channel.'
       : conversation?.server
         ? 'I confirm this is the selected server ' + channelType + ' channel.'
         : conversation?.kind === 'group-dm'
           ? 'I confirm this is the selected group DM.'
           : 'I confirm this is a one-on-one DM.';
     get('plan').textContent = run ? [
-      threadType ? 'Fixture server ' + conversation.server + ' · parent ' + channelType + ' channel ' + conversation.parent +
+      post ? 'Fixture server ' + conversation.server + ' · parent forum ' + conversation.parent +
+        ' · post ' + conversation.channel + ' · ' + conversation.title
+        : threadType ? 'Fixture server ' + conversation.server + ' · parent ' + channelType + ' channel ' + conversation.parent +
         ' · ' + threadType + ' thread ' + conversation.channel + ' · ' + conversation.title
         : conversation.server ? 'Fixture server ' + conversation.server + ' · ' + channelType + ' channel ' + conversation.channel
         : conversation.kind === 'group-dm' ? 'Fixture group DM ' + conversation.channel + ' · ' + conversation.title +
@@ -327,7 +364,7 @@ const fixture = (() => {
   addRow(first);
   addReaction(addRow(second, peer));
   reviewForm();
-  return { operator, peer, channel, server, threadId, threadTitle, first, second, historyList,
+  return { operator, peer, channel, server, threadId, threadTitle, postId, starterId, postTitle, first, second, historyList,
     get path() { return path; }, settings, ledger, records, scene, panel, reset, review,
     member, addMember, addRow, addReaction, surface, receipt, get behavior() { return behavior; } };
 })();
