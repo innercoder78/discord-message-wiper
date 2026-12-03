@@ -15,6 +15,8 @@ The popup is static, and the manifest registers no content scripts. The extensio
 
 ## What the offline engine does
 
+Use `tests/fixture.html` in a browser that permits local-file navigation, or run the offline browser suite below. Choose the invented conversation, mode, actions and date range, then review eligible targets and exclusions. The scope card shows the operator, local time zone, loaded-history limits, action counts and selected authors when applicable. Continue to the separate confirmation step to start the simulation, or view the outcome directly when there are no eligible targets. The fixture follows the browser’s light or dark theme.
+
 The offline fixture models one-on-one DMs, group DMs, ordinary server text and announcement channels, public and private threads, open forum posts and the text chat of an ordinary voice channel. Review binds one selected conversation and primary message list to the operator account. A one-on-one DM requires a corroborated fixture peer. A group DM requires explicit group evidence and a complete fixture roster with distinct account IDs. The group title is displayed for review. A server channel requires agreeing fixture evidence for the selected server, channel kind and primary message list.
 
 The plan shows individual message and reaction targets. In normal mode, message deletion requires the operator’s author profile ID **and** the exact display name shown on the row, which can be a server nickname. Other authors can share that name. Normal mode keeps deletion own-only even when the operator has Manage Messages. Reaction removal applies only to an individually identified emoji and variant selected by the operator on a retained message, including messages by other identified authors. Group membership notices, call events, group management controls, thread starters, reply previews, search results, pins and other panes are outside the fixture plan.
@@ -35,9 +37,11 @@ Moderator Mode also requires a separate acknowledgment and the exact phrase `MOD
 
 **Everything** covers the eligible rows loaded at review. A newly loaded message requires a fresh review. Date ranges use the host message’s original sent time, with inclusive local boundaries from `00:00:00.000` through `23:59:59.999`. Both endpoints may be on the same day. The fixture has no evidence of when a reaction was added.
 
-The fixture requires acknowledgment of irreversibility, acknowledgment of the selected conversation and an exact typed `DELETE`. It waits 1–2 seconds before each target and rechecks evidence before each control. Pause cancels the next step. Resume rechecks the same item and phase. Skip advances one uncommitted item. Stop, closing the overlay, starting another review or losing the bound context invalidates pending callbacks.
+The fixture requires acknowledgment of irreversibility, acknowledgment of the selected conversation and an exact typed `DELETE`. Changes to settings, scope, author selection or authorization require a fresh confirmation. It waits 1–2 seconds before each target and rechecks evidence before each control. Pause cancels the next step. Resume rechecks the same item and phase. Skip advances one uncommitted item. Stop, Close, a replacement review or loss of the bound context invalidates pending callbacks.
 
-Each item has one outcome. **Pending** covers work awaiting action or feedback. **Confirmed** requires affirmative evidence for that target. **Skipped** records an explicit skip before dispatch. **Failed** records a missing prerequisite or an explicit refusal. **Unknown** means a dispatched action could not be verified. Disappearance alone cannot confirm either action. An unknown result suspends the queue, including on the final item.
+Progress uses the fixed reviewed total and shows the current item and phase. **Confirmed** requires affirmative evidence for that simulated action. **Skipped** records an explicit skip before dispatch. **Failed** records a terminal prerequisite failure or explicit refusal. **Unknown** means a dispatched action could not be verified and halts the queue. A retryable block stays in **Remaining** until it settles. When a run ends, untouched work becomes **Unattempted** and the percentage shows how much of the review settled. The outcome lists each item and the reason for any failure or skip.
+
+Elapsed time counts active execution. An approximate remaining time appears while running after at least two confirmed actions and excludes time spent paused or blocked.
 
 ## Reproduce the regressions
 

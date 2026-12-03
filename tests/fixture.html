@@ -2,48 +2,136 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'">
-  <title>Discord Message Wiper · offline fixture</title>
+  <title>Discord Message Wiper · Offline simulation</title>
   <link rel="stylesheet" href="../content/content.css">
 </head>
 <body>
-  <h1>Offline conversation fixture</h1>
-  <p>Invented local records. Review covers loaded rows only.</p>
-  <div id="scene"></div>
-  <aside id="ddmw-overlay">
-    <header><h2>Discord Message Wiper</h2><h3>Offline review</h3></header>
-    <section>
-      <label>Exact display name <input id="name" value="River"></label>
-      <label><input type="checkbox" id="moderator" disabled> Server / Channel Moderator Mode</label>
-      <div id="moderator-options" hidden>
-        <p class="warning">Enabling this option may permanently delete messages from multiple users if they share the same Display Name.</p>
-        <fieldset><legend>Select each intended author</legend><div id="authors"></div></fieldset>
+  <div id="ddmw-overlay">
+    <header class="masthead">
+      <div>
+        <h1>Discord Message Wiper</h1>
+        <p>Offline simulation</p>
       </div>
-      <label><input id="messages" type="checkbox" checked> <span id="message-label">Delete my messages</span></label>
-      <label><input id="reactions" type="checkbox" checked> Undo my standalone reactions</label>
-      <label><input id="all" type="checkbox" checked> Everything currently loaded</label>
-      <label>From <input type="date" id="from"></label>
-      <label>Through <input type="date" id="to"></label>
-      <button id="review">Review loaded targets</button>
-    </section>
-    <section>
-      <pre id="plan"></pre>
-      <label><input type="checkbox" id="irreversible"> I understand this cannot be undone.</label>
-      <label><input type="checkbox" id="selected-conversation"> <span id="conversation-ack">I confirm this is a one-on-one DM.</span></label>
-      <label>Type DELETE to confirm <input id="typed" autocomplete="off"></label>
-      <div id="moderator-confirmation" hidden>
-        <label><input type="checkbox" id="moderator-ack"> I acknowledge deletion for the selected authors in this channel.</label>
-        <label>Type MODERATOR DELETE to confirm <input id="moderator-typed" autocomplete="off"></label>
+      <button type="button" id="close" class="secondary">Close</button>
+    </header>
+    <ol class="steps" role="list" aria-label="Simulation stages">
+      <li aria-current="step">Settings</li>
+      <li>Review</li>
+      <li>Simulate</li>
+      <li>Outcome</li>
+    </ol>
+    <div class="workspace">
+      <div class="scope card" aria-labelledby="scope-heading" role="region">
+        <h2 id="scope-heading">Conversation scope</h2>
+        <dl id="plan" class="scope-details"></dl>
+        <p class="muted">Only history loaded in this fixture is included. Actions affect invented records in this session.</p>
       </div>
-      <button id="confirm" disabled>Confirm fixture run</button>
-    </section>
-    <section>
-      <output id="progress"></output>
-      <div><button id="pause">Pause</button><button id="resume">Resume</button><button id="skip">Skip</button><button id="stop">Stop</button><button id="close">Close</button></div>
-    </section>
-  </aside>
+      <div class="card work">
+        <section id="settings-step" aria-labelledby="settings-heading">
+          <h2 id="settings-heading" tabindex="-1">Choose settings</h2>
+          <form id="settings" novalidate>
+            <div class="field">
+              <label for="conversation">Conversation</label>
+              <select id="conversation">
+                <option value="one-to-one">One-on-one DM</option>
+                <option value="group-dm">Group DM</option>
+                <option value="server-text">Server text channel</option>
+                <option value="server-announcement">Announcement channel</option>
+                <option value="public-thread">Public thread</option>
+                <option value="private-thread">Private thread</option>
+                <option value="forum-post">Forum post</option>
+                <option value="voice-chat">Voice channel text chat</option>
+              </select>
+            </div>
+            <label class="field">Exact display name <input type="text" id="name" value="River" autocomplete="off"></label>
+            <fieldset>
+              <legend>Mode</legend>
+              <label class="check"><input type="checkbox" id="moderator" aria-describedby="mode-help" disabled> Server / Channel Moderator Mode</label>
+              <p class="muted" id="mode-help"></p>
+              <p class="warning" id="moderator-warning" hidden>Enabling this option may permanently delete messages from multiple users if they share the same Display Name.</p>
+            </fieldset>
+            <fieldset id="actions">
+              <legend>Actions</legend>
+              <label class="check"><input id="messages" type="checkbox" checked> <span id="message-label">Delete my messages</span></label>
+              <label class="check"><input id="reactions" type="checkbox" checked> Undo my standalone reactions</label>
+            </fieldset>
+            <fieldset>
+              <legend>Date range</legend>
+              <label class="check"><input id="all" type="checkbox" checked> Everything currently loaded</label>
+              <div class="dates" id="dates" hidden>
+                <label class="field">From <input type="date" id="from"></label>
+                <label class="field">Through <input type="date" id="to"></label>
+              </div>
+              <p class="muted">Dates include both endpoints in the local time zone and use the original sent time.</p>
+            </fieldset>
+            <p class="error" id="settings-error" aria-live="polite"></p>
+            <button id="review" type="submit">Review loaded targets</button>
+          </form>
+        </section>
+        <section id="review-step" aria-labelledby="review-heading" hidden>
+          <h2 id="review-heading" tabindex="-1">Review loaded targets</h2>
+          <div id="moderator-options" hidden>
+            <p class="warning">Enabling this option may permanently delete messages from multiple users if they share the same Display Name.</p>
+            <fieldset><legend>Select each intended author</legend><div id="authors"></div></fieldset>
+          </div>
+          <p class="muted" id="review-notice" aria-live="polite"></p>
+          <div id="review-lists"></div>
+          <div class="buttons">
+            <button type="button" id="edit" class="secondary">Edit settings</button>
+            <button type="button" id="continue">Continue to confirmation</button>
+          </div>
+        </section>
+        <section id="confirmation-step" aria-labelledby="confirm-heading" hidden>
+          <h2 id="confirm-heading" tabindex="-1">Confirm simulation</h2>
+          <p>Confirm the reviewed scope and action counts before starting.</p>
+          <form id="confirmation">
+            <label class="check"><input type="checkbox" id="irreversible"> I understand this cannot be undone.</label>
+            <label class="check"><input type="checkbox" id="selected-conversation"> <span id="conversation-ack"></span></label>
+            <label class="field">Type DELETE to confirm <input type="text" id="typed" autocomplete="off" spellcheck="false" aria-describedby="confirm-error"></label>
+            <div id="moderator-confirmation" hidden>
+              <p class="warning">Enabling this option may permanently delete messages from multiple users if they share the same Display Name.</p>
+              <label class="check"><input type="checkbox" id="moderator-ack"> I acknowledge deletion for the selected authors in this channel.</label>
+              <label class="field">Type MODERATOR DELETE to confirm <input type="text" id="moderator-typed" autocomplete="off" spellcheck="false" aria-describedby="confirm-error"></label>
+            </div>
+            <p class="error" id="confirm-error" aria-live="polite"></p>
+            <div class="buttons">
+              <button type="button" id="back" class="secondary">Back to review</button>
+              <button id="confirm" type="submit" disabled>Start simulation</button>
+            </div>
+          </form>
+        </section>
+        <section id="run-panel" aria-labelledby="run-heading" hidden>
+          <h2 id="run-heading" tabindex="-1">Simulation progress</h2>
+          <div class="progress-heading">
+            <label for="meter">Reviewed actions settled</label>
+            <span id="percentage"></span>
+          </div>
+          <progress id="meter" max="1" value="0"></progress>
+          <p id="progress" role="status" aria-atomic="true"></p>
+          <dl id="counts" class="metrics"></dl>
+          <dl id="timing" class="timing"></dl>
+          <div id="outcomes"></div>
+          <div class="buttons">
+            <button type="button" id="pause" class="secondary">Pause</button>
+            <button type="button" id="resume" class="secondary">Resume</button>
+            <button type="button" id="skip" class="secondary">Skip</button>
+            <button type="button" id="stop" class="secondary">Stop</button>
+            <button type="button" id="restart" hidden>Start a new review</button>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+  <div id="closed" class="card closed" hidden>
+    <h1 tabindex="-1">Offline session closed</h1>
+    <p>Reload the fixture to start a new session.</p>
+  </div>
+  <div id="scene" aria-label="Synthetic test data" role="region" aria-live="off"></div>
   <script src="../content/evidence.js"></script>
-  <script src="../content/content.js"></script>
+  <script src="simulator.js"></script>
+  <script src="guided.js"></script>
   <script src="fixture.js"></script>
 </body>
 </html>

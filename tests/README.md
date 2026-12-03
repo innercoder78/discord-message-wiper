@@ -4,10 +4,11 @@ Run the suite from the repository root with Python, the Python Playwright packag
 
 ```sh
 python tests/run.py
-node --check content/content.js
 node --check content/evidence.js
 node --check tests/fixture.js
+node --check tests/guided.js
 node --check tests/regression.js
+node --check tests/simulator.js
 python -m json.tool manifest.json > /dev/null
 git diff --check origin/main
 ```
@@ -16,13 +17,13 @@ The runner exits nonzero on an assertion, unexpected browser request or page err
 
 ## Fixture contract
 
-`fixture.html` provides the review and run controls. `fixture.js` constructs invented rows, a click ledger and separate in-memory records. Tests can unload DOM nodes while leaving the records intact. Only the fixture handlers and assertions access those records.
+`fixture.html` provides the four stages, and `guided.js` renders immutable review and progress snapshots. `simulator.js` owns run commands, DOM bindings and simulated gestures. `fixture.js` constructs invented rows, a click ledger and separate in-memory records. Tests can unload DOM nodes while leaving the records intact. Only the fixture handlers and assertions access those records.
 
 The synthetic route lives in the URL fragment. For a one-on-one DM, the selected DM link, header, peer profile, current account and list must agree. For an ordinary server text channel, the selected server link must match the route’s server ID. The selected channel link, header and primary message list must agree on server and channel IDs and positively identify the text-channel kind. The action layer and results area must also carry the same server and channel IDs. This models the [compatibility research](../docs/discord-compatibility-research.md) requirements with invented fields such as `data-kind` and `data-pane`.
 
 Each ordinary row has its own conversation-scoped permalink, user profile and original sent time. Each identified author has an independent ID. Normal mode requires the operator’s ID and the exact row name for deletion, including when the fixture exposes moderation controls. Grouped rows without their own evidence and rows classified as thread starters are ineligible. Reaction chips identify the acting account, emoji, variant and selected state. A repeated key is ambiguous. Availability of these fields in Discord is unknown.
 
-For a hands-on moderator review, open the local fixture with `?fixture=server-text` before its route fragment. This loads an invented granted channel with two same-name authors. Set the Display Name and date filters, enable Server / Channel Moderator Mode and select the intended account IDs. Each selection refreshes the reviewed targets and clears the confirmations. The separate permission marker names the effective grant, operator and channel. Row metadata, the direct author profile and the target-specific controls must agree. Moderator evidence conflicts require a fresh review.
+For a hands-on moderator review, choose Server text channel in the local fixture. This loads an invented granted channel with two same-name authors. Set the Display Name and date filters, enable Server / Channel Moderator Mode, then review and select the intended account IDs. Each selection refreshes the reviewed targets and clears the confirmations. The separate permission marker names the effective grant, operator and channel. Row metadata, the direct author profile and the target-specific controls must agree. Moderator evidence conflicts require a fresh review.
 
 For a group DM, the selected link, header and primary list carry an explicit group kind. The group ID scopes those elements, the roster, action layer and results area. The fixture roster marks itself complete and supplies distinct profile IDs for the operator and at least one other group member. A row author must be in that roster. The title is shown in the review, and changes to the title or roster invalidate the binding. The fixture exposes group-owner and call controls without using either as evidence for message or reaction actions.
 
@@ -55,6 +56,16 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 - Moderator cases exercise exact names and date bounds, distinct author counts, single and multiple selections, unresolved authors, operator-specific permission and both typed confirmations. The race cases change mode, permission, author selection or author identity during review, item delay, hover, menu, dialog and outcome observation. The paused reaction cases revoke permission before and after dispatch.
 
 ## Recorded validation
+
+### Guided interface and progress
+
+At reference revision `6504ec491d9c061681fe526d0452ea5d0af83423`, **554 checks passed, 0 failed**. The guided suite passed **569 checks, 0 failed**, including 8 new deterministic checks and 7 browser checks. The 108 intercepted production scenarios recorded zero automated clicks. The production-origin checks also submitted the settings form and verified that the flow could not reach review or confirmation. All five JavaScript syntax checks, manifest JSON validation and the Git whitespace check passed. The run used headless Chromium 156.0.8078.79, Playwright 1.62.0, Python 3.12.14, Node 24.22.3 and the `America/New_York` time zone.
+
+The browser checks exercised keyboard order, focus after stage changes and pause or resume, accessible names and errors, the status region, and separation of synthetic fixture data from the browser accessibility tree. Both themes passed 320 CSS pixel reflow and 200% CSS zoom checks. The measured minimum text and control or focus contrast ratios were 6.46:1 and 3.52:1 in light mode, and 8.73:1 and 4.81:1 in dark mode. A separate disposable Chromium profile verified all four stages at native 200% page zoom in both themes at 350 CSS pixels.
+
+An actual screen-reader session, additional browsers, mobile devices, unpacked installation and the live client were outside the completed checks. The managed browser blocked direct local-file navigation. The completed browser checks used offline request interception.
+
+### Earlier stage validation
 
 At baseline revision `44e8d74ebf23dfed313a94ca503283ab89e35938`, all 487 existing checks passed. With Moderator Mode, **554 checks passed, 0 failed**. The 67 additions comprise 66 deterministic cases and one form-driven run using real timers. Exact target lists, action ledgers, per-item outcomes and backing records showed zero unauthorized simulated actions. The three intercepted production origins recorded zero automated clicks across 108 scenarios covering normal and forced moderator requests. All four JavaScript files passed syntax checks. Manifest JSON validation and the Git whitespace check passed. Testing used headless Chromium 156.0.8078.79, Playwright 1.62.0, Python 3.12.14 and Node 24.22.3.
 

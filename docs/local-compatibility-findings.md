@@ -33,7 +33,7 @@ The stage 7 [offline evidence](beta-readiness-plan.md#stage-7-offline-evidence) 
 
 ## Evidence compared with the fixture
 
-[Evidence module](../content/evidence.js) · [Offline controller](../content/content.js) · [Fixture contract and coverage](../tests/README.md)
+[Evidence module](../content/evidence.js) · [Offline controller](../tests/simulator.js) · [Fixture contract and coverage](../tests/README.md)
 
 | Area | Observed offline behavior | Live evidence gap and adapter requirement |
 | --- | --- | --- |
