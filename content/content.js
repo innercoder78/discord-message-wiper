@@ -42,17 +42,17 @@
 
   function renderUnsupportedContext(message) {
     const overlay = ensureOverlay();
-    overlay.innerHTML = `<header><h2>Discord DM Wiper</h2><h3>Unsupported Discord view</h3></header><section><p class="warning">${escapeHtml(message)}</p><p class="muted">This extension only works in Discord Web one-on-one DMs. It will not run in server channels, group DMs, or other Discord views.</p><button id="ddmw-close">Close</button></section>`;
+    overlay.innerHTML = `<header><h2>Discord Message Wiper</h2><h3>Unsupported Discord view</h3></header><section><p class="warning">${escapeHtml(message)}</p><p class="muted">This extension only works in Discord Web one-on-one DMs. It will not run in server channels, group DMs, or other Discord views.</p><button id="ddmw-close">Close</button></section>`;
     overlay.querySelector('#ddmw-close').onclick = closeOverlay;
   }
 
   function getDiscordDmContext() {
     if (location.hostname !== 'discord.com' && !location.hostname.endsWith('.discord.com')) {
-      return { ok: false, message: 'Open a one-on-one Discord DM to use Discord DM Wiper.' };
+      return { ok: false, message: 'Open a one-on-one Discord DM to use Discord Message Wiper.' };
     }
 
     const dmRoute = location.pathname.match(/^\/channels\/@me\/(\d{15,25})(?:\b|\/)?/);
-    if (!dmRoute) return { ok: false, message: 'Open a one-on-one Discord DM to use Discord DM Wiper.' };
+    if (!dmRoute) return { ok: false, message: 'Open a one-on-one Discord DM to use Discord Message Wiper.' };
 
     // Discord group DMs share the /channels/@me/:id route, so the URL alone is not enough.
     // Keep this heuristic intentionally conservative and block when selected navigation or
@@ -62,7 +62,7 @@
     const header = document.querySelector('main header, [class*="chat"] header, [aria-label*="Channel header"]');
     const headerText = `${header?.textContent || ''} ${header?.getAttribute('aria-label') || ''}`;
     if (/group\s*dm|group message|members?\s*list/i.test(activeText) || /group\s*dm|group message/i.test(headerText)) {
-      return { ok: false, message: 'Open a one-on-one Discord DM to use Discord DM Wiper.' };
+      return { ok: false, message: 'Open a one-on-one Discord DM to use Discord Message Wiper.' };
     }
 
     return { ok: true };
@@ -71,7 +71,7 @@
   function renderReview() {
     const overlay = ensureOverlay();
     overlay.innerHTML = `
-      <header><h2>Discord DM Wiper</h2><h3>Scan &amp; Review Wipe List</h3></header>
+      <header><h2>Discord Message Wiper</h2><h3>Scan &amp; Review Wipe List</h3></header>
       <section>
         <p>Scroll through the part of this DM you want included.</p>
         <p>${state.settings.rangeMode === 'date' ? 'For a date range, scroll around that range.' : 'For EVERYTHING, scroll through as much history as you want included.'}</p>
@@ -400,8 +400,8 @@
     return Array.from(dialog.querySelectorAll('button')).find((button) => /^delete$/i.test(button.textContent.trim()) || /^delete$/i.test(button.getAttribute('aria-label') || '')) || null;
   }
 
-  function renderProgress() { const overlay = ensureOverlay(); overlay.innerHTML = `<header><h2>Discord DM Wiper</h2><h3>Wiping...</h3></header><section><p>Messages deleted: ${state.stats.messagesDeleted} / ${state.wipeList.messages.length}</p><p>Standalone reactions undone: ${state.stats.reactionsUndone} / ${state.wipeList.reactions.length}</p><p>Skipped: ${state.stats.skipped}</p><p>Failed: ${state.stats.failed}</p><p>Status: ${state.status}</p><button id="ddmw-pause">Pause</button><button id="ddmw-resume">Resume</button><button id="ddmw-skip" class="secondary">Skip</button><button id="ddmw-stop" class="danger">Stop</button></section>`; overlay.querySelector('#ddmw-pause').onclick=()=>{state.paused=true;}; overlay.querySelector('#ddmw-resume').onclick=()=>{state.paused=false; state.status='Resuming wipe.';}; overlay.querySelector('#ddmw-skip').onclick=()=>{state.paused=false; state.status='Skipped stalled item.';}; overlay.querySelector('#ddmw-stop').onclick=()=>{state.stopped=true; renderComplete();}; }
-  function renderComplete() { state.mode='complete'; const s=state.stats; ensureOverlay().innerHTML = `<header><h2>Discord DM Wiper</h2><h3>Wipe complete</h3></header><section><p>Messages deleted: ${s.messagesDeleted}</p><p>Standalone reactions undone: ${s.reactionsUndone}</p><p>Skipped: ${s.skipped}</p><p>Failed: ${s.failed}</p><button id="ddmw-close">Close</button></section>`; document.getElementById('ddmw-close').onclick=closeOverlay; }
+  function renderProgress() { const overlay = ensureOverlay(); overlay.innerHTML = `<header><h2>Discord Message Wiper</h2><h3>Wiping...</h3></header><section><p>Messages deleted: ${state.stats.messagesDeleted} / ${state.wipeList.messages.length}</p><p>Standalone reactions undone: ${state.stats.reactionsUndone} / ${state.wipeList.reactions.length}</p><p>Skipped: ${state.stats.skipped}</p><p>Failed: ${state.stats.failed}</p><p>Status: ${state.status}</p><button id="ddmw-pause">Pause</button><button id="ddmw-resume">Resume</button><button id="ddmw-skip" class="secondary">Skip</button><button id="ddmw-stop" class="danger">Stop</button></section>`; overlay.querySelector('#ddmw-pause').onclick=()=>{state.paused=true;}; overlay.querySelector('#ddmw-resume').onclick=()=>{state.paused=false; state.status='Resuming wipe.';}; overlay.querySelector('#ddmw-skip').onclick=()=>{state.paused=false; state.status='Skipped stalled item.';}; overlay.querySelector('#ddmw-stop').onclick=()=>{state.stopped=true; renderComplete();}; }
+  function renderComplete() { state.mode='complete'; const s=state.stats; ensureOverlay().innerHTML = `<header><h2>Discord Message Wiper</h2><h3>Wipe complete</h3></header><section><p>Messages deleted: ${s.messagesDeleted}</p><p>Standalone reactions undone: ${s.reactionsUndone}</p><p>Skipped: ${s.skipped}</p><p>Failed: ${s.failed}</p><button id="ddmw-close">Close</button></section>`; document.getElementById('ddmw-close').onclick=closeOverlay; }
 
 
   function getActionableTargets() {
