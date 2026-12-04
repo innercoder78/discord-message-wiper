@@ -224,15 +224,3 @@ progress::-moz-progress-bar { background: var(--accent); }
 @media (max-width: 21rem) {
   .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-
-/* Preserve layout evidence for the simulator and keep the fixture off the interactive surface. */
-#scene {
-  position: fixed;
-  inset: 0 auto auto 0;
-  inline-size: 20rem;
-  block-size: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  pointer-events: none;
-  interactivity: inert;
-}

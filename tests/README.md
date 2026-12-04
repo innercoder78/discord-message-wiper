@@ -4,12 +4,8 @@ Run the suite from the repository root with Python, the Python Playwright packag
 
 ```sh
 python tests/run.py
-node --check content/evidence.js
-node --check tests/fixture.js
-node --check tests/guided.js
-node --check tests/regression.js
-node --check tests/simulator.js
-python -m json.tool manifest.json > /dev/null
+git ls-files -z '*.js' | xargs -0 -n 1 node --check
+python -m json.tool extension/manifest.json > /dev/null
 git diff --check origin/main
 ```
 
@@ -56,6 +52,16 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 - Moderator cases exercise exact names and date bounds, distinct author counts, single and multiple selections, unresolved authors, operator-specific permission and both typed confirmations. The race cases change mode, permission, author selection or author identity during review, item delay, hover, menu, dialog and outcome observation. The paused reaction cases revoke permission before and after dispatch.
 
 ## Recorded validation
+
+### Read-only preview
+
+The baseline at `a600ca56644ae0f50ecd8f3ca415be3dafe941f1` passed all 575 checks. The completed suite passed **596 checks with zero failures**, including 21 new checks for the preview and package. The original suite recorded zero automated clicks across 108 intercepted production scenarios. The new host ledgers recorded zero preview-originated clicks, dispatched gestures, writes and host-directed requests. All ten JavaScript files passed syntax checks. Manifest JSON and the complete Git whitespace check passed. The manifest and all five icon files retain their original bytes.
+
+The package check follows the manifest to its scriptless popup, the popup link to the preview, and every script and stylesheet on that page. The browser test opens that link and verifies the preview stays inert on a web origin. It then invokes the same page initialization on intercepted package bytes. A separate host page records clicks, trusted and dispatched gestures, and observed mutations. A controlled host click during the simulation produces a known gesture, write and request. The test checks their exact attribution and detects any additional activity. No traffic is forwarded.
+
+The preview checks cover the eight invented scopes, ambiguous and unsupported inputs, inclusive dates and empty reviews, both confirmation gates, real timers, cancellation, navigation, reload and close. Value-level tests cover immutable targets, stale callbacks, identity, effective permissions, replaced histories, refusal, exceptions and indeterminate results. The browser changes its effective time zone before confirmation and checks that browser storage and cookies are empty after close.
+
+Managed browser policy blocks unpacked extension installation. Installation, installed toolbar operation, uninstall and installed-origin instrumentation remain untested. The shared fixture exercises keyboard focus, accessible names, contrast, narrow layout and zoom. Screen-reader announcements, keyboard and zoom behavior in the installed preview, other browsers and mobile devices remain unverified. All live conversations still need independent passive evidence.
 
 ### Guided interface and progress
 

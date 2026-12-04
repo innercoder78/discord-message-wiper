@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'">
   <title>Discord Message Wiper · Offline simulation</title>
-  <link rel="stylesheet" href="../content/content.css">
+  <link rel="stylesheet" href="../extension/preview/guided.css">
+  <link rel="stylesheet" href="fixture.css">
 </head>
 <body>
   <div id="ddmw-overlay">
@@ -129,9 +130,10 @@
     <p>Reload the fixture to start a new session.</p>
   </div>
   <div id="scene" aria-label="Synthetic test data" role="region" aria-live="off"></div>
+  <script src="../extension/preview/filters.js"></script>
   <script src="../content/evidence.js"></script>
   <script src="simulator.js"></script>
-  <script src="guided.js"></script>
+  <script src="../extension/preview/guided.js"></script>
   <script src="fixture.js"></script>
 </body>
 </html>

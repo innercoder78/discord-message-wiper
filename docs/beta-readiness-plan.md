@@ -136,6 +136,14 @@ The review freezes the browser’s local time-zone name and the resolved inclusi
 
 The [regression notes](../tests/README.md#recorded-validation) document the baseline, results and accessibility checks. Screen-reader and browser coverage gaps remain open for connected preview. Live actions stay disabled and fixture evidence establishes offline behavior only.
 
+### Stage 10 read-only preview
+
+The toolbar popup opens an extension-owned page. Its evidence boundary accepts only immutable examples created in that page. All eight invented conversation types use the guided settings, review, confirmation and outcome stages. The ordinary text-channel example includes an operator-scoped moderator grant and separate same-name author selection. Unknown conversation types and competing histories explain why review is unavailable.
+
+The executor computes a disposition for each frozen target in memory. A new scope or history, changed identity or permission, changed filters, or changed local date rules ends the review. Navigation cancels the run. Close and reload discard it. The page reports zero live actions throughout. The package includes the shared renderer and value-only filters. Every selector for synthetic host evidence and every fixture gesture stays outside the package.
+
+The [validation record](../tests/README.md#read-only-preview) covers the package graph, offline browser measurements and remaining installation and accessibility checks. Live bindings remain unverified across all eight types, layouts, locales and permission states. The passive observation gates above remain open.
+
 ## Evidence required for release
 
 - Record the candidate commit and package checksum, the tested browser versions and environments, the adapter matrix, observed gaps, tests run and results. Each matrix entry identifies kind, layout, locale, theme, permissions and evidence status. Use controlled accounts and invented content for passive checks.

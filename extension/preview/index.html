@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+  <title>Discord Message Wiper · Invented conversation preview</title>
+  <link rel="stylesheet" href="guided.css">
+</head>
+<body>
+  <div id="ddmw-overlay" hidden>
+    <header class="masthead">
+      <div>
+        <h1>Discord Message Wiper</h1>
+        <p>Invented conversation preview</p>
+      </div>
+      <button type="button" id="close" class="secondary">Close</button>
+    </header>
+    <ol class="steps" role="list" aria-label="Simulation stages">
+      <li aria-current="step">Settings</li>
+      <li>Review</li>
+      <li>Simulate</li>
+      <li>Outcome</li>
+    </ol>
+    <p role="note">In-memory dry run · Zero live actions. Outcomes are simulated. No live evidence has been observed.</p>
+    <div class="workspace">
+      <div class="scope card" aria-labelledby="scope-heading" role="region">
+        <h2 id="scope-heading">Conversation scope</h2>
+        <dl id="plan" class="scope-details"></dl>
+        <p class="muted">Invented records only. Live review is unavailable for every conversation type because identity, permissions and history have not been verified.</p>
+      </div>
+      <div class="card work">
+        <section id="settings-step" aria-labelledby="settings-heading">
+          <h2 id="settings-heading" tabindex="-1">Choose settings</h2>
+          <form id="settings" autocomplete="off" novalidate>
+            <div class="field">
+              <label for="conversation">Invented conversation</label>
+              <select id="conversation">
+                <option value="one-to-one">One-on-one DM</option>
+                <option value="group-dm">Group DM</option>
+                <option value="server-text">Server text channel</option>
+                <option value="server-announcement">Announcement channel</option>
+                <option value="public-thread">Public thread</option>
+                <option value="private-thread">Private thread</option>
+                <option value="forum-post">Forum post</option>
+                <option value="voice-chat">Voice channel text chat</option>
+                <option value="ambiguous">Example with competing histories</option>
+                <option value="unsupported">Example with unknown conversation type</option>
+              </select>
+            </div>
+            <label class="field">Exact display name <input type="text" id="name" value="River" autocomplete="off"></label>
+            <fieldset>
+              <legend>Mode</legend>
+              <label class="check"><input type="checkbox" id="moderator" aria-describedby="mode-help" disabled> Server / Channel Moderator Mode</label>
+              <p class="muted" id="mode-help"></p>
+              <p class="warning" id="moderator-warning" hidden>This dry run can include several accounts with the same display name. Check each intended account. The action being simulated would permanently delete its selected messages.</p>
+            </fieldset>
+            <fieldset id="actions">
+              <legend>Actions</legend>
+              <label class="check"><input id="messages" type="checkbox" checked> <span id="message-label">Delete my messages</span></label>
+              <label class="check"><input id="reactions" type="checkbox" checked> Undo my standalone reactions</label>
+            </fieldset>
+            <fieldset>
+              <legend>Date range</legend>
+              <label class="check"><input id="all" type="checkbox" checked> Everything currently loaded</label>
+              <div class="dates" id="dates" hidden>
+                <label class="field">From <input type="date" id="from"></label>
+                <label class="field">Through <input type="date" id="to"></label>
+              </div>
+              <p class="muted">Dates include both endpoints in the local time zone and use the original sent time.</p>
+            </fieldset>
+            <p class="error" id="settings-error" aria-live="polite"></p>
+            <button id="review" type="submit">Review loaded targets</button>
+          </form>
+        </section>
+        <section id="review-step" aria-labelledby="review-heading" hidden>
+          <h2 id="review-heading" tabindex="-1">Review loaded targets</h2>
+          <div id="moderator-options" hidden>
+            <p class="warning">This dry run can include several accounts with the same display name. Check each intended account. The action being simulated would permanently delete its selected messages.</p>
+            <fieldset><legend>Select each intended author</legend><div id="authors"></div></fieldset>
+          </div>
+          <p class="muted" id="review-notice" aria-live="polite"></p>
+          <div id="review-lists"></div>
+          <div class="buttons">
+            <button type="button" id="edit" class="secondary">Edit settings</button>
+            <button type="button" id="continue">Continue to confirmation</button>
+          </div>
+        </section>
+        <section id="confirmation-step" aria-labelledby="confirm-heading" hidden>
+          <h2 id="confirm-heading" tabindex="-1">Confirm simulation</h2>
+          <p>Confirm the reviewed scope and action counts before starting.</p>
+          <form id="confirmation" autocomplete="off">
+            <label class="check"><input type="checkbox" id="irreversible"> I understand the action being simulated would be irreversible.</label>
+            <label class="check"><input type="checkbox" id="selected-conversation"> <span id="conversation-ack"></span></label>
+            <label class="field">Type DELETE to confirm <input type="text" id="typed" autocomplete="off" spellcheck="false" aria-describedby="confirm-error"></label>
+            <div id="moderator-confirmation" hidden>
+              <p class="warning">This dry run can include several accounts with the same display name. Check each intended account. The action being simulated would permanently delete its selected messages.</p>
+              <label class="check"><input type="checkbox" id="moderator-ack"> I acknowledge simulated deletion for the selected authors in this channel.</label>
+              <label class="field">Type MODERATOR DELETE to confirm <input type="text" id="moderator-typed" autocomplete="off" spellcheck="false" aria-describedby="confirm-error"></label>
+            </div>
+            <p class="error" id="confirm-error" aria-live="polite"></p>
+            <div class="buttons">
+              <button type="button" id="back" class="secondary">Back to review</button>
+              <button id="confirm" type="submit" disabled>Start simulation</button>
+            </div>
+          </form>
+        </section>
+        <section id="run-panel" aria-labelledby="run-heading" hidden>
+          <h2 id="run-heading" tabindex="-1">Simulation progress</h2>
+          <div class="progress-heading">
+            <label for="meter">Reviewed actions settled</label>
+            <span id="percentage"></span>
+          </div>
+          <progress id="meter" max="1" value="0"></progress>
+          <p id="progress" role="status" aria-atomic="true"></p>
+          <dl id="counts" class="metrics"></dl>
+          <dl id="timing" class="timing"></dl>
+          <div id="outcomes"></div>
+          <div class="buttons">
+            <button type="button" id="pause" class="secondary">Pause</button>
+            <button type="button" id="resume" class="secondary">Resume</button>
+            <button type="button" id="skip" class="secondary">Skip</button>
+            <button type="button" id="stop" class="secondary">Stop</button>
+            <button type="button" id="restart" hidden>Start a new review</button>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+  <div id="closed" class="card closed" hidden>
+    <h1 tabindex="-1">Offline session closed</h1>
+    <p>Open the preview again to start a new session.</p>
+  </div>
+  <script src="filters.js"></script>
+  <script src="evidence.js"></script>
+  <script src="simulation.js"></script>
+  <script src="guided.js"></script>
+  <script src="preview.js"></script>
+</body>
+</html>
