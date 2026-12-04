@@ -70,16 +70,23 @@ def run():
             browser.on("Target.receivedMessageFromTarget", received)
             sequence = 0
 
-            def evaluate(expression):
+            def popup_command(method, params):
                 nonlocal sequence
                 sequence += 1
-                command = {"id": sequence, "method": "Runtime.evaluate",
-                           "params": {"expression": expression, "returnByValue": True, "awaitPromise": True}}
+                command = {"id": sequence, "method": method, "params": params}
                 browser.send("Target.sendMessageToTarget", {"sessionId": session, "message": json.dumps(command)})
                 limit = monotonic() + 10
                 while sequence not in replies and monotonic() < limit:
                     page.wait_for_timeout(50)
-                reply = replies.pop(sequence)["result"]
+                assert sequence in replies, method
+                response = replies.pop(sequence)
+                assert "error" not in response, response
+                return response["result"]
+
+            def evaluate(expression):
+                reply = popup_command("Runtime.evaluate", {
+                    "expression": expression, "returnByValue": True, "awaitPromise": True,
+                })
                 assert "exceptionDetails" not in reply, reply
                 return reply["result"].get("value")
 
@@ -91,12 +98,59 @@ def run():
                     page.wait_for_timeout(80)
                 raise AssertionError(evaluate("document.querySelector('#status').textContent"))
 
+            def check_layout(last_control):
+                backgrounds = []
+                for theme in ("light", "dark"):
+                    popup_command("Emulation.setEmulatedMedia", {
+                        "features": [{"name": "prefers-color-scheme", "value": theme}],
+                    })
+                    wait_for(f"matchMedia('(prefers-color-scheme: {theme})').matches")
+                    layout = evaluate("""(selector => {
+                        const root = document.documentElement;
+                        const body = document.body;
+                        const rect = e => e.getBoundingClientRect();
+                        const title = document.createRange();
+                        title.selectNodeContents(document.querySelector('h1'));
+                        const controls = [...document.querySelectorAll('input:not([type=checkbox]), button, progress')]
+                            .filter(e => e.checkVisibility());
+                        const from = rect(field('from')), to = rect(field('to'));
+                        const commands = [...document.querySelectorAll('.commands button')].filter(e => e.checkVisibility()).map(rect);
+                        const last = document.querySelector(selector);
+                        last.scrollIntoView({block: 'center'});
+                        const reachable = rect(last).top >= 0 && rect(last).bottom <= innerHeight;
+                        body.scrollTop = 0;
+                        return {
+                            width: innerWidth,
+                            height: innerHeight,
+                            fits: root.scrollWidth === root.clientWidth && body.scrollWidth === body.clientWidth &&
+                                controls.every(e => rect(e).left >= 0 && rect(e).right <= body.clientWidth),
+                            titleLines: title.getClientRects().length,
+                            datesAligned: from.top === to.top && from.right < to.left && from.width === to.width && from.width >= 150,
+                            controlHeights: controls.filter(e => !e.matches('progress')).every(e => rect(e).height >= 40),
+                            commandsAligned: commands.every(r => r.top === commands[0].top && r.width === commands[0].width),
+                            reachable,
+                            background: getComputedStyle(root).backgroundColor
+                        };
+                    })(""" + json.dumps(last_control) + ")")
+                    assert layout["width"] == 480, layout
+                    assert layout["height"] >= 400 and layout["titleLines"] == 1, layout
+                    assert layout["fits"] and layout["datesAligned"] and layout["controlHeights"], layout
+                    assert layout["commandsAligned"] and layout["reachable"], layout
+                    backgrounds.append(layout["background"])
+                assert backgrounds[0] != backgrounds[1], backgrounds
+
+            def bind_fields():
+                evaluate("""window.field = id => document.getElementById(id);
+                    window.fill = (id, value) => {
+                        field(id).value = value;
+                        field(id).dispatchEvent(new Event('input', {bubbles: true}));
+                    }""")
+
             wait_for("document.readyState==='complete'")
-            evaluate("window.field = id => document.getElementById(id); true")
+            bind_fields()
+            check_layout("#scan")
             assert evaluate("field('scan').disabled && !field('all').checked && field('from').checkVisibility() && field('to').checkVisibility()")
-            evaluate("""window.fill = (id, value) => {
-                field(id).value=value; field(id).dispatchEvent(new Event('input',{bubbles:true}));
-            }; fill('from','2026-11-09'); fill('to','2026-11-11'); field('all').click()""")
+            evaluate("fill('from','2026-11-09'); fill('to','2026-11-11'); field('all').click()")
             assert evaluate("field('from').disabled && field('to').disabled && field('scan').disabled && field('from').checkVisibility() && field('to').checkVisibility()")
             evaluate("field('all').click()")
             assert evaluate("!field('from').disabled && !field('to').disabled && field('from').value==='2026-11-09' && field('to').value==='2026-11-11'")
@@ -109,10 +163,15 @@ def run():
             wait_for("!field('plan').hidden")
             assert evaluate("field('counts').textContent.startsWith('1 message · 1 standalone reaction')"), evaluate("field('counts').textContent")
             assert evaluate("field('targets').textContent.includes('Remove normal reaction 👍')")
+            check_layout("#start")
+
             def start_reaction():
                 evaluate("""field('targets').querySelectorAll('input')[1].click();
-                    field('trial').click(); field('ack').click(); field('typed').value='DELETE';
-                    field('typed').dispatchEvent(new Event('input',{bubbles:true}));""")
+                    field('trial').click(); fill('typed','DELETE');""")
+                assert evaluate("field('start').disabled")
+                evaluate("field('ack').click(); fill('typed','delete')")
+                assert evaluate("field('start').disabled")
+                evaluate("fill('typed','DELETE')")
                 assert evaluate("!field('start').disabled")
                 evaluate("field('start').click()")
 
@@ -121,11 +180,12 @@ def run():
             browser.send("Target.closeTarget", {"targetId": popup})
             popup, session = open_popup()
             wait_for("document.readyState==='complete'")
-            evaluate("""window.field = id => document.getElementById(id);
-                field('display-name').value='Same name'; field('all').click(); field('scan').click()""")
+            bind_fields()
+            evaluate("fill('display-name','Same name'); field('all').click(); field('scan').click()")
             wait_for("!field('plan').hidden && !field('reconciliation').hidden")
             assert evaluate("field('counts').textContent.startsWith('1 message · 0 standalone reactions')")
             assert evaluate("field('unknown-actions').querySelector('button').disabled")
+            check_layout("#unknown-actions button")
             assert page.evaluate("window.clicks") == 1
             evaluate("field('unknown-actions').querySelector('input').click(); field('unknown-actions').querySelector('button').click()")
             wait_for("field('reconciliation').hidden && field('plan').hidden")
@@ -134,10 +194,18 @@ def run():
             evaluate("field('scan').click()")
             wait_for("!field('plan').hidden")
             start_reaction()
+            wait_for("!field('progress').hidden && !field('pause').disabled")
+            evaluate("field('pause').click()")
+            wait_for("!field('resume').disabled")
+            assert evaluate("field('meter').value === 0 && field('meter').max === 1")
+            check_layout("#stop")
+            evaluate("field('resume').click()")
             wait_for("field('outcomes').textContent.includes('Confirmed')")
+            assert evaluate("field('meter').value === 1 && field('done').textContent.startsWith('1 of 1 settled')")
+            check_layout("#outcomes li:last-child")
             assert chip.get_attribute("aria-pressed") == "false" and page.evaluate("window.clicks") == 2
             assert not unexpected, unexpected
-            print("PASS  installed toolbar, activeTab grant, isolated script injection, popup closure, blocked rescan, manual reconciliation and confirmed fixture reaction")
+            print("PASS  installed 480 CSS px toolbar popup in light and dark themes, configuration, confirmation, progress, closure, manual reconciliation and confirmed fixture reaction")
 
 
 if __name__ == "__main__":
