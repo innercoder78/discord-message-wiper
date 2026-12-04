@@ -9,9 +9,8 @@ FILES = (
     "manifest.json", "LICENSE",
     "icons/icon16.png", "icons/icon32.png", "icons/icon48.png", "icons/icon128.png",
     "icons/icon1024-transparent.png",
-    "popup/popup.html", "popup/popup.css",
-    "preview/index.html", "preview/guided.css", "preview/filters.js", "preview/evidence.js",
-    "preview/simulation.js", "preview/guided.js", "preview/preview.js",
+    "popup/popup.html", "popup/popup.css", "popup/popup.js",
+    "live/filters.js", "live/dom.js", "live/session.js",
 )
 
 

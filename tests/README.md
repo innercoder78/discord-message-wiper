@@ -3,13 +3,19 @@
 Run the suite from the repository root with Python, the Python Playwright package and Chromium already installed. The runner uses `CHROMIUM` when set, then looks for `chromium` on PATH, then tries Playwright’s installed Chromium. Running the suite requires no downloads, account, credentials, extension permissions or build step.
 
 ```sh
-python tests/run.py
+python -X utf8 tests/run.py
 git ls-files -z '*.js' | xargs -0 -n 1 node --check
 python -m json.tool extension/manifest.json > /dev/null
 git diff --check origin/main
 ```
 
 The runner exits nonzero on an assertion, unexpected browser request or page error. The browser context is offline with service workers blocked. Playwright fulfills an allowlist of fixture assets from disk and supplies inert HTML for intercepted Discord navigation. No request is forwarded. The production check reads the manifest and its declared popup, then deliberately loads each conversation fixture on three intercepted Discord origins and checks both the document click count and the fixture ledger. The installed manifest has no path to those scripts.
+
+## Live adapter and unpacked toolbar tests
+
+The full suite now runs the shipped DOM adapter and action controller on intercepted local markup. It checks selection and date defaults, own and peer rows with the same name, unsupported types, competing histories, stale rows, changed access, cancellation and ambiguous outcomes. The archived preview under `tests/preview` keeps its simulation and host-isolation regressions. Only the shared calendar logic ships with the extension.
+
+For the separate installed check, set `CHROMIUM` to a Chrome for Testing executable with the extension test interface and run `python -X utf8 tests/installed.py`. It builds the package in a temporary folder, installs it in a fresh offline profile, invokes the actual toolbar action, scans local intercepted markup and confirms one fixture reaction through the popup. Neither suite uses a signed-in Discord account.
 
 ## Fixture contract
 

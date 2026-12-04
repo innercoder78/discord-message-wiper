@@ -12,11 +12,12 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from preview import preview_checks
+from live import live_checks
 
 ORIGIN = "https://dm-fixture.invalid"
 FILES = {
-    "/tests/fixture.html", "/tests/fixture.css", "/tests/fixture.js", "/tests/simulator.js", "/extension/preview/guided.js",
-    "/extension/preview/filters.js", "/extension/preview/guided.css", "/content/evidence.js", "/extension/popup/popup.html", "/extension/popup/popup.css",
+    "/tests/fixture.html", "/tests/fixture.css", "/tests/fixture.js", "/tests/simulator.js", "/tests/preview/guided.js",
+    "/extension/live/filters.js", "/tests/preview/guided.css", "/content/evidence.js", "/extension/popup/popup.html", "/extension/popup/popup.css", "/extension/popup/popup.js",
 }
 
 
@@ -458,9 +459,10 @@ def run():
         calendar_count = calendar_checks(browser, local)
 
         page.goto(ORIGIN + popup)
-        assert page.get_by_text("Live actions paused").is_visible()
-        assert page.locator("script,button,input,form,iframe,object,embed,[onclick]").count() == 0
-        print("PASS  manifest-declared popup has no script or action control")
+        assert page.get_by_label("From", exact=True).is_visible() and page.get_by_label("To", exact=True).is_visible()
+        assert not page.get_by_label("Everything currently loaded").is_checked()
+        assert page.locator("#start").is_disabled() and page.locator("#scan").is_disabled()
+        print("PASS  popup opens with visible dates and no authorized action")
 
         # Use intercepted production-looking origins, with no real Discord session.
         # Even manually loading the offline code and exact fixture markup must fail closed.
@@ -470,7 +472,7 @@ def run():
                            ("canary.discord.com", "/channels/@me/200000000000002")]:
             page.goto("https://" + host + path)
             page.evaluate("window.clicks = 0; document.addEventListener('click', () => window.clicks++)")
-            for file in ["extension/preview/filters.js", "content/evidence.js", "tests/simulator.js", "extension/preview/guided.js"]:
+            for file in ["extension/live/filters.js", "content/evidence.js", "tests/simulator.js", "tests/preview/guided.js"]:
                 page.add_script_tag(content=(ROOT / file).read_text())
             page.evaluate("(html) => {document.body.innerHTML = new DOMParser().parseFromString(html, 'text/html').body.innerHTML}",
                           (ROOT / "tests/fixture.html").read_text())
@@ -511,10 +513,11 @@ def run():
         page_host = urlsplit(page.url)._replace(path="", query="", fragment="").geturl()
         ctx.close()
         preview_count = preview_checks(browser, ORIGIN, page_host, ROOT)
+        live_count = live_checks(browser)
         browser.close()
     for error in errors:
         print("FAIL ", error)
-    print(f"{len(results) + 11 + guided_count + calendar_count + preview_count} checks, {failures + len(errors)} failures")
+    print(f"{len(results) + 11 + guided_count + calendar_count + preview_count + live_count} checks, {failures + len(errors)} failures")
     return 1 if failures or errors else 0
 
 

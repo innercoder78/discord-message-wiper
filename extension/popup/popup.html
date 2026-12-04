@@ -2,20 +2,37 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Discord Message Wiper</title>
   <link rel="stylesheet" href="popup.css">
+  <script defer src="../live/filters.js"></script>
+  <script defer src="popup.js"></script>
 </head>
-<body>
-  <main class="popup">
-    <h1>Discord Message Wiper</h1>
-    <h2>Live actions paused</h2>
-    <p>Automated message deletion and reaction removal are temporarily disabled, including in one-on-one DMs.</p>
-    <p class="description">Discord restricts normal-account automation. Ownership checks and action results have only been tested with offline fixtures.</p>
-    <p>Live review is unavailable for all eight conversation types. Their identity and history bindings are unverified.</p>
-    <p><a href="../preview/index.html" target="_blank" rel="noopener noreferrer">Open invented conversation preview</a></p>
-    <p>Use Discord’s manual message and reaction controls.</p>
-  </main>
-</body>
-</html>
+<body><main>
+  <h1>Discord Message Wiper</h1>
+  <p>Scan the messages currently loaded in your active Discord conversation.</p>
+  <fieldset id="settings"><legend>Scope</legend>
+    <div class="dates"><label>From<input id="from" type="date"></label><label>To<input id="to" type="date"></label></div>
+    <label><input id="all" type="checkbox"> Everything currently loaded</label>
+    <label><input id="messages" type="checkbox" checked> Delete my messages</label>
+    <label><input id="reactions" type="checkbox" checked> Remove my standalone reactions</label>
+    <small>Dates include both days in your local time zone. Reactions use the original date of their message.</small>
+    <button id="scan" disabled>Scan loaded messages</button>
+  </fieldset>
+  <section id="plan" hidden>
+    <h2 id="scope"></h2><p id="counts"></p>
+    <details><summary>Inspect and select targets</summary><div id="targets"></div></details>
+    <label id="trial-label"><input type="checkbox" id="trial"> This is a controlled test conversation. Test one selected target.</label>
+    <label><input id="ack" type="checkbox"> I confirm this conversation and understand the selected actions cannot be undone by the extension.</label>
+    <label>Type DELETE to confirm<input id="typed" type="text" autocomplete="off" spellcheck="false"></label>
+    <button id="start" disabled>Act on selected targets</button>
+  </section>
+  <section id="progress" hidden>
+    <h2>Progress</h2><p id="done"></p><progress id="meter" value="0" max="1"></progress>
+    <div class="commands"><button id="pause">Pause</button><button id="resume">Resume</button><button id="skip">Skip</button><button id="stop">Stop</button></div>
+    <ul id="outcomes"></ul>
+  </section>
+  <p id="status" role="status">Choose dates or select everything currently loaded.</p>
+  <small>Keep this popup open during the run. Closing it stops further actions.</small>
+</main></body></html>
