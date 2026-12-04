@@ -1,0 +1,352 @@
+"""Run the shipped live adapter on intercepted, local markup. No Discord session is used."""
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+ACCOUNT, PEER, GUILD, CHANNEL, OWN, OTHER = [str(100000000000000 + i) for i in range(6)]
+
+
+def scene_markup(dm):
+    scope = "@me" if dm else GUILD
+    path = f"/channels/{scope}/{CHANNEL}"
+    img = f'<img width="16" height="16" src="https://cdn.discordapp.com/avatars/{PEER}/abcd.png">'
+    icon = img if dm else '<svg width="12" height="12" aria-label="Text Channel"></svg>'
+    def row(mid, author):
+        return f'''<li id="chat-messages-{CHANNEL}-{mid}">
+          <h3><a id="message-username-{mid}" href="/users/{author}">Same name</a></h3>
+          <span id="message-timestamp-{mid}"><time datetime="2026-11-10T12:00:00Z">12:00</time></span>
+          <button aria-label="More" aria-controls="actions-{mid}">More</button>
+          <div class="reaction_test"><button aria-pressed="true" aria-label="👍, normal reaction"><img width=16 height=16 alt="👍"
+            src="/assets/emoji.svg"></button></div></li>'''
+    return path, f'''<nav><a href="{path}" aria-current="page">{icon}Test</a></nav>
+        <aside aria-label="User area"><a aria-label="Your profile" href="/users/{ACCOUNT}">Current account</a></aside>
+        <main><header><button aria-label="Show User Profile">Profile</button></header>
+        <ol data-list-id="chat-messages">{row(OWN, ACCOUNT)}{row(OTHER, PEER)}</ol>
+        <div role="textbox" contenteditable="true">Compose</div></main>'''
+
+
+def live_checks(browser):
+    passed = []
+    ctx = browser.new_context(offline=True, service_workers="block", timezone_id="UTC")
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.clock.install()
+
+    def route(r):
+        if r.request.is_navigation_request():
+            r.fulfill(body="<html lang=en><body></body></html>", content_type="text/html")
+        elif r.request.url.endswith("/assets/emoji.svg") or r.request.url.startswith(("https://cdn.discordapp.com/avatars/", "https://cdn.discordapp.com/emojis/")):
+            r.fulfill(body='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"/>', content_type="image/svg+xml")
+        else:
+            errors.append(r.request.url)
+            r.abort()
+    ctx.route("**/*", route)
+
+    def scene(dm=False):
+        path, html = scene_markup(dm)
+        page.goto("https://discord.com" + path)
+        page.set_content(html)
+        page.evaluate("""() => {
+            window.sent = []; window.gestures = []; window.receiver = null;
+            window.chrome = {runtime:{id:'test',getURL:p=>'chrome-extension://test/'+p,
+              onConnect:{addListener:fn=>window.connectHost=fn}}};
+            document.addEventListener('click', e => gestures.push(e.target.getAttribute('aria-label') || e.target.textContent));
+        }""")
+        for name in ("filters", "dom", "session"):
+            page.add_script_tag(content=(ROOT / "extension/live" / (name + ".js")).read_text(encoding="utf-8"))
+        reconnect()
+
+    def reconnect():
+        page.evaluate("""() => connectHost({name:'discord-wiper',sender:{id:'test',url:chrome.runtime.getURL('popup/popup.html')},
+            postMessage:m=>sent.push(m),disconnect(){},onDisconnect:{addListener:fn=>window.disconnect=fn},
+            onMessage:{addListener:fn=>window.receiver=fn}})""")
+
+    def scan(**changes):
+        f = dict(displayName="Same name", everything=True, messages=True, reactions=True, zone="UTC")
+        page.evaluate("filter => receiver({cmd:'scan',filter})", {**f, **changes})
+        return page.evaluate("sent.at(-1)")
+
+    def start(keys, **changes):
+        msg = dict(cmd="start", revision=page.evaluate("sent.at(-1).revision"), typed="DELETE", trial=True, ack=True, keys=keys)
+        page.evaluate("msg => receiver(msg)", {**msg, **changes})
+
+    def reconcile(action, **changes):
+        page.evaluate("msg => receiver(msg)", {**action, "cmd":"reconcile", "checked":True, **changes})
+
+    def check(label, condition):
+        assert condition, (label, page.evaluate("sent.at(-1)"))
+        passed.append(label)
+        print("PASS  live adapter regression · " + label)
+
+    reaction = OTHER + "/👍/normal"
+    for dm in (True, False):
+        scene(dm)
+        plan = scan()
+        check(("DM" if dm else "text") + " own-only targets and standalone reaction",
+              [t["key"] for t in plan["targets"]] == [OWN, reaction])
+    for wanted in ("same name", "Same name ", " Same name"):
+        scene()
+        keys = [t["key"] for t in scan(displayName=wanted)["targets"]]
+        check("exact Display Name preserves case and whitespace " + repr(wanted),
+              keys == [OWN + "/👍/normal", reaction])
+    scene()
+    page.locator("li h3 a").first.evaluate("e=>e.textContent=' Same name '")
+    check("untrimmed name with independent ownership qualifies",
+          [t["key"] for t in scan(displayName=" Same name ")["targets"]] == [OWN, reaction])
+    check("blank deletion filter is rejected", scan(displayName=" ")["state"] == "ended")
+    check("reaction-only scan is independent of author name", len(scan(displayName="", messages=False)["targets"]) == 2)
+    scene()
+    scan()
+    start([OWN])
+    page.locator("li h3 a").first.evaluate("e=>e.textContent='Changed'")
+    page.clock.run_for(1600)
+    check("renamed author stops before dispatch", page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
+
+    scene()
+    chip = page.locator("li").last.locator("[aria-pressed]")
+    chip.evaluate("""e=>{
+        const other=e.cloneNode(true);
+        other.setAttribute('aria-label','👍, super reaction'); e.after(other);
+        other.onclick=()=>other.setAttribute('aria-pressed','false');
+    }""")
+    plan = scan()
+    super_key = OTHER + "/👍/super"
+    check("same emoji has distinct normal and super targets",
+          [(t["key"],t["variant"]) for t in plan["targets"] if t["kind"]=="reaction"] == [(reaction,"normal"),(super_key,"super")])
+    start([super_key])
+    page.clock.run_for(4000)
+    check("only reviewed super chip changed and only its variant is proven",
+          chip.first.get_attribute("aria-pressed") == "true" and page.evaluate("sent.at(-1).proven") == ["reaction/super"])
+    scene()
+    chip.evaluate("e=>e.after(e.cloneNode(true))")
+    check("duplicate exact emoji and variant blocks review", scan()["state"] == "ended")
+    for label in ("👍", "👍, normal and super reaction", "👎, super reaction"):
+        scene()
+        chip.evaluate("(e,label)=>e.setAttribute('aria-label',label)",label)
+        check("ambiguous reaction label rejected " + label, scan()["state"] == "ended")
+    scene()
+    scan()
+    start([reaction])
+    chip.evaluate("e=>e.setAttribute('aria-label','👍, super reaction')")
+    page.clock.run_for(1600)
+    check("variant change before dispatch stops untouched", page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
+    scene()
+    chip.evaluate("""e=>e.onclick=()=>{
+        e.setAttribute('aria-pressed','false'); e.setAttribute('aria-label','👍, super reaction')
+    }""")
+    scan()
+    start([reaction])
+    page.clock.run_for(4000)
+    check("variant change after dispatch is unknown", page.evaluate("sent.at(-1).results[0].outcome==='Unknown'"))
+    scene()
+    chip.evaluate("""e=>{
+        e.setAttribute('aria-label',':sample:, normal reaction');
+        const img=e.querySelector('img'); img.alt=':sample:'; img.src='https://cdn.discordapp.com/emojis/100000000000006.webp';
+        const other=e.cloneNode(true); other.querySelector('img').src='https://cdn.discordapp.com/emojis/100000000000007.webp'; e.after(other);
+    }""")
+    page.wait_for_load_state("networkidle")
+    check("same custom emoji name retains distinct asset IDs",
+          [t["emoji"] for t in scan()["targets"] if t["kind"]=="reaction"] == ["custom/100000000000006","custom/100000000000007"])
+    scene()
+    page.locator('[aria-label="Your profile"]').evaluate("e=>e.removeAttribute('aria-label')")
+    check("unrelated identity in user area cannot identify the operator", scan()["state"] == "ended")
+    scene(True)
+    page.locator("header").evaluate("e=>e.remove()")
+    check("DM route without positive DM toolbar is unavailable", scan()["state"] == "ended")
+    scene()
+    page.locator("svg[aria-label]").evaluate("e=>e.setAttribute('aria-label','Announcement Channel')")
+    check("announcement channel is unavailable", scan()["state"] == "ended")
+    scene()
+    page.locator("ol").evaluate("e=>e.after(e.cloneNode(true))")
+    check("competing history blocks scan", scan()["state"] == "ended")
+    scene()
+    plan = scan(everything=False, fromDate="2026-11-10", toDate="2026-11-10", **{"from":1794268800000,"to":1794355199999})
+    check("same local day includes its loaded targets", len(plan["targets"]) == 2)
+    scan()
+    start([OWN,reaction])
+    check("unproven actions cannot start a batch", page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
+    scan()
+    start([OWN],typed="delete")
+    check("wrong typed confirmation cannot dispatch", page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
+    scan()
+    start([OWN])
+    page.evaluate("receiver({cmd:'pause'})")
+    page.clock.run_for(1400)
+    page.evaluate("receiver({cmd:'skip'})")
+    check("paused skip settles exactly one target", page.evaluate("sent.at(-1).results[0].outcome==='Skipped' && !gestures.length"))
+    scan()
+    start([OWN])
+    page.evaluate("receiver({cmd:'pause'})")
+    page.locator("li").first.evaluate("e=>e.replaceWith(e.cloneNode(true))")
+    page.evaluate("receiver({cmd:'resume'})")
+    page.clock.run_for(1800)
+    check("replaced row stops resumed work", page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
+    scan()
+    start([OWN])
+    page.evaluate("receiver({cmd:'stop'})")
+    page.clock.run_for(1500)
+    check("stop cancels pending action", page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
+    scan()
+    start([OWN])
+    page.evaluate("history.pushState(null,'','/channels/@me')")
+    page.clock.run_for(1500)
+    check("navigation expires consent", page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
+    scene()
+    scan()
+    start([OWN])
+    page.locator("[contenteditable]").evaluate("e=>e.contentEditable='false'")
+    page.clock.run_for(1500)
+    check("loss of access stops before dispatch", page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
+    scene()
+    scan()
+    start([OWN])
+    page.evaluate("disconnect()")
+    page.clock.run_for(1800)
+    reconnect()
+    check("closing before dispatch cancels without blocking the target",
+          not scan()["unresolved"] and page.evaluate("!gestures.length"))
+    for action, expected in (("this.setAttribute('aria-pressed','false')","Confirmed"),("this.remove()","Unknown")):
+        scene()
+        page.locator("[aria-pressed]").last.evaluate("(el,code)=>el.setAttribute('onclick',code)",action)
+        scan()
+        start([reaction])
+        page.clock.run_for(5400)
+        check("reaction result " + expected, page.evaluate("sent.at(-1).results[0].outcome") == expected and page.evaluate("gestures.length") == 1)
+
+    scene()
+    scan()
+    start([reaction])
+    page.clock.run_for(5200)
+    unknown = page.evaluate("sent.at(-1).unresolved[0]")
+    page.locator("li").last.evaluate("row=>row.replaceWith(row.cloneNode(true))")
+    review = scan(displayName="", messages=False)
+    check("rescan and replacement row preserve Unknown while unrelated rows remain eligible",
+          review["unresolved"] == [unknown] and [t["key"] for t in review["targets"]] == [OWN + "/👍/normal"])
+    start([reaction])
+    page.clock.run_for(1700)
+    check("fresh typed consent cannot dispatch a blocked target",
+          page.evaluate("gestures.length===1 && sent.at(-1).unresolved.length===1"))
+    reconcile(unknown, checked=False)
+    check("explicit manual acknowledgment is required", scan()["unresolved"] == [unknown])
+    page.locator("[aria-label='Your profile']").evaluate("(e,id)=>e.href='/users/'+id", PEER)
+    reconcile(unknown)
+    check("wrong account cannot reconcile the unknown action", scan()["unresolved"] == [unknown])
+    page.locator("[aria-label='Your profile']").evaluate("(e,id)=>e.href='/users/'+id", ACCOUNT)
+    reconcile(unknown)
+    check("reconciliation requires a fresh review and causes no Discord click",
+          page.evaluate("sent.at(-1).state==='ended' && gestures.length===1 && !sent.at(-1).unresolved.length"))
+    check("reconciled target can enter a new review", [t["key"] for t in scan()["targets"]] == [OWN, reaction])
+    start([reaction])
+    page.clock.run_for(5200)
+    second = page.evaluate("sent.at(-1).unresolved[0]")
+    reconcile(unknown)
+    check("reconciliation of an earlier attempt cannot clear a new Unknown",
+          second["attempt"] != unknown["attempt"] and scan()["unresolved"] == [second])
+
+    scene()
+    scan()
+    start([reaction])
+    page.clock.run_for(1250)
+    page.evaluate("receiver({cmd:'stop'})")
+    check("Stop preserves the dispatched reaction as Unknown",
+          page.evaluate("gestures.length===1 && sent.at(-1).results[0].outcome==='Unknown'") and
+          bool(scan()["unresolved"]))
+
+    def wire_delete(case):
+        page.evaluate("""([mode,mid]) => {
+          const row=document.querySelector('li'), more=row.querySelector('[aria-label="More"]');
+          const hidden=(role)=>{
+            const el=document.createElement('div'); el.hidden=true; el.setAttribute('role',role); document.body.append(el); return el;
+          };
+          const staleMenu=mode==='old menu'?hidden('menu'):null;
+          const staleDialog=mode==='old dialog'?hidden('dialog'):null;
+          const staleReceipt=mode==='old receipt'?hidden('status'):null;
+          more.onclick=()=>{
+            const menu=staleMenu || document.createElement('div'); menu.hidden=false;
+            menu.id=mode==='unrelated menu'?'alien':'actions-'+mid;
+            menu.setAttribute('role','menu');
+            const item=document.createElement('button'); item.setAttribute('role','menuitem'); item.textContent='Delete Message';
+            document.body.append(menu); menu.append(item);
+            if(mode!=='moderator delete only'){
+              const edit=document.createElement('button'); edit.setAttribute('role','menuitem'); edit.textContent='Edit Message'; menu.append(edit);
+            }
+            if(mode==='shared menu id') document.querySelectorAll('[aria-label="More"]')[1].setAttribute('aria-controls',menu.id);
+            if(mode==='conflicting menu') menu.setAttribute('aria-labelledby','another-opener');
+            if(mode==='conflicting menu owner'){
+              more.removeAttribute('aria-controls'); more.id='my-opener';
+              menu.setAttribute('aria-labelledby',more.id);
+              document.querySelectorAll('[aria-label="More"]')[1].setAttribute('aria-controls',menu.id);
+            }
+            if(mode==='user link menu'){
+              more.removeAttribute('aria-controls');
+              const link=document.createElement('a'); link.href=location.pathname+'/'+mid; link.textContent='link'; menu.append(link);
+            }
+            item.onclick=()=>{
+              menu.remove();
+              const dialog=staleDialog || document.createElement('div'); dialog.hidden=false; dialog.setAttribute('role','dialog');
+              dialog.setAttribute('aria-details',mode==='wrong dialog'?'another-row':row.id);
+              if(mode==='multiple references') dialog.setAttribute('aria-details',row.id+' '+row.id);
+              dialog.innerHTML='<h2>Delete Message</h2><span id="message-timestamp-'+(mode==='wrong dialog'?'other':mid)+'">Time</span><button>Delete</button>';
+              if(mode==='user link dialog' || mode==='copied timestamp'){
+                dialog.removeAttribute('aria-details');
+                if(mode==='user link dialog') dialog.insertAdjacentHTML('afterbegin','<a href="'+location.pathname+'/'+mid+'">link</a>');
+              }
+              document.body.append(dialog);
+              dialog.querySelector('button').onclick=()=>{
+                dialog.remove(); row.remove();
+                if(['receipt','old receipt','wrong receipt','user link receipt','duplicate receipt'].includes(mode)){
+                  const status=staleReceipt || document.createElement('div'); status.hidden=false; status.setAttribute('role','status');
+                  status.setAttribute('aria-details',mode==='wrong receipt'?'another-row':row.id);
+                  status.setAttribute('aria-label','Message deleted'); status.innerHTML='<span id="message-timestamp-'+mid+'">Time</span>';
+                  if(mode==='user link receipt'){
+                    status.removeAttribute('aria-details');
+                    status.insertAdjacentHTML('beforeend','<a href="'+location.pathname+'/'+mid+'">link</a>');
+                  }
+                  document.body.append(status);
+                  if(mode==='duplicate receipt') status.after(status.cloneNode(true));
+                }
+              };
+            };
+          };
+        }""",[case, OWN])
+    for case, clicks, outcome in (("unrelated menu",1,"Failed"),("shared menu id",1,"Failed"),
+                                  ("moderator delete only",1,"Failed"),("wrong dialog",2,"Unknown"),
+                                  ("conflicting menu owner",1,"Failed"),("old menu",1,"Failed"),("conflicting menu",1,"Failed"),("user link menu",1,"Failed"),
+                                  ("old dialog",2,"Unknown"),("user link dialog",2,"Unknown"),("copied timestamp",2,"Unknown"),
+                                  ("multiple references",2,"Unknown"),("old receipt",3,"Unknown"),("wrong receipt",3,"Unknown"),
+                                  ("user link receipt",3,"Unknown"),("duplicate receipt",3,"Unknown"),
+                                  ("row vanished",3,"Unknown"),("receipt",3,"Confirmed")):
+        scene()
+        wire_delete(case)
+        scan()
+        start([OWN])
+        page.clock.run_for(6500)
+        last = page.evaluate("sent.at(-1)")
+        check(case, last["state"] == "ended" and page.evaluate("gestures.length") == clicks and
+              (last["results"][0]["outcome"] if last["results"] else None) == outcome)
+    scene()
+    wire_delete("receipt")
+    scan()
+    start([OWN])
+    page.clock.run_for(1325)
+    page.evaluate("disconnect()")
+    page.clock.run_for(5500)
+    reconnect()
+    blocked = scan()["unresolved"][0]
+    check("popup close after the Delete Message choice holds the action and cancels the final click",
+          blocked["key"] == OWN and page.evaluate("gestures.length===2 && !!document.querySelector('[role=dialog]')"))
+    reconcile(blocked)
+    check("open confirmation blocks manual reconciliation",
+          page.evaluate("sent.at(-1).unresolved.length===1 && gestures.length===2"))
+    page.locator("[role=dialog]").evaluate("el=>el.remove()")
+    page.evaluate("window.conversationPath=location.pathname; history.pushState(null,'','/channels/@me')")
+    reconcile(blocked)
+    page.evaluate("history.pushState(null,'',conversationPath)")
+    check("returning to the conversation in the same document preserves the block",
+          [t["key"] for t in scan()["targets"]] == [reaction] and page.evaluate("sent.at(-1).unresolved.length===1"))
+    reconcile(blocked)
+    check("closing and reconciling a pending delete restores eligibility only on the next scan",
+          [t["key"] for t in scan()["targets"]] == [OWN, reaction] and page.evaluate("gestures.length===2"))
+    check("no unexpected requests or script errors", not errors)
+    ctx.close()
+    return len(passed)

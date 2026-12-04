@@ -1,4 +1,4 @@
-"""Exercise only packaged bytes in an offline context with a separate active host."""
+"""Audit the live package and exercise the archived preview offline."""
 from html.parser import HTMLParser
 import json
 import mimetypes
@@ -32,14 +32,12 @@ def audit(package):
     assert set(manifest) == {"manifest_version", "name", "version", "description", "permissions",
                              "host_permissions", "icons", "action"}
     assert set(manifest["action"]) == {"default_title", "default_icon", "default_popup"}
-    assert manifest["manifest_version"] == 3 and manifest["version"] == "1.1"
-    assert manifest["permissions"] == [] and manifest["host_permissions"] == []
+    assert manifest["manifest_version"] == 3 and manifest["version"] == "1.2.0"
+    assert manifest["permissions"] == ["activeTab", "scripting"] and manifest["host_permissions"] == []
     assert manifest["action"]["default_popup"] == "popup/popup.html"
     assert {p.relative_to(package).as_posix() for p in package.rglob("*") if p.is_file()} == set(FILES)
     expected = {
-        "popup/popup.html": [("link", "popup.css"), ("a", "../preview/index.html")],
-        "preview/index.html": [("link", "guided.css")] + [
-            ("script", name + ".js") for name in ("filters", "evidence", "simulation", "guided", "preview")]
+        "popup/popup.html": [("link", "popup.css"), ("script", "../live/filters.js"), ("script", "popup.js")]
     }
     scripts = set()
     for name, refs in expected.items():
@@ -52,15 +50,20 @@ def audit(package):
             assert resource.is_relative_to(package) and resource.is_file()
             if tag == "script":
                 scripts.add(resource)
+    scripts.update(package / "live" / name for name in ("dom.js", "session.js"))
     assert scripts == set(package.rglob("*.js"))
-    forbidden = re.compile(r"\b(?:chrome|browser)\s*\.|\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|"
+    forbidden = re.compile(r"\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|"
                            r"sendBeacon|localStorage|sessionStorage|indexedDB|cookie|caches|postMessage|"
-                           r"dispatchEvent|MouseEvent|PointerEvent|innerHTML|outerHTML|insertAdjacentHTML|"
+                           r"innerHTML|outerHTML|insertAdjacentHTML|"
                            r"contentWindow|eval|Function|Worker|importScripts|import|require)\s*\b|"
-                           r"\.(?:opener|parent)\s*\.|\.click\s*\(|createElement\(['\"](?:script|iframe|a|img)['\"]")
+                           r"\.(?:opener|parent)\s*\.|createElement\(['\"](?:script|iframe|a|img)['\"]")
     for script in scripts:
-        code = script.read_text()
+        code = re.sub(r"\bport\??\.postMessage\(", "(", script.read_text())
         assert not forbidden.search(code), script.name
+    archived = Path(__file__).parent / "preview"
+    gesture = re.compile(r"\b(?:chrome|browser)\s*\.|\b(?:dispatchEvent|MouseEvent|PointerEvent)\b|\.click\s*\(")
+    for script in archived.glob("*.js"):
+        assert not forbidden.search(script.read_text()) and not gesture.search(script.read_text()), script.name
     for css in package.rglob("*.css"):
         assert not re.search(r"@import|url\s*\(", css.read_text(), re.I)
     for image in [*manifest["icons"].values(), *manifest["action"]["default_icon"].values()]:
@@ -78,7 +81,7 @@ def preview_checks(browser, origin, host_origin, root):
         package = Path(temp) / "unpacked"
         build(package)
         audit(package)
-        assert len(FILES) == 16
+        assert len(FILES) == 13
         assert (package / "LICENSE").read_bytes() == (root / "LICENSE").read_bytes()
         record("package contains the complete, unchanged MIT license")
         record("allowlisted package, manifest entry points and complete local resource graph")
@@ -95,6 +98,11 @@ def preview_checks(browser, origin, host_origin, root):
             req = request_route.request
             if req.url.startswith(origin + "/"):
                 name = urlsplit(req.url).path.lstrip("/")
+                legacy = {"tests/preview/" + asset.name: asset for asset in (root / "tests/preview").iterdir()}
+                legacy["extension/live/filters.js"] = package / "live/filters.js"
+                if name in legacy and req.method == "GET":
+                    request_route.fulfill(path=legacy[name], content_type=mimetypes.guess_type(name)[0])
+                    return
                 if (name in FILES and req.method == "GET" and
                         req.resource_type in {"document", "stylesheet", "script"}):
                     request_route.fulfill(path=package / name, content_type=mimetypes.guess_type(name)[0])
@@ -131,13 +139,11 @@ def preview_checks(browser, origin, host_origin, root):
         }""")
         popup = ctx.new_page()
         popup.goto(origin + "/popup/popup.html")
-        assert popup.get_by_text("Live actions paused").is_visible()
-        with ctx.expect_page() as opened:
-            popup.get_by_role("link", name="Open invented conversation preview").click()
-        page = opened.value
-        page.wait_for_load_state()
-        url = origin + "/preview/index.html"
-        assert page.url == url and page.locator("#ddmw-overlay").is_hidden()
+        assert popup.locator("#scan").is_disabled() and popup.locator("#start").is_disabled()
+        assert popup.get_by_role("link").count() == 0
+        page = ctx.new_page()
+        page.goto(origin + "/tests/preview/index.html")
+        assert page.locator("#ddmw-overlay").is_hidden()
         violations = []
         page.expose_function("recordViolation", lambda directive: violations.append(directive))
         page.add_init_script("document.addEventListener('securitypolicyviolation', e => recordViolation(e.violatedDirective))")
@@ -160,7 +166,7 @@ def preview_checks(browser, origin, host_origin, root):
         mount()
         cdp = ctx.new_cdp_session(page)
         cdp.send("Emulation.setTimezoneOverride", {"timezoneId": "America/New_York"})
-        record("scriptless popup opens the packaged preview and its bootstrap rejects a web origin")
+        record("popup rejects a web origin and the isolated legacy preview requires explicit mounting")
         kinds = page.locator("#conversation option").evaluate_all("(options) => options.map(o => o.value)")
         assert len(kinds) == 10
         for kind in kinds[:8]:
@@ -287,6 +293,6 @@ def preview_checks(browser, origin, host_origin, root):
         assert host.evaluate("ledger") == normal_activity
         assert requests == [(host.url, "GET", host_origin + "/normal-activity")]
         assert not violations and not errors, (violations, errors)
-        record("zero host clicks, gestures, writes and outbound requests during packaged-source dry runs")
+        record("zero host clicks, gestures, writes and outbound requests during archived preview dry runs")
         ctx.close()
     return len(passed)

@@ -1,15 +1,22 @@
-:root { color-scheme: dark; }
+:root { color-scheme: light dark; font: 14px/1.45 system-ui, sans-serif; }
 * { box-sizing: border-box; }
-body { margin: 0; width: 360px; font-family: Arial, sans-serif; background: #1e1f22; color: #f2f3f5; }
-.popup { padding: 16px; }
-h1 { margin: 0 0 8px; font-size: 22px; }
-.description, .note, small { color: #b5bac1; }
-.field, fieldset label { display: block; margin: 10px 0; }
-input[type="text"], input[type="date"] { width: 100%; margin-top: 5px; padding: 8px; border: 1px solid #4e5058; border-radius: 4px; background: #313338; color: #f2f3f5; }
-fieldset { border: 1px solid #3f4147; border-radius: 6px; margin: 14px 0; padding: 10px 12px; }
-legend { color: #dbdee1; font-weight: 700; }
-.dates { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-left: 22px; }
-.error { min-height: 18px; color: #ff8c8c; }
-button { width: 100%; padding: 10px; border: 0; border-radius: 5px; background: #5865f2; color: white; font-weight: 700; cursor: pointer; }
-button:hover { background: #4752c4; }
-a { color: #c4caff; }
+body { width: 365px; max-width: 100vw; margin: 0; }
+main { padding: 14px; }
+h1 { font-size: 21px; margin: 0; }
+h2 { font-size: 16px; overflow-wrap: anywhere; }
+p { margin: 6px 0 12px; }
+fieldset, section { border: 1px solid GrayText; border-radius: 7px; padding: 9px 12px; margin: 10px 0; min-width: 0; }
+legend, summary { font-weight: 650; }
+label, small { display: block; margin: 6px 0; }
+.dates, .commands { display: flex; gap: 6px; }
+.dates label { flex: 1; min-width: 0; }
+input[type=date], input[type=text], progress { width: 100%; display: block; }
+input[type=date], input[type=text], button { font: inherit; padding: 5px; }
+button { cursor: pointer; }
+button:disabled { cursor: default; }
+#scan, #start { width: 100%; margin: 7px 0 0; }
+#start:enabled { background: #9f243b; color: white; }
+#targets, #outcomes { max-height: 160px; overflow: auto; overflow-wrap: anywhere; }
+#status { font-weight: 600; }
+.commands { flex-wrap: wrap; margin-top: 5px; }
+[hidden] { display: none !important; }

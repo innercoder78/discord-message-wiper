@@ -1,4 +1,6 @@
-# Test the Windows Chrome candidate
+# Archived 1.1 Windows Chrome candidate guide
+
+For the experimental live adapter, use the [current unpacked testing instructions](../README.md#install-for-a-controlled-test). The steps below reproduce the historical offline candidate.
 
 Discord Message Wiper 1.1 is an unpacked candidate for controlled testing. It opens a local preview of invented conversations and simulates actions in memory. Live review, automated message deletion and automated reaction removal are disabled. The [pre-beta safety audit](pre-beta-safety-audit.md) records the open installation, accessibility and release gates.
 
