@@ -7,7 +7,7 @@ Discord restricts normal-account automation. The offline tests also depend on ev
 ## Install or update
 
 1. Download or clone the [repository](https://github.com/innercoder78/discord-message-wiper).
-2. From the repository root, run `python tools/package.py ../unpacked-preview`. Use a new output directory. The command copies the 15 files on the package allowlist and exits if the source contains an unexpected file.
+2. From the repository root, run `python tools/package.py ../unpacked-preview`. Use a new output directory. The command copies 16 allowlisted files, including the complete MIT license. It exits if the source contains an unexpected file.
 3. Open the browser’s extension manager, enable Developer mode, choose **Load unpacked** and select the generated directory. When replacing an older repository-root installation, remove the old copy and reload previously open host tabs to clear scripts from the earlier version.
 4. Open the toolbar popup and choose **Open invented conversation preview**.
 

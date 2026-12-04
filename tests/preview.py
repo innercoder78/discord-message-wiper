@@ -77,6 +77,9 @@ def preview_checks(browser, origin, host_origin, root):
         package = Path(temp) / "unpacked"
         build(package)
         audit(package)
+        assert len(FILES) == 16
+        assert (package / "LICENSE").read_bytes() == (root / "LICENSE").read_bytes()
+        record("package contains the complete, unchanged MIT license")
         record("allowlisted package, manifest entry points and complete local resource graph")
         ctx = browser.new_context(offline=True, service_workers="block")
         errors = []
@@ -185,11 +188,24 @@ def preview_checks(browser, origin, host_origin, root):
         record("inclusive dates, excluded rows and empty dry-run outcome")
 
         page.locator("#conversation").select_option("server-text")
+        warning = "Enabling this option may permanently delete messages from multiple users if they share the same Display Name."
+
+        def check_warning(selector):
+            message = page.locator(selector)
+            assert message.is_visible()
+            assert message.text_content() == warning
+            assert "In-memory dry run · Zero live actions" in page.get_by_role("note").inner_text()
+
+        assert page.locator("#moderator-warning").is_hidden()
         page.locator("#moderator").check()
+        check_warning("#moderator-warning")
         page.locator("#review").click()
+        check_warning("#moderator-options .warning")
         assert page.locator("#continue").is_disabled()
         page.locator("#authors input").last.check()
         page.locator("#continue").click()
+        check_warning("#moderator-confirmation .warning")
+        record("exact Moderator Mode warning in settings, review and confirmation")
         consent()
         assert page.locator("#confirm").is_disabled()
         page.locator("#moderator-ack").check()

@@ -6,7 +6,7 @@ import sys
 
 SOURCE = Path(__file__).resolve().parents[1] / "extension"
 FILES = (
-    "manifest.json",
+    "manifest.json", "LICENSE",
     "icons/icon16.png", "icons/icon32.png", "icons/icon48.png", "icons/icon128.png",
     "icons/icon1024-transparent.png",
     "popup/popup.html", "popup/popup.css",
