@@ -137,7 +137,7 @@ All sources below were consulted on **2026-12-03**. Help Center articles describ
 [threadmodel]: https://github.com/discord/discord-api-docs/blob/0a2391b708a3fc52440c0410ef9b884aa1d9baf8/developers/topics/threads.mdx
 [formatters]: https://github.com/discordjs/discord.js/blob/321636e9d089fb5df994d0ee2a4fa53bb3086068/packages/formatters/src/formatters.ts#L424-L485
 [discussion]: https://github.com/discord/discord-api-docs/issues/6551
-[content]: ../content/content.js
+[content]: ../tests/simulator.js
 [popup]: ../popup/popup.js
 [markup]: ../popup/popup.html
 [manifest]: ../manifest.json

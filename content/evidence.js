@@ -289,9 +289,28 @@ const ConversationEvidence = (() => {
   function boundary(value, end) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return NaN;
     const [year, month, day] = value.split('-').map(Number);
-    const date = new Date(year, month - 1, day, end ? 23 : 0, end ? 59 : 0, end ? 59 : 0, end ? 999 : 0);
+    const date = new Date(0);
+    date.setFullYear(year, month - 1, day);
+    date.setHours(end ? 23 : 0, end ? 59 : 0, end ? 59 : 0, end ? 999 : 0);
     return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day
       ? date.getTime() : NaN;
+  }
+
+  function dateBounds({ rangeMode, fromDate, toDate }) {
+    return rangeMode === 'date'
+      ? { from: boundary(fromDate, false), to: boundary(toDate, true) }
+      : { from: -Infinity, to: Infinity };
+  }
+
+  function filterError(settings) {
+    if (!settings.displayName?.trim()) return { field: 'name', message: 'Enter the exact display name.' };
+    if (!settings.deleteMessages && !settings.undoReactions) return { field: 'messages', message: 'Select at least one action.' };
+    if (settings.rangeMode !== 'date') return null;
+    const { from, to } = dateBounds(settings);
+    if (!Number.isFinite(from)) return { field: 'from', message: 'Enter a valid start date.' };
+    if (!Number.isFinite(to)) return { field: 'to', message: 'Enter a valid end date.' };
+    if (from > to) return { field: 'to', message: 'The end date must be on or after the start date.' };
+    return null;
   }
 
   function filters(settings, kind) {
@@ -300,8 +319,7 @@ const ConversationEvidence = (() => {
     if (typeof displayName !== 'string' || !displayName.trim() ||
         typeof deleteMessages !== 'boolean' || typeof undoReactions !== 'boolean' ||
         !(deleteMessages || undoReactions) || !['date', 'everything'].includes(rangeMode)) return null;
-    const from = rangeMode === 'date' ? boundary(settings.fromDate, false) : -Infinity;
-    const to = rangeMode === 'date' ? boundary(settings.toDate, true) : Infinity;
+    const { from, to } = dateBounds(settings);
     if (!(from <= to)) return null;
     const { moderator = false, selectedAuthors = [] } = settings;
     if (typeof moderator !== 'boolean' || (moderator && (kind !== 'server-text' ||
@@ -311,19 +329,31 @@ const ConversationEvidence = (() => {
       deleteMessages, undoReactions, from, to });
   }
 
-  function rowEnvelope(ctx, row, filter) {
+  function rowExclusion(ctx, row) {
     const message = row?.dataset.message;
-    if (!row || !visible(row) || row.parentElement !== ctx.root ||
-        row.tagName !== 'LI' || row.dataset.kind !== 'ordinary' ||
-        (ctx.parent && (message === ctx.channel || message === ctx.starterId || !inConversation(row, ctx) ||
-          (ctx.kind === 'forum-post' ? row.dataset.postRole : row.dataset.threadRole) !== 'reply')) ||
-        (ctx.chatPaneId && (!inConversation(row, ctx) || row.dataset.chatRole !== 'message')) ||
-        (ctx.server && (row.dataset.provenance !== 'local-source' || row.dataset.publication !== 'unpublished'))) return null;
+    if (!row || !visible(row) || row.parentElement !== ctx.root) return 'Row is outside the visible loaded history.';
+    if (ctx.parent && (message === ctx.channel || message === ctx.starterId)) return 'Conversation starters are excluded.';
+    if (row.tagName !== 'LI' || row.dataset.kind !== 'ordinary') return 'Row is not an ordinary message.';
+    if (ctx.parent && (!inConversation(row, ctx) ||
+        (ctx.kind === 'forum-post' ? row.dataset.postRole : row.dataset.threadRole) !== 'reply')) {
+      return 'Row is not a verified reply in the selected conversation.';
+    }
+    if (ctx.chatPaneId && (!inConversation(row, ctx) || row.dataset.chatRole !== 'message')) {
+      return 'Row is not a verified message in the open text chat.';
+    }
+    if (ctx.server && (row.dataset.provenance !== 'local-source' || row.dataset.publication !== 'unpublished')) {
+      return 'Unpublished local source could not be verified.';
+    }
+    return '';
+  }
+
+  function rowEnvelope(ctx, row, filter, exclusion = rowExclusion(ctx, row)) {
+    if (exclusion) return null;
     const timestamp = one(row, ':scope > time[aria-label="Sent"]')?.dateTime;
     const time = timestamp && instant.test(timestamp) && Number.isFinite(boundary(timestamp.slice(0, 10), false))
       ? Date.parse(timestamp) : NaN;
     if (time < filter.from || time > filter.to) return null;
-    return { message, time };
+    return { message: row.dataset.message, time };
   }
 
   function readRow(ctx, row, filter, envelope = rowEnvelope(ctx, row, filter)) {
@@ -387,23 +417,45 @@ const ConversationEvidence = (() => {
 
   function plan(ctx, filter) {
     const targets = [];
-    for (const row of ctx.root.children) {
-      const info = readRow(ctx, row, filter);
-      if (!info || rowsFor(ctx, info.message).length !== 1) continue;
+    const exclusions = [];
+    for (const [index, row] of Array.from(ctx.root.children).entries()) {
+      const rowLabel = id.test(row.dataset.message) ? 'Message ' + row.dataset.message : 'Loaded row ' + (index + 1);
+      const exclude = (reason, action = 'Row') => exclusions.push(Object.freeze({ row: rowLabel, action, reason }));
+      const scopeReason = rowExclusion(ctx, row);
+      if (scopeReason) { exclude(scopeReason); continue; }
+      const envelope = rowEnvelope(ctx, row, filter, scopeReason);
+      if (!envelope) { exclude('Original sent time is outside the selected date range.'); continue; }
+      if (!Number.isFinite(envelope.time)) { exclude('Original sent time could not be verified.'); continue; }
+      const info = readRow(ctx, row, filter, envelope);
+      if (!info) { exclude('Message link or author identity could not be verified.'); continue; }
+      if (rowsFor(ctx, info.message).length !== 1) { exclude('Message identity is ambiguous in the loaded history.'); continue; }
       const base = { ...info, row, channel: ctx.channel, server: ctx.server, operatorId: ctx.operatorId,
         ...((ctx.parent || ctx.chatPaneId || ctx.kind === 'server-text') && { conversationKind: ctx.kind }),
         ...(ctx.parent && { parent: ctx.parent }),
         ...(ctx.chatPaneId && { chatPaneId: ctx.chatPaneId }) };
       if (mayDelete(ctx, filter, info)) {
         targets.push(Object.freeze({ ...base, kind: 'message' }));
-      } else if (filter.undoReactions) {
-        for (const button of reactionButtons(row)) {
+        if (filter.undoReactions && reactionButtons(row).length) {
+          exclude('Message is already included for deletion.', 'Standalone reactions');
+        }
+        continue;
+      }
+      if (filter.deleteMessages) {
+        const reason = info.name !== filter.displayName ? 'Display name does not match exactly.'
+          : filter.moderator ? 'Author is outside the selected scope.' : 'Message belongs to another account.';
+        exclude(reason, 'Message deletion');
+      }
+      if (filter.undoReactions) {
+        const buttons = reactionButtons(row);
+        if (!buttons.length && !filter.deleteMessages) exclude('No verified own reaction is available.', 'Standalone reactions');
+        for (const button of buttons) {
           const target = { ...base, kind: 'reaction', control: button, emoji: button.dataset.emoji, variant: button.dataset.variant };
           if (reaction(row, target, true)) targets.push(Object.freeze(target));
+          else exclude('Selected reaction ownership or identity could not be verified.', 'Reaction ' + target.emoji + ' (' + target.variant + ')');
         }
       }
     }
-    return Object.freeze(targets);
+    return { targets, exclusions: Object.freeze(exclusions) };
   }
 
   function resolve(ctx, target, filter) {
@@ -486,6 +538,6 @@ const ConversationEvidence = (() => {
     return el.dataset.result;
   }
 
-  return { visible, enabled, context, moderatorPermission, moderatorContextChanged, matchingAuthors, filters, plan, resolve, sourceChanged,
+  return { visible, enabled, context, moderatorPermission, moderatorContextChanged, matchingAuthors, dateBounds, filterError, filters, plan, resolve, sourceChanged,
     paneContextChanged, scopedRowChanged, scopedReactionChanged, messageControl, reaction, openSurfaces, popup, link, receipt };
 })();

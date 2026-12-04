@@ -7,7 +7,9 @@
   let run;
 
   class ManualClock {
-    constructor() { this.waiting = new Map(); this.cancelled = []; this.sequence = 0; }
+    constructor() { this.waiting = new Map(); this.cancelled = []; this.sequence = 0; this.time = 0; }
+
+    now() { return this.time; }
 
     setTimeout(callback, delay) {
       const id = ++this.sequence;
@@ -24,6 +26,7 @@
       equal(this.waiting.size, 1);
       const [id, task] = this.waiting.entries().next().value;
       this.waiting.delete(id);
+      this.time += task.delay;
       task.callback();
     }
 
@@ -71,7 +74,14 @@
     return row;
   }
 
-  function states(mode, ...outcomes) { equal([run.state.mode, ...run.state.outcomes], [mode, ...outcomes]); }
+  function states(mode, ...outcomes) {
+    const state = run.state;
+    // Legacy pending assertions also describe the untouched tail after a halt.
+    const expected = outcomes.map(outcome => outcome === 'blocked' || outcome === 'pending'
+      ? (state.terminal ? 'unattempted' : 'pending') : outcome);
+    equal([state.mode, ...state.outcomes], [mode, ...expected]);
+    if (outcomes.includes('blocked')) equal([state.canResume, Boolean(state.items[state.index].reason)], [true, true]);
+  }
   function clicks() { return f.ledger.map(event => event[0]); }
   function targets() { return run.targets.map(t => [t.message, t.kind, t.emoji || '', t.variant || '']); }
 
@@ -129,17 +139,17 @@
       el.onclick = () => f.ledger.push(['unrelated']);
     }
     clock.drain();
-    states('stalled', 'failed');
+    states('stalled', 'blocked');
     equal(clicks(), []);
   });
   await test('research 8 · final missing dialog stalls and retries observation only', () => {
     f.behavior.menu = () => {};
     stage('dialog');
     clock.drain();
-    states('stalled', 'failed');
+    states('stalled', 'blocked');
     run.resume();
     clock.drain();
-    states('stalled', 'failed');
+    states('stalled', 'blocked');
     equal(clicks(), ['more', 'menu']);
     run.skip();
     states('complete', 'skipped');
@@ -209,7 +219,7 @@
     f.addRow(f.second);
     confirm();
     clock.drain();
-    states('stalled', 'failed');
+    states('stalled', 'blocked');
     equal(clicks(), []);
     equal(targets(), [[f.first, 'message', '', '']]);
   });
@@ -230,7 +240,7 @@
       const row = stage('dialog');
       mutate(row);
       clock.drain();
-      states('stalled', 'failed');
+      states('stalled', 'blocked');
       equal(clicks(), ['more', 'menu']);
     });
   }
@@ -337,7 +347,7 @@
           if (defect === 'disabled button') surface.querySelector('button').disabled = true;
         }
         clock.drain();
-        states('stalled', 'failed');
+        states('stalled', 'blocked');
         equal(clicks().includes('confirm'), false);
         if (role === 'menu') equal(clicks().includes('menu'), false);
       });
@@ -392,7 +402,7 @@
     const more = row.querySelector('[aria-haspopup]');
     more.disabled = true;
     clock.drain();
-    states('stalled', 'failed');
+    states('stalled', 'blocked');
     more.disabled = false;
     run.resume();
     clock.drain();
@@ -454,12 +464,12 @@
     review();
     confirm();
     clock.drain();
-    states('stalled', 'failed');
+    states('stalled', 'blocked');
     f.surface('menu', row.querySelector('[aria-haspopup]'), row);
     run.resume();
     clock.drain();
     equal(clicks(), ['more']);
-    states('stalled', 'failed');
+    states('stalled', 'blocked');
   });
 
   await test('receipt arriving within the observation window confirms once', () => {
@@ -490,7 +500,7 @@
       if (change === 'deselected') chip.setAttribute('aria-pressed', 'false');
       if (change === 'bulk action') chip.dataset.action = 'remove-all';
       clock.drain();
-      states('stalled', 'failed');
+      states('stalled', 'blocked');
       equal(clicks(), []);
     });
   }
@@ -694,7 +704,7 @@
     const control = f.scene.querySelector('[aria-label="Confirm delete message"]');
     control.after(control.cloneNode(true));
     clock.drain();
-    states('stalled', 'failed');
+    states('stalled', 'blocked');
     equal(f.ledger, [['more', f.first], ['menu', f.first]]);
   });
 
@@ -703,7 +713,7 @@
     stage('dialog');
     f.scene.querySelector('[role="dialog"]').dataset.server = otherServer;
     clock.drain();
-    states('stalled', 'failed');
+    states('stalled', 'blocked');
     equal(f.ledger, [['more', f.first], ['menu', f.first]]);
   });
 
@@ -712,7 +722,7 @@
     const row = stage('dialog');
     row.dataset.kind = 'thread-starter';
     clock.drain();
-    states('stalled', 'failed');
+    states('stalled', 'blocked');
     equal(f.ledger, [['more', f.first], ['menu', f.first]]);
     equal(f.records.get(f.first).deleted, false);
   });
@@ -933,7 +943,7 @@
     run.resume();
     clock.fireCancelled();
     clock.drain();
-    states('stalled', 'failed');
+    states('stalled', 'blocked');
     equal(scopedTargets(), [groupTarget(f.first, f.operator, 'River', 'message')]);
     equal(f.ledger, deletionLedger(f.first).slice(0, 2));
     equal(f.records.get(f.first).deleted, false);
@@ -944,12 +954,13 @@
     f.addRow(f.first);
     review();
     const initialTitle = run.conversation.title;
+    f.panel.querySelector('#continue').click();
     const confirmButton = f.panel.querySelector('#confirm');
     f.panel.querySelector('#irreversible').checked = true;
     f.panel.querySelector('#selected-conversation').checked = true;
     const typed = f.panel.querySelector('#typed');
     typed.value = 'DELETE';
-    typed.dispatchEvent(new Event('input'));
+    typed.dispatchEvent(new Event('input', { bubbles: true }));
     equal(confirmButton.disabled, false);
     f.scene.querySelector('[aria-label="Group name"]').textContent = 'Renamed group';
     await Promise.resolve();
@@ -1102,7 +1113,7 @@
       const row = stage(phase);
       row.dataset.publication = 'published';
       clock.drain();
-      states('stalled', 'failed');
+      states('stalled', 'blocked');
       equal(scopedTargets(), [serverTarget(f.first, f.operator, 'River', 'message')]);
       equal(f.ledger, deletionLedger(f.first).slice(0, clicksBeforeChange));
       equal(f.records.get(f.first).deleted, false);
@@ -1117,7 +1128,7 @@
     row.dataset.publication = 'unpublished';
     confirm();
     clock.drain();
-    states('stalled', 'failed');
+    states('stalled', 'blocked');
     equal(scopedTargets(), [serverTarget(f.first, f.operator, 'River', 'message')]);
     run.resume();
     clock.drain();
@@ -1133,7 +1144,7 @@
     run.resume();
     clock.fireCancelled();
     clock.drain();
-    states('stalled', 'failed');
+    states('stalled', 'blocked');
     equal(scopedTargets(), [serverTarget(f.first, f.peer, 'River', 'reaction', 'wave', 'normal')]);
     equal(f.ledger, []);
     equal([...f.records.get(f.first).reactions], ['wave/normal']);
@@ -1178,7 +1189,7 @@
       control.dataset.action = 'publish';
       control.onclick = () => f.ledger.push(['publish', f.first]);
       clock.drain();
-      states('stalled', 'failed');
+      states('stalled', 'blocked');
       equal(scopedTargets(), [serverTarget(f.first, f.operator, 'River', 'message')]);
       equal(f.ledger, deletionLedger(f.first).slice(0, clicksBeforeChange));
       equal(f.records.get(f.first).deleted, false);
@@ -1334,7 +1345,7 @@
           const starterKey = { ...run.targets[0], message: f.threadId };
           equal(ConversationEvidence.resolve(ctx, starterKey, filter), null);
           clock.drain();
-          states('stalled', 'failed');
+          states('stalled', 'blocked');
           equal(threadTargets(), reviewed);
           equal(f.ledger, []);
           const record = f.records.get(f.first);
@@ -1544,7 +1555,7 @@
           control.dataset[change] = otherChannel;
         }
         clock.drain();
-        states('stalled', 'failed');
+        states('stalled', 'blocked');
         equal(threadTargets(), [threadTarget('private-thread', f.first, f.operator, 'River', 'message')]);
         equal(f.ledger, threadDeletion().slice(0, clickCount));
         equal(f.records.get(f.first).deleted, false);
@@ -1559,7 +1570,7 @@
         stage(phase);
         f.scene.querySelector('[role="' + role + '"]').dataset[binding] = otherChannel;
         clock.drain();
-        states('stalled', phase === 'outcome' ? 'unknown' : 'failed');
+        states('stalled', phase === 'outcome' ? 'unknown' : 'blocked');
         equal(threadTargets(), [threadTarget('public-thread', f.first, f.operator, 'River', 'message')]);
         equal(f.ledger, threadDeletion().slice(0, clickCount));
         equal(f.records.get(f.first).deleted, phase === 'outcome');
@@ -1641,7 +1652,7 @@
       row.querySelector('[data-action="toggle-own-reaction"]').dataset.parent = otherChannel;
       clock.drain();
       const dispatched = phase === 'outcome';
-      states('stalled', dispatched ? 'unknown' : 'failed');
+      states('stalled', dispatched ? 'unknown' : 'blocked');
       equal(threadTargets(), [threadTarget('private-thread', f.first, f.peer, 'River', 'reaction', 'wave', 'normal')]);
       equal(f.ledger, dispatched ? [threadClick('reaction', f.first, 'wave', 'normal')] : []);
       equal([...f.records.get(f.first).reactions], dispatched ? [] : ['wave/normal']);
@@ -1758,7 +1769,7 @@
       const row = stage('dialog');
       mutate(row);
       clock.drain();
-      states('stalled', 'failed');
+      states('stalled', 'blocked');
       equal(threadTargets(), [threadTarget('private-thread', f.first, f.operator, 'River', 'message')]);
       equal(f.ledger, threadDeletion().slice(0, 2));
       equal(f.records.get(f.first).deleted, false);
@@ -1929,7 +1940,7 @@
         const filters = ConversationEvidence.filters(f.settings);
         equal(ConversationEvidence.resolve(ctx, { ...run.targets[0], message: starter }, filters), null);
         clock.drain();
-        states('stalled', 'failed');
+        states('stalled', 'blocked');
         equal(threadTargets(), reviewed);
         equal(f.ledger, []);
         equal(saved(f.first), [false, react ? ['wave/normal'] : []]);
@@ -1951,7 +1962,7 @@
         control.dataset[key] = value;
         if (key === 'action') control.onclick = () => f.ledger.push(postClick(value, f.postId));
         clock.drain();
-        states('stalled', 'failed');
+        states('stalled', 'blocked');
         equal(threadTargets(), [postMessage]);
         equal(f.ledger, postDeletion.slice(0, clicksBefore));
         equal(saved(f.first), [false, []]);
@@ -1976,7 +1987,7 @@
           run.resume();
           run.skip();
         }
-        states('stalled', phase === 'outcome' ? 'unknown' : 'failed', 'pending');
+        states('stalled', phase === 'outcome' ? 'unknown' : 'blocked', 'pending');
         equal(threadTargets(), [postMessage, postTarget(f.second, f.operator, 'River', 'message')]);
         equal(f.ledger, postDeletion.slice(0, clicksBefore));
         equal([saved(f.first), saved(f.second)], [[phase === 'outcome', []], [false, []]]);
@@ -2178,7 +2189,7 @@
       f.reset(forumKind);
       mutate(stage('dialog'));
       clock.drain();
-      states('stalled', 'failed');
+      states('stalled', 'blocked');
       equal(threadTargets(), [postMessage]);
       equal(f.ledger, postDeletion.slice(0, 2));
       equal(saved(f.first), [false, []]);
@@ -2194,7 +2205,7 @@
         chip.dataset[key] = invalid;
         chip.dataset[key] = original;
         clock.drain();
-        states('stalled', phase === 'outcome' ? 'unknown' : 'failed');
+        states('stalled', phase === 'outcome' ? 'unknown' : 'blocked');
         if (phase === 'outcome') {
           run.resume();
           run.skip();
@@ -2504,7 +2515,7 @@
         control.dataset[key] = value;
         control.onclick = () => f.ledger.push(voiceClick(voiceAction));
         clock.drain();
-        states('stalled', 'failed');
+        states('stalled', 'blocked');
         equal(voiceTargets(), [voiceMessage]);
         equal(f.ledger, voiceDeletion.slice(0, prefix));
         equal(saved(f.first), [false, []]);
@@ -2518,7 +2529,7 @@
       stage(phase);
       voiceCall().append(f.scene.querySelector('[role="' + role + '"]'));
       clock.drain();
-      states('stalled', phase === 'outcome' ? 'unknown' : 'failed');
+      states('stalled', phase === 'outcome' ? 'unknown' : 'blocked');
       equal(voiceTargets(), [voiceMessage]);
       equal(f.ledger, voiceDeletion.slice(0, prefix));
       equal(saved(f.first), [phase === 'outcome', []]);
@@ -2562,7 +2573,7 @@
       f.reset(voiceKind);
       mutate(stage('dialog'));
       clock.drain();
-      states('stalled', 'failed');
+      states('stalled', 'blocked');
       equal(voiceTargets(), [voiceMessage]);
       equal(f.ledger, voiceDeletion.slice(0, 2));
       equal(saved(f.first), [false, []]);
@@ -2580,7 +2591,7 @@
         chip.setAttribute(key, conflict);
         chip.setAttribute(key, restored);
         clock.drain();
-        states('stalled', phase === 'outcome' ? 'unknown' : 'failed');
+        states('stalled', phase === 'outcome' ? 'unknown' : 'blocked');
         equal(voiceTargets(), [voiceReaction]);
         equal(f.ledger, phase === 'outcome' ? [voiceClick('reaction', f.first, 'wave', 'normal')] : []);
         equal(saved(f.first), [false, phase === 'outcome' ? [] : ['wave/normal']]);
@@ -2904,6 +2915,237 @@
     equal(run.confirm(true, true, 'DELETE'), false);
     equal([f.ledger, saved(f.first)], [[], [false, []]]);
   });
+
+  function reconcile({ total, settled, remaining, percent, counts, items }) {
+    equal(Object.values(counts).reduce((sum, count) => sum + count, 0), total);
+    equal(items.length, total);
+    equal(remaining, counts.pending);
+    equal(settled, counts.confirmed + counts.skipped + counts.failed + counts.unknown);
+    equal(percent, total ? Math.floor(settled * 100 / total) : 0);
+  }
+
+  await test('review snapshots are immutable and keep fixture controls private', () => {
+    f.addRow(f.first);
+    f.addRow(f.second, f.peer);
+    review();
+    const before = run.state;
+    for (const value of [run, run.selection, run.conversation, run.targets, run.targets[0], run.exclusions,
+      run.exclusions[0], before, before.items, before.items[0], before.items[0].target, before.counts, before.outcomes]) {
+      equal(Object.isFrozen(value), true);
+    }
+    equal('row' in run.targets[0] || 'control' in run.targets[0], false);
+    equal(run.exclusions[0].reason, 'Message belongs to another account.');
+    reconcile(before);
+    confirm();
+    clock.drain();
+    reconcile(run.state);
+    equal([before.outcomes, run.state.outcomes], [['pending'], ['confirmed']]);
+  });
+
+  await test('review with zero targets completes without a confirmation or dispatch', () => {
+    review();
+    equal(run.confirm(true, true, 'DELETE'), false);
+    run.finishEmpty();
+    const state = run.state;
+    reconcile(state);
+    equal([state.mode, state.total, state.estimateMs, f.ledger], ['complete', 0, null, []]);
+  });
+
+  await test('a blocked target leaves settled progress unchanged until skipped, retried or stopped', () => {
+    const row = f.addRow(f.first);
+    f.addRow(f.second);
+    review();
+    confirm();
+    clock.step();
+    row.querySelector('button').disabled = true;
+    clock.drain();
+    const blocked = run.state;
+    reconcile(blocked);
+    equal([blocked.total, blocked.settled, blocked.counts.failed, blocked.remaining, blocked.estimateMs],
+      [2, 0, 0, 2, null]);
+    equal(blocked.items[0].reason, 'Missing fresh scoped opener');
+    clock.time += 10000;
+    equal(run.state.elapsedMs, blocked.elapsedMs);
+    run.skip();
+    reconcile(run.state);
+    equal([run.state.percent, run.state.counts.skipped, run.state.remaining], [50, 1, 1]);
+    run.stop();
+    reconcile(run.state);
+    equal([run.state.outcomes, run.state.percent, run.state.remaining, f.ledger],
+      [['skipped', 'unattempted'], 50, 0, []]);
+  });
+
+  for (const [outcome, feedback] of [
+    ['failed', (button, row) => f.receipt(button, row, 'message', 'refused')],
+    ['unknown', (_, row) => row.remove()]
+  ]) {
+    await test('terminal ' + outcome + ' accounts for the exact item and an untouched tail', () => {
+      f.addRow(f.first);
+      f.addRow(f.second);
+      f.behavior.confirm = feedback;
+      review();
+      confirm();
+      clock.drain();
+      const state = run.state;
+      reconcile(state);
+      equal([state.terminal, state.canResume, state.canSkip, state.outcomes, state.percent, state.remaining, state.estimateMs],
+        [true, false, false, [outcome, 'unattempted'], 50, 0, null]);
+      equal(Boolean(state.items[0].reason), true);
+      run.resume();
+      run.skip();
+      equal(clicks(), ['more', 'menu', 'confirm']);
+    });
+  }
+
+  await test('estimates require two verified samples and exclude paused time', () => {
+    const row = f.addRow(f.first, f.peer);
+    for (const emoji of ['wave', 'star', 'spark', 'heart']) f.addReaction(row, emoji);
+    review();
+    confirm();
+    equal(run.state.estimateMs, null);
+    clock.step();
+    run.pause();
+    const paused = run.state.elapsedMs;
+    clock.time += 120000;
+    clock.fireCancelled();
+    equal([run.state.elapsedMs, run.state.estimateMs], [paused, null]);
+    run.resume();
+    clock.step();
+    equal([run.state.settled, run.state.estimateMs], [1, null]);
+    clock.step();
+    clock.step();
+    const running = run.state;
+    reconcile(running);
+    equal([running.settled, running.estimateMs, running.elapsedMs], [2, clock.time - 120000, clock.time - 120000]);
+    run.pause();
+    clock.time += 120000;
+    equal([run.state.elapsedMs, run.state.estimateMs], [running.elapsedMs, null]);
+    run.resume();
+    equal(run.state.estimateMs, running.estimateMs);
+    run.stop();
+    equal([run.state.elapsedMs, run.state.estimateMs, run.state.outcomes],
+      [running.elapsedMs, null, ['confirmed', 'confirmed', 'unattempted', 'unattempted']]);
+  });
+
+  await test('reentrant pause, resume and duplicate callback cannot replay a dispatch', () => {
+    const row = stage('dialog');
+    const callback = clock.waiting.values().next().value.callback;
+    f.behavior.confirm = (button, target) => {
+      callback();
+      run.pause();
+      run.resume();
+      f.receipt(button, target, 'message', 'deleted');
+      row.remove();
+      clock.step();
+      equal(run.state.outcomes, ['pending']);
+    };
+    clock.step();
+    callback();
+    clock.fireCancelled();
+    clock.drain();
+    equal([run.state.outcomes, clicks()], [['confirmed'], ['more', 'menu', 'confirm']]);
+  });
+
+  await test('a replacement opened inside a stop notification owns the queue', () => {
+    f.addRow(f.first);
+    let newest;
+    const firstRun = ConversationReview.open(f.panel, f.settings, () => {
+      if (firstRun.state.mode === 'stopped') newest = ConversationReview.open(f.panel, f.settings, undefined, clock);
+    }, clock);
+    equal(firstRun.confirm(true, true, 'DELETE'), true);
+    equal(ConversationReview.open(f.panel, f.settings, undefined, clock), null);
+    equal(firstRun.state.outcomes, ['unattempted']);
+    equal(newest.confirm(true, true, 'DELETE'), true);
+    clock.fireCancelled();
+    clock.drain();
+    equal([newest.state.outcomes, clicks()], [['confirmed'], ['more', 'menu', 'confirm']]);
+  });
+
+  function inChangedTimeZone(check) {
+    const original = Intl.DateTimeFormat.prototype.resolvedOptions;
+    Intl.DateTimeFormat.prototype.resolvedOptions = function () {
+      return { ...original.call(this), timeZone: 'Etc/UTC' };
+    };
+    try { check(); } finally { Intl.DateTimeFormat.prototype.resolvedOptions = original; }
+  }
+
+  const dated = { ...f.settings, rangeMode: 'date', fromDate: '2026-03-08', toDate: '2026-03-08' };
+  const timeZoneError = 'Local time zone or resolved date range changed. Start a new review.';
+
+  await test('a time-zone change before confirmation clears the form and requires a new review', () => {
+    f.addRow(f.first);
+    review(dated);
+    const before = run;
+    equal([before.selection.timeZone, before.selection.from, before.selection.to], [
+      'America/New_York', Date.parse('2026-03-08T05:00:00Z'), Date.parse('2026-03-09T03:59:59.999Z')
+    ]);
+    f.panel.querySelector('#continue').click();
+    const irreversible = f.panel.querySelector('#irreversible');
+    const conversation = f.panel.querySelector('#selected-conversation');
+    const typed = f.panel.querySelector('#typed');
+    irreversible.checked = conversation.checked = true;
+    typed.value = 'DELETE';
+    typed.dispatchEvent(new Event('input', { bubbles: true }));
+    const button = f.panel.querySelector('#confirm');
+    equal(button.disabled, false);
+    inChangedTimeZone(() => {
+      button.click();
+      equal([before.state.mode, before.state.reason, before.state.outcomes, clicks()],
+        ['stopped', timeZoneError, ['unattempted'], []]);
+      equal([irreversible.checked, conversation.checked, typed.value, button.disabled], [false, false, '', true]);
+      review(dated);
+      equal(run.selection.timeZone, 'Etc/UTC');
+      equal(before.confirm(true, true, 'DELETE'), false);
+      equal([run.state.mode, clicks()], ['review', []]);
+    });
+  });
+
+  for (const [label, phase, pauseFirst, expectedClicks, outcomes] of [
+    ['during execution', 'menu', false, ['more'], ['unattempted', 'unattempted']],
+    ['while paused', 'delay', true, [], ['unattempted', 'unattempted']],
+    ['after dispatch', 'outcome', false, ['more', 'menu', 'confirm'], ['unknown', 'unattempted']]
+  ]) {
+    await test('a time-zone change ' + label + ' prevents further gestures', () => {
+      f.addRow(f.first);
+      f.addRow(f.second);
+      f.behavior.confirm = () => {};
+      review(phase === 'delay' ? f.settings : dated);
+      confirm();
+      while (run.state.phase !== phase && run.state.mode === 'running') clock.step();
+      equal([run.state.phase, clicks()], [phase, expectedClicks]);
+      if (pauseFirst) run.pause();
+      inChangedTimeZone(() => {
+        if (pauseFirst) run.resume();
+        else clock.step();
+        clock.fireCancelled();
+        clock.drain();
+        equal([run.state.mode, run.state.reason, run.state.outcomes, clicks()],
+          ['stopped', timeZoneError, outcomes, expectedClicks]);
+      });
+      run.resume();
+      clock.drain();
+      equal(clicks(), expectedClicks);
+    });
+  }
+
+  for (const hours of [0, 23]) {
+    await test('a changed date boundary expires the review even with the same time-zone name · ' + hours, () => {
+      f.addRow(f.first);
+      review(dated);
+      const original = Date.prototype.setHours;
+      Date.prototype.setHours = function (...args) {
+        const result = original.apply(this, args);
+        return args[0] === hours ? this.setTime(result + 3600000) : result;
+      };
+      try {
+        equal(run.confirm(true, true, 'DELETE'), false);
+        equal([run.state.mode, run.state.reason, run.state.outcomes, clicks()],
+          ['stopped', timeZoneError, ['unattempted'], []]);
+      } finally {
+        Date.prototype.setHours = original;
+      }
+    });
+  }
 
   return results;
 })()

@@ -23,7 +23,7 @@ const fixture = (() => {
   const scene = document.querySelector('#scene');
   const panel = document.querySelector('#ddmw-overlay');
   let nextId = 0;
-  let run;
+  let guide;
   let behavior = {};
   let activeServer;
   let activeChannel;
@@ -32,13 +32,13 @@ const fixture = (() => {
   let forum;
   let chatPaneId;
   let path;
-  const get = id => document.getElementById(id);
   const historyList = () => scene.querySelector(chatPaneId ? '[data-pane="voice-chat"] > ol' :
     forum ? '[data-pane="forum-post"] > ol' : activeParent ? '[data-pane^="thread-"] > ol' : 'ol');
 
   function button(label, handler) {
     const el = document.createElement('button');
     el.type = 'button';
+    el.tabIndex = -1;
     el.setAttribute('aria-label', label);
     el.textContent = label;
     el.onclick = handler;
@@ -66,6 +66,7 @@ const fixture = (() => {
     const mark = document.createElement('output');
     mark.id = control.getAttribute('aria-details');
     mark.setAttribute('role', 'status');
+    mark.setAttribute('aria-live', 'off');
     bind(mark, row);
     Object.assign(mark.dataset, { author: records.get(row.dataset.message).author, action: kind, result });
     if (kind === 'reaction') Object.assign(mark.dataset, { emoji: control.dataset.emoji, variant: control.dataset.variant });
@@ -93,6 +94,7 @@ const fixture = (() => {
     const roster = scene.querySelector('[aria-label="Group members"]');
     const link = document.createElement('a');
     link.dataset.kind = 'user';
+    link.tabIndex = -1;
     link.setAttribute('href', '/users/' + memberId);
     link.textContent = 'River';
     roster.append(link);
@@ -164,6 +166,7 @@ const fixture = (() => {
     more.setAttribute('aria-haspopup', 'menu');
     more.setAttribute('aria-controls', 'menu-' + ++nextId);
     row.append(more);
+    for (const link of row.querySelectorAll('a')) link.tabIndex = -1;
     historyList().append(row);
     return row;
   }
@@ -276,7 +279,6 @@ const fixture = (() => {
   }
 
   function reset(kind = 'one-to-one', privilegedControls = false, options = {}) {
-    run?.stop();
     ledger.length = 0;
     records.clear();
     behavior = {};
@@ -351,156 +353,27 @@ const fixture = (() => {
     }
     if (thread || forum) setupChild(kind, layout, parentKind);
     if (voice) setupVoice(connected);
-    resetModerator();
-    updateModeratorAvailability();
+    for (const link of scene.querySelectorAll('a')) link.tabIndex = -1;
+    guide.reset(kind);
   }
 
-  function updateModeratorAvailability() {
-    if (!panel.isConnected) return;
-    get('moderator').disabled = !ConversationEvidence.moderatorPermission(ConversationEvidence.context(panel));
+  function select(kind) {
+    reset(kind, kind === 'server-text');
+    addRow(first);
+    addReaction(addRow(second, peer));
+    guide.refreshScope();
   }
 
-  function resetModerator() {
-    get('moderator').checked = false;
-    get('moderator-options').hidden = get('moderator-confirmation').hidden = true;
-    get('moderator-ack').checked = false;
-    get('moderator-typed').value = '';
-    get('authors').replaceChildren();
-    get('message-label').textContent = 'Delete my messages';
-  }
-
-  function counted(count, noun) {
-    return count + ' ' + noun + (count === 1 ? '' : 's');
-  }
-
-  function showAuthors(scope) {
-    const summary = counted(scope.authors.length, 'identified matching author');
-    get('authors').replaceChildren(summary);
-    for (const { id, count } of scope.authors) {
-      const label = document.createElement('label');
-      const input = document.createElement('input');
-      input.type = 'checkbox';
-      input.value = id;
-      input.checked = scope.selectedAuthors.includes(id);
-      label.append(input, 'Account ' + id + ' · ' + counted(count, 'message'));
-      get('authors').append(label);
-    }
-    if (scope.unresolved) get('authors').append('Matching authorship is unresolved. Confirmation is blocked.');
-    else if (!scope.authors.length) get('authors').append('No matching authors.');
-  }
-
-  function review(options = settings, clock = window) {
-    run = ConversationReview.open(panel, options, render, clock, filter => {
-      if (!panel.isConnected || get('moderator').checked !== filter.moderator) return false;
-      if (!filter.moderator) return true;
-      const selected = selectedAuthors();
-      return selected.length === filter.selectedAuthors.length && filter.selectedAuthors.every(id => selected.includes(id));
-    });
-    resetModerator();
-    updateModeratorAvailability();
-    if (run?.moderator) {
-      get('moderator').checked = true;
-      get('moderator-options').hidden = get('moderator-confirmation').hidden = false;
-      get('message-label').textContent = 'Delete messages by selected authors';
-      showAuthors(run.moderator);
-    }
-    get('irreversible').checked = get('selected-conversation').checked = false;
-    get('typed').value = '';
-    const conversation = run?.conversation;
-    const post = conversation?.kind === 'forum-post';
-    const voice = conversation?.kind === 'voice-chat';
-    const threadType = conversation?.parent && !post && (conversation.kind === 'private-thread' ? 'private' : 'public');
-    const channelType = (conversation?.parentKind ?? conversation?.kind) === 'server-announcement' ? 'announcement' : 'text';
-    get('conversation-ack').textContent = post ? 'I confirm this is the selected post and parent forum.'
-      : threadType ? 'I confirm this is the selected ' + threadType + ' thread and parent channel.'
-      : voice ? 'I confirm this is the open text chat for the selected voice channel.'
-      : conversation?.server
-        ? 'I confirm this is the selected server ' + channelType + ' channel.'
-        : conversation?.kind === 'group-dm'
-          ? 'I confirm this is the selected group DM.'
-          : 'I confirm this is a one-on-one DM.';
-    get('plan').textContent = run ? [
-      post ? 'Fixture server ' + conversation.server + ' · parent forum ' + conversation.parent +
-        ' · post ' + conversation.channel + ' · ' + conversation.title
-        : threadType ? 'Fixture server ' + conversation.server + ' · parent ' + channelType + ' channel ' + conversation.parent +
-        ' · ' + threadType + ' thread ' + conversation.channel + ' · ' + conversation.title
-        : voice ? 'Fixture server ' + conversation.server + ' · voice channel ' + conversation.channel +
-          ' text chat · ' + conversation.title
-        : conversation.server ? 'Fixture server ' + conversation.server + ' · ' + channelType + ' channel ' + conversation.channel
-        : conversation.kind === 'group-dm' ? 'Fixture group DM ' + conversation.channel + ' · ' + conversation.title +
-          ' · members ' + conversation.members.join(', ')
-        : 'Fixture DM ' + conversation.channel + ' · peer ' + conversation.peer,
-      run.moderator ? 'Moderator Mode · effective Manage Messages granted · selected authors ' +
-        (run.moderator.selectedAuthors.join(', ') || 'none') : 'Normal mode',
-      'Operator ' + conversation.operator,
-      'Display name ' + options.displayName,
-      options.rangeMode === 'date' ? options.fromDate + ' through ' + options.toDate : 'All loaded dates',
-      counted(run.targets.filter(t => t.kind === 'message').length, 'message') + ' · ' +
-        counted(run.targets.filter(t => t.kind === 'reaction').length, 'standalone reaction'),
-      ...run.targets.map(t => [t.kind, t.message, t.name, t.author, new Date(t.time).toLocaleString(), t.emoji, t.variant]
-        .filter(Boolean).join(' '))
-    ].join('\n') : 'Context or filters could not be verified.';
-    render();
-    return run;
-  }
-
-  function render() {
-    if (!panel.isConnected) return;
-    const state = run?.state;
-    if (state?.mode === 'stopped' || state?.mode === 'complete') {
-      resetModerator();
-      updateModeratorAvailability();
-    }
-    get('pause').disabled = state?.mode !== 'running';
-    get('resume').disabled = !state?.canResume;
-    get('skip').disabled = !state?.canSkip;
-    get('stop').disabled = !state || ['stopped', 'complete'].includes(state.mode);
-    const counts = ['confirmed', 'skipped', 'failed', 'pending', 'unknown'].map(
-      label => label + ' ' + (state?.outcomes.filter(s => s === label).length || 0));
-    get('progress').textContent = state ? [state.mode, state.reason, ...counts].filter(Boolean).join(' · ') : '';
-    get('confirm').disabled = !(state?.mode === 'review' && run.targets.length &&
-      get('irreversible').checked && get('selected-conversation').checked && get('typed').value === 'DELETE' &&
-      (!run.moderator || (!run.moderator.unresolved && run.moderator.selectedAuthors.length &&
-        get('moderator-ack').checked && get('moderator-typed').value === 'MODERATOR DELETE')));
-  }
-
-  function reviewForm(selectedAuthors = []) {
-    return review({
-      moderator: get('moderator').checked, selectedAuthors,
-      displayName: get('name').value, deleteMessages: get('messages').checked, undoReactions: get('reactions').checked,
-      rangeMode: get('all').checked ? 'everything' : 'date', fromDate: get('from').value, toDate: get('to').value
-    });
-  }
-
-  for (const id of ['irreversible', 'selected-conversation', 'typed', 'moderator-ack', 'moderator-typed']) get(id).oninput = render;
-  for (const id of ['name', 'messages', 'reactions', 'all', 'from', 'to']) get(id).oninput = () => run?.stop('Filters changed. Review again.');
-  for (const id of ['pause', 'resume', 'skip', 'stop']) get(id).onclick = () => run?.[id]();
-  function selectedAuthors() {
-    return [...get('authors').querySelectorAll('input:checked')].map(input => input.value);
-  }
-  function changeScope(authors) {
-    if (['running', 'paused', 'stalled'].includes(run?.state.mode)) {
-      run.stop('Mode or author selection changed. Start a new review.');
-    } else reviewForm(authors);
-  }
-  get('moderator').oninput = () => changeScope([]);
-  get('authors').oninput = () => changeScope(selectedAuthors());
-  get('review').onclick = () => {
-    if (run?.state.mode !== 'review') resetModerator();
-    reviewForm(selectedAuthors());
-  };
-  get('confirm').onclick = () => run?.confirm(get('irreversible').checked, get('selected-conversation').checked,
-    get('typed').value, get('moderator-ack').checked, get('moderator-typed').value);
-  get('close').onclick = () => { run?.stop('Closed'); panel.remove(); };
-
+  guide = GuidedOffline.mount(panel, {
+    select, inspect: () => ConversationReview.inspect(panel), filterError: ConversationReview.filterError,
+    open: (...args) => ConversationReview.open(panel, ...args)
+  });
   const demo = new URLSearchParams(location.search).get('fixture') === 'server-text';
-  reset(demo ? 'server-text' : 'one-to-one', demo);
-  addRow(first);
-  addReaction(addRow(second, peer));
-  new MutationObserver(updateModeratorAvailability).observe(scene, {
+  select(demo ? 'server-text' : 'one-to-one');
+  new MutationObserver(guide.refreshScope).observe(scene, {
     attributes: true, childList: true, characterData: true, subtree: true
   });
-  reviewForm();
+  const review = (options = settings, clock = window) => guide.review(options, clock);
   return { operator, peer, channel, server, threadId, threadTitle, postId, starterId, postTitle, voiceTitle, first, second, historyList,
     get path() { return path; }, settings, ledger, records, scene, panel, reset, review,
     member, addMember, addRow, addReaction, surface, receipt, get behavior() { return behavior; } };

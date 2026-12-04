@@ -1,16 +1,41 @@
-// Offline conversation run controller. The extension manifest has no content script.
+// Controller and simulated gestures for the disposable offline fixture.
 const ConversationReview = (() => {
   'use strict';
 
   const evidence = ConversationEvidence;
   const moreActions = ':scope > button[aria-label="More actions"]';
   let active;
+  let openRequest = 0;
   // A late popup/receipt from a closed run must never satisfy a new attempt.
   const usedLinks = new Set();
+  const localTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+  function describe(ctx) {
+    return Object.freeze({
+      kind: ctx.kind, server: ctx.server, channel: ctx.channel, peer: ctx.peerId, operator: ctx.operatorId,
+      ...(ctx.roster && { title: ctx.title, members: Object.freeze(ctx.membership.split(' ')) }),
+      ...(ctx.parent && { parent: ctx.parent, parentKind: ctx.parentKind, layout: ctx.layout, title: ctx.title }),
+      ...(ctx.chatPaneId && { chatPaneId: ctx.chatPaneId, title: ctx.title }),
+      ...(ctx.membership && ctx.parent && { membership: ctx.membership }),
+      ...(ctx.starterId && { starter: ctx.starterId })
+    });
+  }
+
+  function inspect(panel) {
+    const ctx = evidence.context(panel);
+    return Object.freeze({
+      conversation: ctx ? describe(ctx) : null,
+      canModerate: Boolean(evidence.moderatorPermission(ctx)),
+      timeZone: localTimeZone()
+    });
+  }
 
   function open(panel, settings, changed = () => {}, clock = window, selectionCurrent = () => true) {
+    const request = ++openRequest;
     active?.stop('Review replaced');
+    if (request !== openRequest) return null;
     const ctx = evidence.context(panel);
+    const timeZone = localTimeZone();
     const filter = evidence.filters(settings, ctx?.kind);
     if (!ctx || !filter) return null;
 
@@ -23,8 +48,18 @@ const ConversationReview = (() => {
         name: 'Manage Messages', effective: permission.dataset.effective }),
       authors: matches.authors, selectedAuthors: filter.selectedAuthors, unresolved: matches.unresolved
     });
-    const targets = evidence.plan(ctx, filter);
+    const { targets, exclusions } = evidence.plan(ctx, filter);
+    const reviewedTargets = Object.freeze(targets.map(({ row, control, ...target }) => Object.freeze(target)));
     const outcomes = targets.map(() => 'pending');
+    const reasons = targets.map(() => '');
+    const selection = Object.freeze({
+      displayName: filter.displayName, deleteMessages: filter.deleteMessages, undoReactions: filter.undoReactions,
+      moderator: filter.moderator, selectedAuthors: filter.selectedAuthors,
+      rangeMode: settings.rangeMode,
+      fromDate: typeof settings.fromDate === 'string' ? settings.fromDate : '',
+      toDate: typeof settings.toDate === 'string' ? settings.toDate : '',
+      timeZone, from: filter.from, to: filter.to
+    });
     const bindings = Object.values(ctx).filter(value => value instanceof Element);
     const scopedPane = Boolean(ctx.parent || ctx.chatPaneId);
     const trackOutcome = filter.moderator || ctx.kind === 'forum-post' || Boolean(ctx.chatPaneId);
@@ -58,6 +93,47 @@ const ConversationReview = (() => {
     let surfaceChanged;
     let receiptId;
     let priorReceipts;
+    let validating = false;
+    let advancing = false;
+    let elapsed = 0;
+    let runningSince;
+    let itemStartedAt = 0;
+    let sampleTime = 0;
+    let samples = 0;
+    const now = clock === window ? () => performance.now() : () => clock.now();
+
+    function elapsedTime() {
+      return elapsed + (mode === 'running' ? now() - runningSince : 0);
+    }
+
+    function transition(nextMode) {
+      if (mode === 'running') elapsed = elapsedTime();
+      if (nextMode === 'running') runningSince = now();
+      mode = nextMode;
+    }
+
+    function snapshot() {
+      const interrupted = mode === 'paused' || mode === 'stalled';
+      const canResume = interrupted && (!dispatched || outcomes[index] === 'pending');
+      const terminal = mode === 'complete' || mode === 'stopped' || (mode === 'stalled' && !canResume);
+      const dispositions = Object.freeze(outcomes.map(outcome => terminal && outcome === 'pending' ? 'unattempted' : outcome));
+      const counts = { confirmed: 0, skipped: 0, failed: 0, unknown: 0, unattempted: 0, pending: 0 };
+      for (const outcome of dispositions) counts[outcome]++;
+      const total = targets.length;
+      const settled = total - counts.pending - counts.unattempted;
+      const remaining = counts.pending;
+      return Object.freeze({
+        mode, phase, reason, index, terminal, canResume, canSkip: interrupted && !dispatched,
+        outcomes: dispositions, counts: Object.freeze(counts),
+        items: Object.freeze(reviewedTargets.map((target, i) => Object.freeze({
+          target, outcome: dispositions[i], reason: reasons[i]
+        }))),
+        current: mode === 'review' || terminal ? null : reviewedTargets[index],
+        total, settled, remaining, percent: total ? Math.floor(settled * 100 / total) : 0,
+        elapsedMs: elapsedTime(),
+        estimateMs: mode === 'running' && samples >= 2 && sampleTime > 0 ? remaining * sampleTime / samples : null
+      });
+    }
 
     const changes = new MutationObserver(validateContext);
     const lifetime = new AbortController();
@@ -70,20 +146,9 @@ const ConversationReview = (() => {
     window.addEventListener('popstate', invalidate, listen);
     window.navigation?.addEventListener('navigate', invalidate, listen);
     const run = Object.freeze({
-      conversation: Object.freeze({
-        kind: ctx.kind, server: ctx.server, channel: ctx.channel, peer: ctx.peerId, operator: ctx.operatorId,
-        ...(ctx.roster && { title: ctx.title, members: Object.freeze(ctx.membership.split(' ')) }),
-        ...(ctx.parent && { parent: ctx.parent, parentKind: ctx.parentKind, layout: ctx.layout, title: ctx.title }),
-        ...(ctx.chatPaneId && { chatPaneId: ctx.chatPaneId, title: ctx.title }),
-        ...(ctx.membership && ctx.parent && { membership: ctx.membership }),
-        ...(ctx.starterId && { starter: ctx.starterId })
-      }),
-      moderator, targets, confirm, pause, resume, skip, stop,
-      get state() {
-        const interrupted = mode === 'paused' || mode === 'stalled';
-        const canResume = interrupted && (!dispatched || outcomes[index] === 'pending');
-        return { mode, phase, reason, index, outcomes: [...outcomes], canResume, canSkip: interrupted && !dispatched };
-      }
+      conversation: describe(ctx), moderator, selection, exclusions, targets: reviewedTargets,
+      confirm, finishEmpty, pause, resume, skip, stop,
+      get state() { return snapshot(); }
     });
     active = run;
     return run;
@@ -91,9 +156,22 @@ const ConversationReview = (() => {
     function invalidate() { stop('Context changed. Start a new review.'); }
 
     function validateContext(records = []) {
+      if (active !== run || validating) return false;
+      let selected;
+      validating = true;
+      try {
+        selected = selectionCurrent(selection);
+      } finally {
+        validating = false;
+      }
       if (active !== run) return false;
-      if (!selectionCurrent(filter)) {
-        stop('Mode or author selection changed. Start a new review.');
+      if (!selected) {
+        stop('Filters or author selection changed. Start a new review.');
+        return false;
+      }
+      const { from, to } = evidence.dateBounds(selection);
+      if (localTimeZone() !== selection.timeZone || from !== selection.from || to !== selection.to) {
+        stop('Local time zone or resolved date range changed. Start a new review.');
         return false;
       }
       const current = evidence.context(panel);
@@ -139,7 +217,7 @@ const ConversationReview = (() => {
           if (serverRows.has(row)) changedRows.add(row);
         }
         if (record.target === ctx.root) {
-          const removalExpected = dispatched && targets[index].kind === 'message' ? targets[index].row : null;
+          const removalExpected = dispatched && targets[index]?.kind === 'message' ? targets[index].row : null;
           for (const row of record.removedNodes) {
             if (row !== removalExpected && serverRows.has(row)) changedRows.add(row);
           }
@@ -186,29 +264,43 @@ const ConversationReview = (() => {
       changes.disconnect();
       lifetime.abort();
       if (active === run) active = null;
-      mode = nextMode;
+      transition(nextMode);
       reason = message;
       changed();
     }
 
     function stop(message = 'Stopped') {
       if (active !== run) return;
-      if (dispatched && outcomes[index] === 'pending') outcomes[index] = 'unknown';
+      if (outcomes[index] === 'pending') {
+        if (dispatched) {
+          outcomes[index] = 'unknown';
+          reasons[index] = 'Simulation was dispatched before its outcome could be verified.';
+        } else if (mode === 'stalled') {
+          outcomes[index] = 'failed';
+        }
+      }
       finish('stopped', message);
     }
 
-    function schedule(delay) {
+    function schedule(delay, notify = true) {
       cancelWait();
       const token = generation;
       timer = clock.setTimeout(() => {
-        if (token !== generation || mode !== 'running' || !validateContext()) return;
+        if (token !== generation || mode !== 'running') return;
+        const callback = ++generation;
+        timer = undefined;
+        // A handler may resume the queue while its original gesture is still on the stack.
+        if (advancing) return schedule(delay, false);
+        advancing = true;
         try {
-          advance();
+          if (validateContext() && callback === generation && mode === 'running') advance();
         } catch {
-          if (mode === 'running') stall('Action interrupted');
+          if (mode === 'running' && callback === generation) stall('Simulation was interrupted.');
+        } finally {
+          advancing = false;
         }
       }, delay);
-      changed();
+      if (notify) changed();
     }
 
     function waitAgain(message) {
@@ -217,9 +309,11 @@ const ConversationReview = (() => {
     }
 
     function stall(message) {
-      outcomes[index] = dispatched ? 'unknown' : 'failed';
+      reasons[index] = message;
+      if (dispatched) outcomes[index] = 'unknown';
+      else if (moderator) outcomes[index] = 'failed';
       if (moderator) return finish('stopped', message);
-      mode = 'stalled';
+      transition('stalled');
       reason = message;
       changed();
     }
@@ -235,7 +329,8 @@ const ConversationReview = (() => {
       reason = '';
       if (index === targets.length) return finish('complete', 'Reviewed set exhausted');
       phase = 'delay';
-      mode = 'running';
+      itemStartedAt = elapsedTime();
+      transition('running');
       schedule(deliberateDelay());
     }
 
@@ -248,18 +343,23 @@ const ConversationReview = (() => {
       return true;
     }
 
+    function finishEmpty() {
+      if (mode !== 'review' || targets.length || !validateContext()) return;
+      finish('complete', 'No eligible targets were reviewed.');
+    }
+
     function pause() {
       if (mode !== 'running' || !validateContext()) return;
       cancelWait();
-      mode = 'paused';
+      transition('paused');
       changed();
     }
 
     function resume() {
       if (!run.state.canResume || !validateContext()) return;
-      outcomes[index] = 'pending';
-      mode = 'running';
+      transition('running');
       reason = '';
+      reasons[index] = '';
       polls = 0;
       // Resume the same phase. A timed-out menu/dialog is inspected again;
       // its opener is never clicked twice.
@@ -268,8 +368,15 @@ const ConversationReview = (() => {
 
     function skip() {
       if (!run.state.canSkip || !validateContext()) return;
+      reasons[index] = reasons[index] ? 'Skipped by the operator after a block. ' + reasons[index] : 'Skipped by the operator.';
       outcomes[index++] = 'skipped';
       beginItem();
+    }
+
+    function perform(gesture, delay) {
+      const token = generation;
+      gesture();
+      if (token === generation && mode === 'running' && validateContext() && token === generation) schedule(delay);
     }
 
     function openPopup(button, next) {
@@ -287,8 +394,7 @@ const ConversationReview = (() => {
       // the handler and Resume must never dispatch the same opener again.
       phase = next;
       polls = 0;
-      button.click();
-      if (mode === 'running' && validateContext()) schedule(100);
+      perform(() => button.click(), 100);
     }
 
     function commit(button) {
@@ -304,8 +410,7 @@ const ConversationReview = (() => {
       dispatched = true;
       phase = 'outcome';
       polls = 0;
-      button.click();
-      if (mode === 'running' && validateContext()) schedule(100);
+      perform(() => button.click(), 100);
     }
 
     function observeOutcome(target, row) {
@@ -316,8 +421,8 @@ const ConversationReview = (() => {
           return stall('Refusal conflicts with the observed target state');
         }
         outcomes[index] = 'failed';
-        mode = 'stalled';
-        reason = 'Action explicitly refused';
+        transition('stalled');
+        reasons[index] = reason = 'Simulated action explicitly refused.';
         return changed();
       }
       // Deletion needs an affirmative bound receipt. Virtualization alone
@@ -329,6 +434,9 @@ const ConversationReview = (() => {
         : row && evidence.reaction(row, target, false);
       if (!confirmed) return waitAgain('Outcome unknown. Review stopped at this item.');
       if (moderator && target.kind === 'message') confirmedDeletions.add(target.row);
+      sampleTime += elapsedTime() - itemStartedAt;
+      samples++;
+      reasons[index] = '';
       outcomes[index++] = 'confirmed';
       beginItem();
     }
@@ -348,8 +456,7 @@ const ConversationReview = (() => {
         if (target.kind === 'reaction') return commit(evidence.reaction(row, target, true));
         if (phase === 'delay') {
           phase = 'hover';
-          row.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-          if (mode === 'running' && validateContext()) schedule(350);
+          perform(() => row.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })), 350);
           return;
         }
         return openPopup(evidence.messageControl(ctx, row, moreActions, 'open-message-actions', target), 'menu');
@@ -375,5 +482,5 @@ const ConversationReview = (() => {
     }
   }
 
-  return { open };
+  return Object.freeze({ inspect, filterError: evidence.filterError, open });
 })();

@@ -126,6 +126,16 @@ All 487 checks passed on the reference revision. The expanded suite passed 554 c
 
 Passive live evidence remains outstanding. In an authorized ordinary text channel with invented messages, establish how the active operator can see effective Manage Messages after channel overrides and administrator grants. Observe a grant, denial and revocation while the same history remains visible. Establish whether same-name authors can be distinguished by stable row-local identities across nickname changes and grouped rows. Verify message-specific controls and outcomes and individually selected own reactions. Record the browser, client build, locale, layout and permission state. An installable dry run still needs verified read-only bindings and package testing. Live automated actions remain disabled and subject to the existing authorization gate.
 
+### Stage 9 offline evidence
+
+The fixture walks through settings, loaded-target review, confirmation and simulated execution, and a final outcome. All eight conversation types use the same flow. Moderator Mode retains its separate warning, independent action and author scope, acknowledgment and typed phrase. The scope card shows the bound conversation, operator, local inclusive date range, action counts and loaded-history limit. Settings, scope and authorization changes expire the prior confirmation.
+
+The renderer receives frozen review and run snapshots and sends commands. Scoped DOM bindings and simulated gestures stay in the disposable test harness. The controller accounts for the reviewed total as confirmed, skipped, failed, unknown, unattempted or remaining. A retryable block contributes zero settled actions. Terminal summaries preserve the reviewed denominator and identify untouched targets. Remaining-time estimates use verified completion samples and a monotonic active clock. Pause, blocks and terminal states suppress the estimate.
+
+The review freezes the browser’s local time-zone name and the resolved inclusive date boundaries. The controller checks them before confirmation, resume and every simulated step. A mismatch clears confirmation through the stop path and requires a fresh review. An in-flight dispatch without a verified outcome stays unknown.
+
+The [regression notes](../tests/README.md#recorded-validation) document the baseline, results and accessibility checks. Screen-reader and browser coverage gaps remain open for connected preview. Live actions stay disabled and fixture evidence establishes offline behavior only.
+
 ## Evidence required for release
 
 - Record the candidate commit and package checksum, the tested browser versions and environments, the adapter matrix, observed gaps, tests run and results. Each matrix entry identifies kind, layout, locale, theme, permissions and evidence status. Use controlled accounts and invented content for passive checks.

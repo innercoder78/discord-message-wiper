@@ -12,9 +12,213 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 ORIGIN = "https://dm-fixture.invalid"
 FILES = {
-    "/tests/fixture.html", "/tests/fixture.js", "/content/content.js",
+    "/tests/fixture.html", "/tests/fixture.js", "/tests/simulator.js", "/tests/guided.js",
     "/content/content.css", "/content/evidence.js", "/popup/popup.html", "/popup/popup.css",
 }
+
+
+def guided_checks(page):
+    fixture_url = ORIGIN + "/tests/fixture.html"
+    page.goto(fixture_url)
+    conversation = page.get_by_label("Conversation", exact=True)
+    for kind, scope in (
+        ("one-to-one", "Fixture DM"), ("group-dm", "Fixture group DM"),
+        ("server-text", "text channel"), ("server-announcement", "announcement channel"),
+        ("public-thread", "public thread"), ("private-thread", "private thread"),
+        ("forum-post", "parent forum"), ("voice-chat", "voice channel"),
+    ):
+        conversation.select_option(kind)
+        assert scope in page.locator("#plan").inner_text()
+        page.locator("#review").click()
+        assert page.get_by_role("heading", name="Review loaded targets").is_visible()
+        assert "1 message · 1 standalone reaction" in page.locator("#plan").inner_text()
+        page.locator("#continue").click()
+        assert page.get_by_role("heading", name="Confirm simulation").is_visible()
+        assert page.locator("#confirm").is_disabled()
+        page.locator("#back").click()
+        page.locator("#edit").click()
+    assert page.evaluate("fixture.ledger.length") == 0
+    print("PASS  guided settings and reviewed scope for all eight conversation choices")
+
+    page.goto(fixture_url)
+    page.get_by_label("Everything currently loaded").uncheck()
+    page.locator("#review").click()
+    assert page.locator("#settings-error").inner_text() == "Enter a valid start date."
+    assert page.locator("#from").get_attribute("aria-invalid") == "true"
+    assert page.evaluate("document.activeElement.id") == "from"
+    page.locator("#from").fill("2026-03-09")
+    page.locator("#review").click()
+    assert page.locator("#settings-error").inner_text() == "Enter a valid end date."
+    page.locator("#to").fill("2026-03-08")
+    page.locator("#review").click()
+    assert "on or after" in page.locator("#settings-error").inner_text()
+    assert page.evaluate("document.activeElement.id") == "to"
+    page.locator("#to").fill("2026-03-09")
+    page.locator("#review").click()
+    scope = page.locator("#plan").inner_text()
+    assert "2026-03-09 through 2026-03-09 · inclusive" in scope and "America/New_York" in scope
+    assert "outside the selected date range" in page.locator("#review-lists").inner_text()
+    page.get_by_role("button", name="View outcome").click()
+    assert page.get_by_role("heading", name="Simulation outcome").is_visible()
+    assert page.get_by_role("progressbar").get_attribute("aria-valuetext") == "0 of 0 settled"
+    assert page.evaluate("fixture.ledger.length") == 0
+    print("PASS  invalid and reversed dates, local time zone and zero-target outcome")
+
+    page.goto(fixture_url)
+    page.locator("#review").click()
+    page.locator("#continue").click()
+    page.locator("#irreversible").check()
+    page.locator("#selected-conversation").check()
+    page.locator("#typed").fill("DELETE")
+    assert page.locator("#confirm").is_enabled()
+    page.locator("#back").click()
+    page.locator("#edit").click()
+    page.locator("#reactions").uncheck()
+    page.locator("#review").click()
+    page.locator("#continue").click()
+    assert not page.locator("#irreversible").is_checked() and not page.locator("#selected-conversation").is_checked()
+    assert page.locator("#typed").input_value() == "" and page.locator("#confirm").is_disabled()
+    page.locator("#irreversible").check()
+    page.locator("#selected-conversation").check()
+    page.locator("#typed").fill("DELETE")
+    page.evaluate("document.getElementById('name').value = 'Unreviewed name'")
+    page.locator("#confirm").click()
+    assert page.locator("#progress").filter(has_text="Filters or author selection changed").is_visible()
+    assert page.locator("#counts").get_by_text("Unattempted").locator("..").locator("dd").inner_text() == "1"
+    assert page.evaluate("fixture.ledger.length") == 0
+    print("PASS  changed settings clear confirmation and silent changes fail closed")
+
+    page.goto(fixture_url + "?fixture=server-text")
+    page.locator("#moderator").check()
+    page.locator("#review").click()
+    assert page.locator("#continue").is_disabled()
+    author = page.locator("#authors input").last
+    author.focus()
+    page.keyboard.press("Space")
+    assert author.is_checked() and author.evaluate("(input) => input === document.activeElement")
+    page.locator("#continue").click()
+    page.locator("#irreversible").check()
+    page.locator("#selected-conversation").check()
+    page.locator("#typed").fill("DELETE")
+    page.locator("#moderator-ack").check()
+    page.locator("#moderator-typed").fill("MODERATOR DELETE")
+    assert page.locator("#confirm").is_enabled()
+    page.evaluate("""() => {
+        const permission = fixture.scene.querySelector('[aria-label="Effective Manage Messages"]');
+        permission.dataset.effective = 'denied';
+        permission.dataset.effective = 'granted';
+    }""")
+    assert page.locator("#progress").filter(has_text="Context changed").is_visible()
+    assert page.locator("#confirm").is_disabled()
+    assert page.evaluate("fixture.ledger.length") == 0
+    print("PASS  moderator author keyboard selection and transient authorization loss")
+
+    page.goto(fixture_url)
+    page.keyboard.press("Tab")
+    assert page.evaluate("document.activeElement.id") == "close"
+    page.keyboard.press("Tab")
+    assert page.evaluate("document.activeElement.id") == "conversation"
+    page.keyboard.press("Tab")
+    assert page.evaluate("document.activeElement.id") == "name"
+    page.keyboard.press("Enter")
+    assert page.evaluate("document.activeElement.id") == "review-heading"
+    page.locator("#continue").focus()
+    page.keyboard.press("Enter")
+    assert page.evaluate("document.activeElement.id") == "confirm-heading"
+    snapshot = page.locator("#ddmw-overlay").aria_snapshot()
+    assert 'region "Confirm simulation"' in snapshot and 'textbox "Type DELETE to confirm"' in snapshot
+    ax = page.context.new_cdp_session(page)
+    tree = ax.send("Accessibility.getFullAXTree")["nodes"]
+    assert "Synthetic test data" not in {node.get("name", {}).get("value") for node in tree if not node["ignored"]}
+    ax.detach()
+    page.locator("#irreversible").check()
+    page.locator("#selected-conversation").check()
+    page.locator("#typed").fill("DELETE")
+    page.keyboard.press("Enter")
+    assert page.evaluate("document.activeElement.id") == "run-heading"
+    assert page.get_by_role("status").filter(has_text="Item 1 of 2").is_visible()
+    page.locator("#pause").focus()
+    page.keyboard.press("Enter")
+    assert page.evaluate("document.activeElement.id") == "resume"
+    assert page.get_by_role("status").filter(has_text="Simulation paused").is_visible()
+    assert "Unavailable" in page.locator("#timing").inner_text()
+    page.keyboard.press("Enter")
+    assert page.evaluate("document.activeElement.id") == "pause"
+    page.locator("#pause").click()
+    page.locator("#skip").click()
+    assert page.get_by_role("progressbar").get_attribute("aria-valuetext") == "1 of 2 settled"
+    page.locator("#stop").click()
+    assert page.evaluate("document.activeElement.id") == "run-heading"
+    assert "Skipped by the operator" in page.locator("#outcomes").inner_text()
+    assert "Unattempted" in page.locator("#outcomes").inner_text()
+    page.locator("#close").focus()
+    page.keyboard.press("Enter")
+    assert page.evaluate("document.activeElement.textContent") == "Offline session closed"
+    assert page.evaluate("fixture.ledger.length") == 0
+    print("PASS  native keyboard flow, focus, announcements, partial completion and close")
+
+    for theme in ("light", "dark"):
+        page.emulate_media(color_scheme=theme)
+        page.set_viewport_size({"width": 640, "height": 800})
+        page.goto(fixture_url + "?fixture=server-text")
+        page.locator("#moderator").check()
+        page.locator("#close").focus()
+        page.keyboard.press("Tab")
+        assert page.locator("#conversation").evaluate("(input) => input.matches(':focus-visible')")
+        contrasts = page.evaluate(r"""() => {
+            function luminance(css) {
+                const values = css.match(/\d+(\.\d+)?/g).slice(0, 3).map(Number);
+                return values.reduce((sum, value, i) => {
+                    const channel = value / 255;
+                    return sum + (channel <= 0.04045 ? channel / 12.92 :
+                        ((channel + 0.055) / 1.055) ** 2.4) * [0.2126, 0.7152, 0.0722][i];
+                }, 0);
+            }
+            const style = selector => getComputedStyle(document.querySelector(selector));
+            function ratio(first, second) {
+                const values = [luminance(first), luminance(second)].sort((a, b) => b - a);
+                return (values[0] + 0.05) / (values[1] + 0.05);
+            }
+            const card = style('.work').backgroundColor;
+            const page = style('body').backgroundColor;
+            const control = style('#conversation');
+            const warning = style('#moderator-warning');
+            const button = style('#review');
+            const secondary = style('#close');
+            return [
+                Math.min(ratio(style('body').color, page), ratio(style('.work').color, card),
+                    ratio(style('.muted').color, card), ratio(style('.error').color, card),
+                    ratio(warning.color, warning.backgroundColor), ratio(button.color, button.backgroundColor),
+                    ratio(secondary.color, secondary.backgroundColor), ratio(control.color, control.backgroundColor),
+                    ratio(style('.steps [aria-current]').color, page)),
+                Math.min(ratio(control.borderColor, card), ratio(control.outlineColor, card),
+                    ratio(control.outlineColor, page), ratio(button.backgroundColor, card),
+                    ratio(secondary.borderColor, page),
+                    ratio(button.backgroundColor, style('progress').backgroundColor))
+            ];
+        }""")
+        assert contrasts[0] >= 4.5 and contrasts[1] >= 3, (theme, contrasts)
+        page.evaluate("document.documentElement.style.zoom = '2'")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.locator("#review").click()
+        page.locator("#authors input").last.check()
+        page.locator("#continue").click()
+        assert page.locator("#moderator-typed").is_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.locator("#back").click()
+        page.locator("#edit").click()
+        page.evaluate("document.documentElement.style.zoom = ''")
+        page.set_viewport_size({"width": 320, "height": 720})
+        page.locator("#review").click()
+        page.locator("#authors input").last.check()
+        page.locator("#continue").click()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert page.locator("#confirm").is_visible()
+        print(f"PASS  {theme} theme, 320px reflow and 200% CSS zoom "
+              f"(text {contrasts[0]:.2f}:1, controls and focus {contrasts[1]:.2f}:1 minimum)")
+    page.set_viewport_size({"width": 1280, "height": 720})
+    page.emulate_media(color_scheme="light")
+    return 7
 
 
 def run():
@@ -43,6 +247,8 @@ def run():
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.goto(ORIGIN + "/tests/fixture.html")
         # Exercise the visible review and confirmation before deterministic race tests.
+        page.locator("#review").click()
+        page.locator("#continue").click()
         page.get_by_label("I understand this cannot be undone.").check()
         page.get_by_label("I confirm this is a one-on-one DM.").check()
         page.get_by_label("Type DELETE to confirm").fill("delete")
@@ -60,6 +266,7 @@ def run():
         }""")
         page.locator("#review").click()
         assert "Fixture server 400000000000001 · text channel 200000000000001" in page.locator("#plan").inner_text()
+        page.locator("#continue").click()
         page.get_by_label("I understand this cannot be undone.").check()
         page.get_by_label("Type DELETE to confirm").fill("DELETE")
         assert page.locator("#confirm").is_disabled()
@@ -79,6 +286,7 @@ def run():
         }""")
         page.locator("#review").click()
         assert "Fixture group DM 200000000000001 · Weekend plans" in page.locator("#plan").inner_text()
+        page.locator("#continue").click()
         page.get_by_label("I understand this cannot be undone.").check()
         page.get_by_label("Type DELETE to confirm").fill("DELETE")
         assert page.locator("#confirm").is_disabled()
@@ -98,6 +306,7 @@ def run():
         }""")
         page.locator("#review").click()
         assert "Fixture server 400000000000001 · announcement channel 200000000000001" in page.locator("#plan").inner_text()
+        page.locator("#continue").click()
         page.get_by_label("I understand this cannot be undone.").check()
         page.get_by_label("Type DELETE to confirm").fill("DELETE")
         assert page.locator("#confirm").is_disabled()
@@ -122,6 +331,7 @@ def run():
             page.locator("#review").click()
             scope = f"parent {channel_type} channel 200000000000001 · {kind} thread 200000000000011"
             assert scope in page.locator("#plan").inner_text()
+            page.locator("#continue").click()
             page.get_by_label("I understand this cannot be undone.").check()
             page.get_by_label("Type DELETE to confirm").fill("DELETE")
             assert page.locator("#confirm").is_disabled()
@@ -141,6 +351,7 @@ def run():
         }""")
         page.locator("#review").click()
         assert "Fixture server 400000000000001 · parent forum 200000000000001 · post 200000000000021" in page.locator("#plan").inner_text()
+        page.locator("#continue").click()
         page.get_by_label("I understand this cannot be undone.").check()
         page.get_by_label("Type DELETE to confirm").fill("DELETE")
         assert page.locator("#confirm").is_disabled()
@@ -161,6 +372,7 @@ def run():
         }""")
         page.locator("#review").click()
         assert "Fixture server 400000000000001 · voice channel 200000000000001 text chat" in page.locator("#plan").inner_text()
+        page.locator("#continue").click()
         page.get_by_label("I understand this cannot be undone.").check()
         page.get_by_label("Type DELETE to confirm").fill("DELETE")
         assert page.locator("#confirm").is_disabled()
@@ -179,12 +391,14 @@ def run():
         assert mode.is_enabled() and not mode.is_checked()
         mode.check()
         assert page.get_by_text("Enabling this option may permanently delete messages from multiple users "
-                                "if they share the same Display Name.", exact=True).is_visible()
+                                "if they share the same Display Name.", exact=True).filter(visible=True).is_visible()
+        page.locator("#review").click()
         authors = page.locator("#authors input")
         assert authors.count() == 2 and not authors.nth(0).is_checked() and not authors.nth(1).is_checked()
         intended = page.get_by_label("Account 100000000000002 · 1 message")
         intended.check()
         assert "1 message · 0 standalone reactions" in page.locator("#plan").inner_text()
+        page.locator("#continue").click()
         page.get_by_label("I understand this cannot be undone.").check()
         page.get_by_label("I confirm this is the selected server text channel.").check()
         page.get_by_label("Type DELETE to confirm", exact=True).fill("DELETE")
@@ -201,6 +415,7 @@ def run():
         assert not mode.is_checked()
         print("PASS  interactive moderator author selection and both typed confirmations")
 
+        guided_count = guided_checks(page)
         results = page.evaluate((ROOT / "tests/regression.js").read_text())
         for label, error in results:
             print(("FAIL  " if error else "PASS  ") + label + ("\n" + error if error else ""))
@@ -219,11 +434,16 @@ def run():
                            ("canary.discord.com", "/channels/@me/200000000000002")]:
             page.goto("https://" + host + path)
             page.evaluate("window.clicks = 0; document.addEventListener('click', () => window.clicks++)")
-            for file in ["content/evidence.js", "content/content.js"]:
+            for file in ["content/evidence.js", "tests/simulator.js", "tests/guided.js"]:
                 page.add_script_tag(content=(ROOT / file).read_text())
             page.evaluate("(html) => {document.body.innerHTML = new DOMParser().parseFromString(html, 'text/html').body.innerHTML}",
                           (ROOT / "tests/fixture.html").read_text())
             page.add_script_tag(content=(ROOT / "tests/fixture.js").read_text())
+            assert page.evaluate("""() => {
+                document.getElementById('settings').requestSubmit();
+                return document.getElementById('review-step').hidden &&
+                    document.getElementById('confirm').disabled && window.clicks === 0;
+            }""")
             fixtures = [(kind, {}) for kind in ("one-to-one", "server-text", "group-dm", "server-announcement")]
             fixtures += [
                 (kind, {"layout": layout, "parentKind": parent})
@@ -256,7 +476,7 @@ def run():
         browser.close()
     for error in errors:
         print("FAIL ", error)
-    print(f"{len(results) + 11} checks, {failures + len(errors)} failures")
+    print(f"{len(results) + 11 + guided_count} checks, {failures + len(errors)} failures")
     return 1 if failures or errors else 0
 
 
