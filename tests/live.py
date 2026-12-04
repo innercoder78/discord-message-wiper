@@ -54,6 +54,9 @@ def live_checks(browser):
         }""")
         for name in ("filters", "dom", "session"):
             page.add_script_tag(content=(ROOT / "extension/live" / (name + ".js")).read_text(encoding="utf-8"))
+        reconnect()
+
+    def reconnect():
         page.evaluate("""() => connectHost({name:'discord-wiper',sender:{id:'test',url:chrome.runtime.getURL('popup/popup.html')},
             postMessage:m=>sent.push(m),disconnect(){},onDisconnect:{addListener:fn=>window.disconnect=fn},
             onMessage:{addListener:fn=>window.receiver=fn}})""")
@@ -66,6 +69,9 @@ def live_checks(browser):
     def start(keys, **changes):
         msg = dict(cmd="start", revision=page.evaluate("sent.at(-1).revision"), typed="DELETE", trial=True, ack=True, keys=keys)
         page.evaluate("msg => receiver(msg)", {**msg, **changes})
+
+    def reconcile(action, **changes):
+        page.evaluate("msg => receiver(msg)", {**action, "cmd":"reconcile", "checked":True, **changes})
 
     def check(label, condition):
         assert condition, (label, page.evaluate("sent.at(-1)"))
@@ -196,7 +202,9 @@ def live_checks(browser):
     start([OWN])
     page.evaluate("disconnect()")
     page.clock.run_for(1800)
-    check("closing popup cancels dispatch", page.evaluate("!gestures.length"))
+    reconnect()
+    check("closing before dispatch cancels without blocking the target",
+          not scan()["unresolved"] and page.evaluate("!gestures.length"))
     for action, expected in (("this.setAttribute('aria-pressed','false')","Confirmed"),("this.remove()","Unknown")):
         scene()
         page.locator("[aria-pressed]").last.evaluate("(el,code)=>el.setAttribute('onclick',code)",action)
@@ -204,6 +212,45 @@ def live_checks(browser):
         start([reaction])
         page.clock.run_for(5400)
         check("reaction result " + expected, page.evaluate("sent.at(-1).results[0].outcome") == expected and page.evaluate("gestures.length") == 1)
+
+    scene()
+    scan()
+    start([reaction])
+    page.clock.run_for(5200)
+    unknown = page.evaluate("sent.at(-1).unresolved[0]")
+    page.locator("li").last.evaluate("row=>row.replaceWith(row.cloneNode(true))")
+    review = scan(displayName="", messages=False)
+    check("rescan and replacement row preserve Unknown while unrelated rows remain eligible",
+          review["unresolved"] == [unknown] and [t["key"] for t in review["targets"]] == [OWN + "/👍/normal"])
+    start([reaction])
+    page.clock.run_for(1700)
+    check("fresh typed consent cannot dispatch a blocked target",
+          page.evaluate("gestures.length===1 && sent.at(-1).unresolved.length===1"))
+    reconcile(unknown, checked=False)
+    check("explicit manual acknowledgment is required", scan()["unresolved"] == [unknown])
+    page.locator("[aria-label='Your profile']").evaluate("(e,id)=>e.href='/users/'+id", PEER)
+    reconcile(unknown)
+    check("wrong account cannot reconcile the unknown action", scan()["unresolved"] == [unknown])
+    page.locator("[aria-label='Your profile']").evaluate("(e,id)=>e.href='/users/'+id", ACCOUNT)
+    reconcile(unknown)
+    check("reconciliation requires a fresh review and causes no Discord click",
+          page.evaluate("sent.at(-1).state==='ended' && gestures.length===1 && !sent.at(-1).unresolved.length"))
+    check("reconciled target can enter a new review", [t["key"] for t in scan()["targets"]] == [OWN, reaction])
+    start([reaction])
+    page.clock.run_for(5200)
+    second = page.evaluate("sent.at(-1).unresolved[0]")
+    reconcile(unknown)
+    check("reconciliation of an earlier attempt cannot clear a new Unknown",
+          second["attempt"] != unknown["attempt"] and scan()["unresolved"] == [second])
+
+    scene()
+    scan()
+    start([reaction])
+    page.clock.run_for(1250)
+    page.evaluate("receiver({cmd:'stop'})")
+    check("Stop preserves the dispatched reaction as Unknown",
+          page.evaluate("gestures.length===1 && sent.at(-1).results[0].outcome==='Unknown'") and
+          bool(scan()["unresolved"]))
 
     def wire_delete(case):
         page.evaluate("""([mode,mid]) => {
@@ -277,6 +324,29 @@ def live_checks(browser):
         last = page.evaluate("sent.at(-1)")
         check(case, last["state"] == "ended" and page.evaluate("gestures.length") == clicks and
               (last["results"][0]["outcome"] if last["results"] else None) == outcome)
+    scene()
+    wire_delete("receipt")
+    scan()
+    start([OWN])
+    page.clock.run_for(1325)
+    page.evaluate("disconnect()")
+    page.clock.run_for(5500)
+    reconnect()
+    blocked = scan()["unresolved"][0]
+    check("popup close after the Delete Message choice holds the action and cancels the final click",
+          blocked["key"] == OWN and page.evaluate("gestures.length===2 && !!document.querySelector('[role=dialog]')"))
+    reconcile(blocked)
+    check("open confirmation blocks manual reconciliation",
+          page.evaluate("sent.at(-1).unresolved.length===1 && gestures.length===2"))
+    page.locator("[role=dialog]").evaluate("el=>el.remove()")
+    page.evaluate("window.conversationPath=location.pathname; history.pushState(null,'','/channels/@me')")
+    reconcile(blocked)
+    page.evaluate("history.pushState(null,'',conversationPath)")
+    check("returning to the conversation in the same document preserves the block",
+          [t["key"] for t in scan()["targets"]] == [reaction] and page.evaluate("sent.at(-1).unresolved.length===1"))
+    reconcile(blocked)
+    check("closing and reconciling a pending delete restores eligibility only on the next scan",
+          [t["key"] for t in scan()["targets"]] == [OWN, reaction] and page.evaluate("gestures.length===2"))
     check("no unexpected requests or script errors", not errors)
     ctx.close()
     return len(passed)

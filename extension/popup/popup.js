@@ -43,11 +43,35 @@
     if ($('targets').contains(e.target)) clearConsent();
     refresh();
   });
+  function showReconciliation(actions) {
+    const busy = ['running','paused'].includes(state);
+    $('reconciliation').hidden = !actions.length;
+    $('unknown-actions').replaceChildren(...actions.map(action => {
+      const item = document.createElement('div');
+      const label = document.createElement('label');
+      const check = document.createElement('input');
+      check.type = 'checkbox';
+      check.disabled = busy;
+      label.append(check, ' I checked and resolved the outcome for ' + action.key + '.');
+      const button = document.createElement('button');
+      button.textContent = 'Record manual reconciliation';
+      button.disabled = true;
+      check.onchange = () => { button.disabled = !check.checked; };
+      button.onclick = () => {
+        if (!check.checked || button.disabled) return;
+        button.disabled = true;
+        port?.postMessage({cmd:'reconcile',rowId:action.rowId,attempt:action.attempt,checked:true});
+      };
+      item.append(label,button);
+      return item;
+    }));
+  }
   function receive(msg) {
     pending = false;
     state = msg.state;
     $('settings').disabled = ['running','paused'].includes(state);
     $('plan').hidden = state !== 'review';
+    showReconciliation(msg.unresolved);
     if (state === 'review') {
       clearConsent();
       ({revision,targets,proven} = msg);
@@ -71,6 +95,7 @@
       });
       $('targets').replaceChildren(...choices);
       $('status').textContent = targets.length ? 'Inspect the targets. Each unverified action requires a single-target controlled test.' : 'No matching targets with sufficient evidence.';
+      if (msg.unresolved.length) $('status').textContent += ' Messages with unknown actions are excluded until reconciled.';
     } else {
       $('progress').hidden = !msg.total;
       $('meter').max = msg.total || 1;
@@ -106,6 +131,7 @@
       state = 'settings';
       $('settings').disabled = false;
       $('plan').hidden = true;
+      showReconciliation([]);
       for (const id of ['pause','resume','skip','stop']) $(id).disabled = true;
       $('status').textContent = 'Disconnected. Check Discord for any pending action before scanning again.';
       refresh();

@@ -10,7 +10,9 @@ This unpacked Chrome extension inspects messages loaded in the active Discord We
 4. Check the conversation, counts and individual targets in the popup. Each target shows the operation, author, account ID, original sent time and message ID. Choose exactly one target for the first test of each operation. Enable the controlled-test checkbox, acknowledge the irreversible action, type `DELETE`, and select **Act on selected targets** only when you consent to that real action.
 5. Keep the popup open. After a confirmed test, scan again to select multiple targets for that same operation in the same conversation and popup session. Switching conversations, losing the binding or closing the popup expires this evidence. Progress uses the original selection. Pause holds the queue, Resume rechecks the item, Skip advances a paused item before its Discord controls are opened, and Stop cancels pending work.
 
-**Unknown means the click may already have taken effect.** Check the conversation manually before making another selection. A disappearing row, a closed dialog or a vanished reaction chip cannot confirm success. The extension stops without retrying. If a check blocks an action before dispatch, the popup gives the reason.
+**Unknown means the click may already have taken effect.** The extension stops the run and excludes that message and its reactions from later scans in the same Discord tab document. Closing the popup while an action is outstanding records it as Unknown and cancels the remaining steps. The block appears on the next scan after reopening the popup.
+
+Check the exact message or reaction in Discord and dismiss any leftover menu or confirmation. Once you know the outcome, reopen the popup in that conversation and scan. Under **Resolve unknown actions**, acknowledge the exact target and select **Record manual reconciliation**. This records your check without changing anything in Discord. Any further action requires a fresh scan and confirmation. A full Discord reload or closing the tab ends the in-memory session. If that happens while an outcome is uncertain, check it manually before starting again.
 
 ## Report a bug
 

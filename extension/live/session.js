@@ -3,6 +3,9 @@
   if (globalThis.discordWiperListening) return;
   globalThis.discordWiperListening = true;
   const d = globalThis.DiscordWiperDOM;
+  // Keep unresolved actions for this tab document, even when its popup reconnects.
+  const unresolved = new Map();
+  let attemptId = 0;
   let active;
   chrome.runtime.onConnect.addListener(port => {
     if (port.name !== 'discord-wiper' || port.sender?.id !== chrome.runtime.id ||
@@ -10,21 +13,29 @@
     active?.();
     const signal = new AbortController();
     let bound, filter, plan = [], queue = [], index = 0, revision = 0;
-    let state = 'settings', phase, timer, deadline, remaining, opener, menu, dialog, dispatched;
+    let state = 'settings', phase, timer, deadline, remaining, opener, menu, dialog, outstanding;
     let results = [], existingSurfaces, previousReceipts, unselectedSince, dialogId;
     const proven = new Set();
-    function post(message) { port.postMessage(message); }
+    function post(message) {
+      if (signal.signal.aborted) return;
+      const path = location.pathname;
+      const pending = [...unresolved.values()].filter(t => path === t.path || path.startsWith(t.path + '/'));
+      port.postMessage({...message, unresolved:pending.map(({attempt,key,rowId}) => ({attempt,key,rowId}))});
+    }
     function update(note) {
       post({state, note, revision, index, total: queue.length, results: [...results],
         canSkip: state === 'paused' && phase === 'ready', proven: [...proven]});
     }
+    function markUnknown() {
+      if (!outstanding) return;
+      unresolved.set(outstanding.rowId,outstanding);
+      proven.delete(queue[index].capability);
+      results.push({key:outstanding.key, outcome:'Unknown'});
+      outstanding = null;
+    }
     function end(note) {
       clearTimeout(timer);
-      if (dispatched && index < queue.length) {
-        proven.delete(queue[index].capability);
-        results.push({key: queue[index].key, outcome: 'Unknown'});
-      }
-      dispatched = false;
+      markUnknown();
       state = 'ended';
       update(note);
     }
@@ -37,6 +48,8 @@
     function close() {
       if (signal.signal.aborted) return;
       clearTimeout(timer);
+      markUnknown();
+      state = 'ended';
       observer.disconnect();
       signal.abort();
       if (active === close) active = null;
@@ -91,6 +104,7 @@
       for (const row of nodes) {
         if (ids.has(row.id)) d.reject('Two loaded rows have the same identity. Scan stopped.');
         ids.add(row.id);
+        if (unresolved.has(row.id)) continue;
         const host = d.rowInfo(row,bound);
         if (!host) { excluded++; continue; }
         if (!filter.everything && !ReviewFilters.inDateRange(host.time,filter)) continue;
@@ -116,6 +130,7 @@
         targets:plan.map(({key,kind,capability,id,author,time,name,emoji,emojiName,variant}) => ({key,kind,capability,id,author,time,name,emoji,emojiName,variant}))});
     }
     function hostFor(t) {
+      if (unresolved.has(t.rowId)) d.reject('Manually reconcile this message before acting on it.');
       const row = d.single(d.all(bound.list,'[id="' + t.rowId + '"]'));
       const live = row === t.row && d.rowInfo(row,bound);
       if (!live || live.id !== t.id || live.time !== t.time || live.author !== t.author || live.name !== t.name ||
@@ -127,10 +142,14 @@
       if (!chip?.enabled || chip.control !== t.control) d.reject('Reviewed reaction control changed or disappeared.');
       return chip;
     }
-    function click(el) {
+    function click(el, target) {
       if (!d.enabled(el)) d.reject('The required Discord control is unavailable.');
       const r = el.getBoundingClientRect();
       if (!el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))) d.reject('The required Discord control is covered or outside the viewport.');
+      if (target) {
+        outstanding = {attempt:++attemptId, rowId:target.rowId, key:target.key, operator:bound.operator,
+          path:'/channels/' + bound.guild + '/' + bound.channel};
+      }
       el.click();
     }
     function nextPhase(name) {
@@ -149,7 +168,7 @@
     }
     function settle(t,outcome) {
       results.push({key:t.key,outcome});
-      dispatched = false;
+      outstanding = null;
       index++;
       if (index === queue.length) return end('Finished the selected targets.');
       ready();
@@ -188,8 +207,7 @@
       } else if (phase === 'controls') {
         if (layers.length) d.reject('An unexpected menu or dialog opened.');
         if (chip) {
-          dispatched = true;
-          click(chip.control);
+          click(chip.control,t);
           nextPhase('outcome');
         } else {
           opener = d.single(d.controls(host).filter(el => /^(More|More Options|More message actions)$/i.test(d.label(el))));
@@ -211,8 +229,8 @@
         if (!item) d.reject('This message has no unique Delete Message control.');
         existingSurfaces = new Set(d.all(document,d.surfaces));
         dialogId = item.getAttribute('aria-controls');
-        dispatched = true; // A changed client might apply this choice without a dialog.
-        click(item);
+        // A changed client might apply this choice without a dialog.
+        click(item,t);
         nextPhase('dialog');
       } else if (phase === 'dialog') {
         if (!layers.length || (layers.length === 1 && layers[0] === menu)) return;
@@ -240,13 +258,26 @@
         timer = setTimeout(tick,150);
       } catch (error) {
         proven.delete(queue[index].capability);
-        if (!dispatched) results.push({key:queue[index].key,outcome:'Failed'});
+        if (!outstanding) results.push({key:queue[index].key,outcome:'Failed'});
         end(error.message);
       }
     }
+    function reconcile({rowId,attempt,checked}) {
+      const action = unresolved.get(rowId);
+      if (checked !== true || !action || action.attempt !== attempt) d.reject('Check the exact target in Discord before recording reconciliation.');
+      const scope = d.scope();
+      if (action.operator !== scope.operator || action.path !== '/channels/' + scope.guild + '/' + scope.channel) {
+        d.reject('Reopen the original conversation with the same Discord account to reconcile this action.');
+      }
+      if (d.visible(document,d.surfaces).length) d.reject('Dismiss the open Discord menu or dialog before recording reconciliation.');
+      unresolved.delete(rowId);
+      expire('Manual reconciliation recorded. Scan again to review any new action.');
+    }
     port.onMessage.addListener(msg => {
+      if (signal.signal.aborted) return;
       try {
         if (msg.cmd === 'scan' && !['running','paused'].includes(state)) return scan(msg.filter);
+        if (msg.cmd === 'reconcile' && !['running','paused'].includes(state)) return reconcile(msg);
         if (msg.cmd === 'start' && state === 'review' && msg.revision === revision) {
           checkScope();
           if (msg.typed !== 'DELETE' || msg.ack !== true || !Array.isArray(msg.keys)) d.reject('Confirmation is incomplete.');

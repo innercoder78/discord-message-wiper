@@ -17,6 +17,8 @@ Message deletion requires a row-owned action control, a linked menu that offers 
 
 Discord may expose none of these bindings in a given build. A scan can find no eligible rows even when you can see messages. A menu can open and be left for manual dismissal. A real deletion may finish with **Unknown** if the client provides no target-specific receipt. Default avatars, compact layouts, server-specific profiles, changed labels and optimistic client updates need controlled live testing. Positive progress reports describe the observed client UI.
 
+An outstanding action becomes Unknown if the popup disconnects before the result is verified, including when the Delete Message choice has opened a confirmation. The tab document remembers the affected message across popup reopen and in-page navigation. Manual reconciliation requires the original conversation and account, a clear Discord action surface and explicit acknowledgment. This evidence lives in memory for the tab document. Reloading Discord or closing its tab ends that session.
+
 ## Ordinary-use validation
 
 Use the [unpacked installation and test steps](../README.md#install-for-a-controlled-test). Scan first in a controlled DM. Compare the displayed channel, author IDs and times against the expected messages, including a peer message with the same visible name if available. Repeat separately in an ordinary server text channel. Check unsupported views, navigation during pause, a missing date and a one-day interval. Each destructive test requires fresh consent in the popup for its selected target.
