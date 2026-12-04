@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Discord Message Wiper</title>
   <link rel="stylesheet" href="popup.css">
 </head>
@@ -12,6 +13,8 @@
     <h2>Live actions paused</h2>
     <p>Automated message deletion and reaction removal are temporarily disabled, including in one-on-one DMs.</p>
     <p class="description">Discord restricts normal-account automation. Ownership checks and action results have only been tested with offline fixtures.</p>
+    <p>Live review is unavailable for all eight conversation types. Their identity and history bindings are unverified.</p>
+    <p><a href="../preview/index.html" target="_blank" rel="noopener noreferrer">Open invented conversation preview</a></p>
     <p>Use Discord’s manual message and reaction controls.</p>
   </main>
 </body>

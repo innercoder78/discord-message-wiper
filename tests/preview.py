@@ -1,0 +1,281 @@
+"""Exercise only packaged bytes in an offline context with a separate active host."""
+from html.parser import HTMLParser
+import json
+import mimetypes
+from pathlib import Path
+import re
+from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
+
+from tools.package import FILES, build
+
+
+class Resources(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.refs = []
+        self.policy = ""
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        assert tag not in {"base", "iframe", "object", "embed", "img", "audio", "video"}
+        assert all(not name.startswith("on") for name in attrs)
+        if tag == "meta" and attrs.get("http-equiv") == "Content-Security-Policy":
+            self.policy = attrs["content"]
+        for name in ("href", "src", "action", "formaction"):
+            if name in attrs:
+                self.refs.append((tag, attrs[name]))
+
+
+def audit(package):
+    manifest = json.loads((package / "manifest.json").read_text())
+    assert set(manifest) == {"manifest_version", "name", "version", "description", "permissions",
+                             "host_permissions", "icons", "action"}
+    assert set(manifest["action"]) == {"default_title", "default_icon", "default_popup"}
+    assert manifest["permissions"] == ["activeTab", "scripting"] and manifest["version"] == "1.1"
+    assert manifest["action"]["default_popup"] == "popup/popup.html"
+    assert {p.relative_to(package).as_posix() for p in package.rglob("*") if p.is_file()} == set(FILES)
+    expected = {
+        "popup/popup.html": [("link", "popup.css"), ("a", "../preview/index.html")],
+        "preview/index.html": [("link", "guided.css")] + [
+            ("script", name + ".js") for name in ("filters", "evidence", "simulation", "guided", "preview")]
+    }
+    scripts = set()
+    for name, refs in expected.items():
+        parser = Resources()
+        parser.feed((package / name).read_text())
+        assert parser.refs == refs
+        assert all(rule in parser.policy for rule in ("default-src 'none'", "connect-src 'none'", "form-action 'none'"))
+        for tag, ref in refs:
+            resource = ((package / name).parent / ref).resolve()
+            assert resource.is_relative_to(package) and resource.is_file()
+            if tag == "script":
+                scripts.add(resource)
+    assert scripts == set(package.rglob("*.js"))
+    forbidden = re.compile(r"\b(?:chrome|browser)\s*\.|\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|"
+                           r"sendBeacon|localStorage|sessionStorage|indexedDB|cookie|caches|postMessage|"
+                           r"dispatchEvent|MouseEvent|PointerEvent|innerHTML|outerHTML|insertAdjacentHTML|"
+                           r"contentWindow|eval|Function|Worker|importScripts|import|require)\s*\b|"
+                           r"\.(?:opener|parent)\s*\.|\.click\s*\(|createElement\(['\"](?:script|iframe|a|img)['\"]")
+    for script in scripts:
+        code = script.read_text()
+        assert not forbidden.search(code), script.name
+    for css in package.rglob("*.css"):
+        assert not re.search(r"@import|url\s*\(", css.read_text(), re.I)
+    for image in [*manifest["icons"].values(), *manifest["action"]["default_icon"].values()]:
+        assert image in FILES and (package / image).is_file()
+
+
+def preview_checks(browser, origin, host_origin, root):
+    passed = []
+
+    def record(label):
+        passed.append(label)
+        print("PASS  " + label)
+
+    with TemporaryDirectory() as temp:
+        package = Path(temp) / "unpacked"
+        build(package)
+        audit(package)
+        assert len(FILES) == 16
+        assert (package / "LICENSE").read_bytes() == (root / "LICENSE").read_bytes()
+        record("package contains the complete, unchanged MIT license")
+        record("allowlisted package, manifest entry points and complete local resource graph")
+        ctx = browser.new_context(offline=True, service_workers="block")
+        errors = []
+        requests = []
+        ctx.on("page", lambda p: p.on("pageerror", lambda error: errors.append(str(error))))
+
+        def route(request_route):
+            req = request_route.request
+            if req.url.startswith(origin + "/"):
+                name = urlsplit(req.url).path.lstrip("/")
+                if (name in FILES and req.method == "GET" and
+                        req.resource_type in {"document", "stylesheet", "script"}):
+                    request_route.fulfill(path=package / name, content_type=mimetypes.guess_type(name)[0])
+                    return
+            if req.url == host_origin + "/scene" and req.is_navigation_request():
+                request_route.fulfill(body='<button id="normal">Normal activity</button><output></output>',
+                                      content_type="text/html")
+                return
+            requests.append((req.frame.url, req.method, req.url))
+            if req.url == host_origin + "/normal-activity":
+                request_route.fulfill(body="normal")
+            else:
+                request_route.abort()
+
+        ctx.route("**/*", route)
+        host = ctx.new_page()
+        host.goto(host_origin + "/scene")
+        host.evaluate("""() => {
+            const button = document.querySelector('button');
+            window.ledger = { clicks: [], gestures: [], writes: [] };
+            document.addEventListener('click', e => ledger.clicks.push([e.target.id, e.isTrusted]), true);
+            for (const name of ['mouseover', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'keydown']) {
+                document.addEventListener(name, e => ledger.gestures.push([name, e.isTrusted]), true);
+            }
+            new MutationObserver(records => {
+                for (const r of records) ledger.writes.push([r.type, r.target.tagName]);
+            }).observe(document, {subtree: true, attributes: true, childList: true, characterData: true});
+            button.onclick = () => {
+                button.dispatchEvent(new MouseEvent('mouseover', {bubbles: true}));
+                document.querySelector('output').textContent = 'Normal activity';
+                fetch('/normal-activity');
+            };
+        }""")
+        popup = ctx.new_page()
+        popup.goto(origin + "/popup/popup.html")
+        assert popup.get_by_text("Live actions paused").is_visible()
+        with ctx.expect_page() as opened:
+            popup.get_by_role("link", name="Open invented conversation preview").click()
+        page = opened.value
+        page.wait_for_load_state()
+        url = origin + "/preview/index.html"
+        assert page.url == url and page.locator("#ddmw-overlay").is_hidden()
+        violations = []
+        page.expose_function("recordViolation", lambda directive: violations.append(directive))
+        page.add_init_script("document.addEventListener('securitypolicyviolation', e => recordViolation(e.violatedDirective))")
+
+        def mount():
+            # This intercepted origin has no extension privileges. Exercise the same mount explicitly.
+            assert page.locator("#ddmw-overlay").is_hidden()
+            page.evaluate("PreviewPage.mount(document.getElementById('ddmw-overlay'))")
+
+        def review():
+            page.locator("#review").click()
+            page.locator("#continue").click()
+
+        def consent():
+            page.locator("#irreversible").check()
+            page.locator("#selected-conversation").check()
+            page.locator("#typed").fill("DELETE")
+
+        page.reload()
+        mount()
+        cdp = ctx.new_cdp_session(page)
+        cdp.send("Emulation.setTimezoneOverride", {"timezoneId": "America/New_York"})
+        record("scriptless popup opens the packaged preview and its bootstrap rejects a web origin")
+        kinds = page.locator("#conversation option").evaluate_all("(options) => options.map(o => o.value)")
+        assert len(kinds) == 10
+        for kind in kinds[:8]:
+            page.locator("#conversation").select_option(kind)
+            review()
+            assert page.locator("#confirm").is_disabled()
+            assert "2 messages · 1 standalone reaction" in page.locator("#plan").inner_text()
+            page.locator("#back").click()
+            page.locator("#edit").click()
+        for kind in kinds[8:]:
+            page.locator("#conversation").select_option(kind)
+            assert page.locator("#review").is_disabled() and page.locator("#settings-error").inner_text()
+        record("eight invented scopes, two unavailable contexts and confirmation gates")
+
+        page.locator("#conversation").select_option("public-thread")
+        page.locator("#all").uncheck()
+        page.locator("#from").fill("2026-03-08")
+        page.locator("#to").fill("2026-03-08")
+        page.locator("#review").click()
+        assert "0 messages · 1 standalone reaction" in page.locator("#plan").inner_text()
+        page.locator("#review-lists summary").filter(has_text="Exclusions").click()
+        assert "outside the selected date range" in page.locator("#review-lists").inner_text()
+        page.locator("#edit").click()
+        page.locator("#from").fill("2027-01-01")
+        page.locator("#to").fill("2027-01-01")
+        review()
+        assert page.get_by_role("heading", name="Simulation outcome").is_visible()
+        assert page.locator("#meter").get_attribute("aria-valuetext") == "0 of 0 settled"
+        page.locator("#restart").click()
+        page.locator("#all").check()
+        record("inclusive dates, excluded rows and empty dry-run outcome")
+
+        page.locator("#conversation").select_option("server-text")
+        warning = "Enabling this option may permanently delete messages from multiple users if they share the same Display Name."
+
+        def check_warning(selector):
+            message = page.locator(selector)
+            assert message.is_visible()
+            assert message.text_content() == warning
+            assert "In-memory dry run · Zero live actions" in page.get_by_role("note").inner_text()
+
+        assert page.locator("#moderator-warning").is_hidden()
+        page.locator("#moderator").check()
+        check_warning("#moderator-warning")
+        page.locator("#review").click()
+        check_warning("#moderator-options .warning")
+        assert page.locator("#continue").is_disabled()
+        page.locator("#authors input").last.check()
+        page.locator("#continue").click()
+        check_warning("#moderator-confirmation .warning")
+        record("exact Moderator Mode warning in settings, review and confirmation")
+        consent()
+        assert page.locator("#confirm").is_disabled()
+        page.locator("#moderator-ack").check()
+        page.locator("#moderator-typed").fill("MODERATOR DELETE")
+        page.locator("#confirm").click()
+        # Calibrate all four host ledgers with ordinary page activity and its exact request.
+        assert host.evaluate("ledger") == {"clicks": [], "gestures": [], "writes": []}
+        assert not requests and not violations and not errors, (requests, violations, errors)
+        with host.expect_response(lambda r: r.url.endswith("/normal-activity")):
+            host.locator("#normal").click()
+        normal_activity = host.evaluate("ledger")
+        assert normal_activity["clicks"] == [["normal", True]]
+        assert [name for name, trusted in normal_activity["gestures"] if not trusted] == ["mouseover"]
+        assert normal_activity["writes"] == [["childList", "OUTPUT"]]
+        assert requests == [(host.url, "GET", host_origin + "/normal-activity")]
+        page.get_by_text("Simulation outcome", exact=True).wait_for()
+        assert "confirmed 1" in page.locator("#progress").inner_text()
+        assert "Zero live actions" in page.get_by_role("note").inner_text()
+        record("moderator author selection, both phrases and real-timer completion")
+
+        page.locator("#restart").click()
+        page.locator("#conversation").select_option("one-to-one")
+        review()
+        consent()
+        page.locator("#confirm").click()
+        page.locator("#pause").click()
+        page.locator("#skip").click()
+        page.locator("#stop").click()
+        assert page.locator("#meter").get_attribute("aria-valuetext") == "1 of 3 settled"
+        assert "Unattempted" in page.locator("#outcomes").inner_text()
+        record("pause, skip and stop retain the reviewed denominator")
+
+        page.locator("#restart").click()
+        review()
+        consent()
+        cdp.send("Emulation.setTimezoneOverride", {"timezoneId": "UTC"})
+        page.locator("#confirm").click()
+        assert "time zone" in page.locator("#progress").inner_text() and page.locator("#confirm").is_disabled()
+        record("browser time-zone change expires typed confirmation")
+        page.locator("#restart").click()
+        review()
+        consent()
+        page.locator("#confirm").click()
+        page.evaluate("location.hash = 'next'")
+        page.get_by_role("status").filter(has_text="Simulation stopped").wait_for()
+        page.locator("#restart").click()
+        review()
+        consent()
+        page.locator("#confirm").click()
+        page.reload()
+        mount()
+        assert page.locator("#settings-step").is_visible() and page.locator("#typed").input_value() == ""
+        record("navigation cancels a run and reload opens fresh settings")
+        review()
+        consent()
+        page.locator("#confirm").click()
+        page.locator("#close").click()
+        page.get_by_role("heading", name="Offline session closed").wait_for()
+        page.wait_for_timeout(800)
+        assert page.locator("#run-panel").count() == 0
+        assert page.evaluate("""async () => !localStorage.length && !sessionStorage.length &&
+            !(await indexedDB.databases()).length && !(await caches.keys()).length""")
+        assert not ctx.cookies()
+        record("close cancels scheduled work and leaves no browser session records")
+
+        for label in page.evaluate((root / "tests/preview-cases.js").read_text()):
+            record(label)
+        assert host.evaluate("ledger") == normal_activity
+        assert requests == [(host.url, "GET", host_origin + "/normal-activity")]
+        assert not violations and not errors, (violations, errors)
+        record("zero host clicks, gestures, writes and outbound requests during packaged-source dry runs")
+        ctx.close()
+    return len(passed)

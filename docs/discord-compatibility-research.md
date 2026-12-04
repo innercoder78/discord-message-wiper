@@ -139,8 +139,8 @@ All sources below were consulted on **2026-12-03**. Help Center articles describ
 [discussion]: https://github.com/discord/discord-api-docs/issues/6551
 [content]: ../tests/simulator.js
 [popup]: ../popup/popup.js
-[markup]: ../popup/popup.html
-[manifest]: ../manifest.json
+[markup]: ../extension/popup/popup.html
+[manifest]: ../extension/manifest.json
 [readme]: ../README.md
 [history]: https://github.com/innercoder78/discord-message-wiper/commits/5ba60d761e1552200efc8a8c4a3146fb085a1200/
 [issues]: https://github.com/innercoder78/discord-message-wiper/issues

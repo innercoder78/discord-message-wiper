@@ -1,4 +1,4 @@
-// Render immutable review data and send commands through the offline fixture.
+// Render immutable review data and send commands through the supplied session commands.
 const GuidedOffline = (() => {
   'use strict';
 
@@ -17,7 +17,7 @@ const GuidedOffline = (() => {
     unattempted: 'Unattempted', remaining: 'Remaining'
   };
   const phases = {
-    delay: 'Waiting before the next action', hover: 'Checking the message action opener',
+    simulate: 'Computing an in-memory outcome', delay: 'Waiting before the next action', hover: 'Checking the message action opener',
     menu: 'Checking the message action menu', dialog: 'Checking the delete confirmation',
     outcome: 'Verifying the simulated outcome'
   };
@@ -176,6 +176,7 @@ const GuidedOffline = (() => {
             count(review.targets.length - messages, 'standalone reaction'))
         );
       }
+      if (review?.loaded !== undefined) rows.push(definition('Loaded invented rows', review.loaded));
       if (review?.moderator) {
         rows.push(definition('Authorization', 'Effective Manage Messages granted at review'),
           definition('Selected authors', review.moderator.selectedAuthors.join(', ') || 'None selected'));
@@ -195,6 +196,8 @@ const GuidedOffline = (() => {
       get('moderator-warning').hidden = !checked('moderator');
       setText('message-label', checked('moderator') ? 'Delete messages by selected authors' : 'Delete my messages');
       showScope();
+      if (live.unavailable) settingsError(live.unavailable);
+      get('review').disabled = Boolean(live.unavailable);
     }
 
     function showAuthors(moderator) {
@@ -317,7 +320,7 @@ const GuidedOffline = (() => {
       showAuthors(null);
       setStep(1, heading ? 'settings-heading' : null);
       refreshScope();
-      settingsError(message);
+      settingsError(message || live.unavailable);
     }
 
     function review(options, clock = window, heading = true) {
@@ -328,7 +331,7 @@ const GuidedOffline = (() => {
       clearInterval(ticker);
       executing = false;
       get('outcomes').replaceChildren();
-      outcomeText = undefined;
+      outcomeText = metricText = timingText = undefined;
       clearConfirmation();
       get('name').value = options.displayName ?? '';
       get('moderator').checked = options.moderator ?? false;
@@ -347,7 +350,7 @@ const GuidedOffline = (() => {
         showReview(run);
         setStep(2, heading ? 'review-heading' : null);
       } else {
-        leaveReview('Conversation, authorization or filters could not be verified.', heading);
+        leaveReview(commands.inspect().unavailable || 'Conversation, authorization or filters could not be verified.', heading);
       }
       return next;
     }
@@ -420,19 +423,21 @@ const GuidedOffline = (() => {
       };
     }
     get('restart').onclick = () => leaveReview();
-    get('close').onclick = () => {
+    function close() {
       const old = run;
       run = null;
       old?.stop('Closed');
       clearInterval(ticker);
+      clearConfirmation();
       panel.remove();
       const closed = document.getElementById('closed');
       closed.hidden = false;
       closed.querySelector('h1').focus();
-    };
+    }
+    get('close').onclick = close;
 
     return Object.freeze({
-      reset(kind) {
+      close, reset(kind) {
         get('conversation').value = kind;
         get('moderator').checked = false;
         leaveReview('', false);

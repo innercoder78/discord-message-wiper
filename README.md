@@ -7,11 +7,17 @@ Discord restricts normal-account automation. The offline tests also depend on ev
 ## Install or update
 
 1. Download or clone the [repository](https://github.com/innercoder78/discord-message-wiper).
-2. Open `chrome://extensions`, enable Developer mode, choose **Load unpacked** and select the repository folder.
-3. When updating an existing unpacked copy, click **Reload** for the extension and reload previously open Discord tabs to clear scripts from the earlier version.
-4. Open the extension popup to see **Live actions paused**.
+2. From the repository root, run `python tools/package.py ../unpacked-preview`. Use a new output directory. The command copies 16 allowlisted files, including the complete MIT license. It exits if the source contains an unexpected file.
+3. Open the browser’s extension manager, enable Developer mode, choose **Load unpacked** and select the generated directory. When replacing an older repository-root installation, remove the old copy and reload previously open host tabs to clear scripts from the earlier version.
+4. Open the toolbar popup and choose **Open invented conversation preview**.
 
-The popup is static, and the manifest registers no content scripts. The extension keeps its existing permissions and requires no build, backend or runtime dependencies. It does not read conversations, tokens or private client state, call the Discord API, or transmit activity. Live review and Moderator Mode are unavailable in every conversation type. Desktop and mobile clients are unsupported.
+## Try a dry run
+
+Choose one of the eight invented conversations, an exact display name, actions and a date range. The sample name is `River`. Review lists the original sent time and identity of each eligible target, plus reasons for exclusions. Competing histories and unknown conversation types have an explanation in Settings. Live review is unavailable in all eight conversation types because the account, history and row bindings are unverified.
+
+Continue to confirmation, acknowledge the conversation and the simulated irreversible action, and type `DELETE`. In the ordinary text channel, Moderator Mode also requires selecting individual authors, acknowledging their scope and typing `MODERATOR DELETE`. Pause, resume, skip a paused item or stop while the simulation runs. The outcome keeps the original reviewed total, lists each disposition and reports zero live actions.
+
+The preview computes results from invented records in memory. Closing or reloading discards the session. There is no automatic restart, host script, host request, storage or telemetry. The separate offline fixture below exercises synthetic menus, gestures and outcomes for regression testing.
 
 ## What the offline engine does
 

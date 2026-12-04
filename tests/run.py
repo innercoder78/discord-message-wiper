@@ -10,10 +10,13 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from preview import preview_checks
+
 ORIGIN = "https://dm-fixture.invalid"
 FILES = {
-    "/tests/fixture.html", "/tests/fixture.js", "/tests/simulator.js", "/tests/guided.js",
-    "/content/content.css", "/content/evidence.js", "/popup/popup.html", "/popup/popup.css",
+    "/tests/fixture.html", "/tests/fixture.css", "/tests/fixture.js", "/tests/simulator.js", "/extension/preview/guided.js",
+    "/extension/preview/filters.js", "/extension/preview/guided.css", "/content/evidence.js", "/extension/popup/popup.html", "/extension/popup/popup.css",
 }
 
 
@@ -222,10 +225,10 @@ def guided_checks(page):
 
 
 def run():
-    manifest = json.loads((ROOT / "manifest.json").read_text())
+    manifest = json.loads((ROOT / "extension/manifest.json").read_text())
     # Cover every extension entry point, including a future accidental injection.
     assert not any(k in manifest for k in ("content_scripts", "background", "web_accessible_resources"))
-    popup = "/" + manifest["action"]["default_popup"]
+    popup = "/extension/" + manifest["action"]["default_popup"]
     assert popup in FILES
     errors = []
     with sync_playwright() as pw:
@@ -434,7 +437,7 @@ def run():
                            ("canary.discord.com", "/channels/@me/200000000000002")]:
             page.goto("https://" + host + path)
             page.evaluate("window.clicks = 0; document.addEventListener('click', () => window.clicks++)")
-            for file in ["content/evidence.js", "tests/simulator.js", "tests/guided.js"]:
+            for file in ["extension/preview/filters.js", "content/evidence.js", "tests/simulator.js", "extension/preview/guided.js"]:
                 page.add_script_tag(content=(ROOT / file).read_text())
             page.evaluate("(html) => {document.body.innerHTML = new DOMParser().parseFromString(html, 'text/html').body.innerHTML}",
                           (ROOT / "tests/fixture.html").read_text())
@@ -472,11 +475,13 @@ def run():
                 }""")
                 production_scenarios += 1
         print(f"PASS  zero automated clicks across {production_scenarios} intercepted production scenarios")
+        page_host = urlsplit(page.url)._replace(path="", query="", fragment="").geturl()
         ctx.close()
+        preview_count = preview_checks(browser, ORIGIN, page_host, ROOT)
         browser.close()
     for error in errors:
         print("FAIL ", error)
-    print(f"{len(results) + 11 + guided_count} checks, {failures + len(errors)} failures")
+    print(f"{len(results) + 11 + guided_count + preview_count} checks, {failures + len(errors)} failures")
     return 1 if failures or errors else 0
 
 
