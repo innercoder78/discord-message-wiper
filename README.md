@@ -4,12 +4,9 @@
 
 Discord restricts normal-account automation. The offline tests also depend on evidence that has never been verified in the live client, including row-bound sender identity, the association between a message and its confirmation dialog, and affirmative action feedback. Enabling live actions would require both sufficient safety evidence and resolution of Discord’s policy concerns. [Compatibility research](docs/discord-compatibility-research.md) · [Discord’s automated user account policy](https://support.discord.com/hc/en-us/articles/115002192352-Automated-User-Accounts-Self-Bots)
 
-## Install or update
+## Test the unpacked candidate
 
-1. Download or clone the [repository](https://github.com/innercoder78/discord-message-wiper).
-2. From the repository root, run `python tools/package.py ../unpacked-preview`. Use a new output directory. The command copies 16 allowlisted files, including the complete MIT license. It exits if the source contains an unexpected file.
-3. Open the browser’s extension manager, enable Developer mode, choose **Load unpacked** and select the generated directory. When replacing an older repository-root installation, remove the old copy and reload previously open host tabs to clear scripts from the earlier version.
-4. Open the toolbar popup and choose **Open invented conversation preview**.
+Follow the [Windows and Chrome testing guide](docs/beta-testing-guide.md) to build the audited revision and test in a fresh profile. All 16 packaged files matched the audited SHA-256 inventory, and all 613 offline regression checks passed. Unpacked installation and installed accessibility remain unverified in the managed environment. The beta release remains on hold. [Pre-beta safety audit](docs/pre-beta-safety-audit.md)
 
 ## Try a dry run
 
