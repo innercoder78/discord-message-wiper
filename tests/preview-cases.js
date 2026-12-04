@@ -100,5 +100,43 @@
       }));
     }
   });
+  check('nested delivery of the same timer computes each reviewed target once', () => {
+    const c = clock();
+    const review = PreviewEvidence.review(PreviewEvidence.example('one-to-one'), settings);
+    const computed = [];
+    const run = PreviewSimulation.open(review, () => '', () => {}, c, target => {
+      computed.push(target.message);
+      if (computed.length === 1) c.fire();
+      return { outcome: 'confirmed', reason: 'Computed once.' };
+    });
+    confirm(run);
+    for (const target of review.targets) c.fire();
+    assert(computed.join() === review.targets.map(target => target.message).join());
+    assert(run.state.mode === 'complete' && run.state.counts.confirmed === review.targets.length);
+  });
+
+  for (const outcome of ['failed', 'unknown']) {
+    check('final ' + outcome + ' result keeps the reviewed keys and cannot replay', () => {
+      const c = clock();
+      const review = PreviewEvidence.review(PreviewEvidence.example('server-text'), settings);
+      const computed = [];
+      const run = PreviewSimulation.open(review, () => '', () => {}, c, target => {
+        computed.push(target);
+        return { outcome: computed.length === review.targets.length ? outcome : 'confirmed', reason: 'Test result.' };
+      });
+      confirm(run);
+      for (const target of review.targets) c.fire();
+      run.resume();
+      run.skip();
+      confirm(run);
+      c.fire();
+      assert(computed.length === review.targets.length && computed.every((target, i) => target === review.targets[i]));
+      const state = run.state;
+      assert(state.terminal && state.settled === 3 && state.remaining === 0 && state.percent === 100);
+      assert(state.items.map(item => item.outcome).join() === 'confirmed,confirmed,' + outcome);
+      assert(state.items.every((item, i) => item.target === computed[i]) && state.liveActions === 0);
+    });
+  }
+
   return cases;
 })();

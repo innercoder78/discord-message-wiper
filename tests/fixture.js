@@ -46,11 +46,9 @@ const fixture = (() => {
   }
 
   function bind(target, row) {
-    Object.assign(target.dataset, { channel: activeChannel, message: row.dataset.message, account: operator });
-    if (activeServer) {
-      target.dataset.server = activeServer;
-      target.dataset.author = records.get(row.dataset.message).author;
-    }
+    Object.assign(target.dataset, { channel: activeChannel, message: row.dataset.message, account: operator,
+      author: records.get(row.dataset.message).author });
+    if (activeServer) target.dataset.server = activeServer;
     if (activeParent) target.dataset.parent = activeParent;
     if (forum) target.dataset.operationScope = 'forum-reply';
     if (chatPaneId) Object.assign(target.dataset, { operationScope: 'voice-chat-message', chatPane: chatPaneId });
@@ -82,7 +80,7 @@ const fixture = (() => {
       records.get(row.dataset.message).reactions.delete(emoji + '/' + variant);
     });
     Object.assign(chip.dataset, { action: 'toggle-own-reaction', account: operator, emoji, variant });
-    if (activeServer) bind(chip, row);
+    bind(chip, row);
     chip.setAttribute('aria-pressed', String(selected));
     chip.setAttribute('aria-details', 'feedback-' + ++nextId);
     row.querySelector(':scope > [aria-label="Reactions"]').append(chip);
@@ -138,12 +136,12 @@ const fixture = (() => {
           row.remove();
         });
         confirm.dataset.action = 'confirm-delete';
-        if (activeServer) bind(confirm, row);
+        bind(confirm, row);
         confirm.setAttribute('aria-details', 'feedback-' + ++nextId);
         dialog.append(confirm);
       });
       item.dataset.action = 'open-delete-dialog';
-      if (activeServer) bind(item, row);
+      bind(item, row);
       item.setAttribute('role', 'menuitem');
       item.setAttribute('aria-haspopup', 'dialog');
       item.setAttribute('aria-controls', 'dialog-' + ++nextId);
@@ -162,7 +160,7 @@ const fixture = (() => {
       }
     });
     more.dataset.action = 'open-message-actions';
-    if (activeServer) bind(more, row);
+    bind(more, row);
     more.setAttribute('aria-haspopup', 'menu');
     more.setAttribute('aria-controls', 'menu-' + ++nextId);
     row.append(more);
@@ -177,7 +175,7 @@ const fixture = (() => {
     el.setAttribute('role', role);
     el.setAttribute('aria-label', role === 'menu' ? 'Message actions' : 'Delete message');
     bind(el, row);
-    if (activeServer) el.dataset.action = role === 'menu' ? 'message-actions' : 'confirm-delete';
+    el.dataset.action = role === 'menu' ? 'message-actions' : 'confirm-delete';
     scene.querySelector('[aria-label="Message actions layer"]').append(el);
     return el;
   }

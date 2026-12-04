@@ -224,6 +224,38 @@ def guided_checks(page):
     return 7
 
 
+def calendar_checks(browser, local):
+    cases = [
+        ("America/St_Johns", "2009-10-31",
+         ["2009-11-01T02:30:30Z", "2009-11-01T03:29:59.999Z"], [1]),
+        ("America/St_Johns", "2009-11-01",
+         ["2009-11-01T02:30:30Z", "2009-11-01T03:00:00Z"], [0]),
+        ("America/Nuuk", "2026-03-28",
+         ["2026-03-29T00:59:59.999Z", "2026-03-29T01:00:00Z"], [0]),
+        ("Pacific/Apia", "2011-12-31",
+         ["2011-12-30T12:00:00Z", "2011-12-29T12:00:00Z"], [0]),
+    ]
+    for zone, day, times, indices in cases:
+        ctx = browser.new_context(offline=True, service_workers="block", timezone_id=zone)
+        ctx.route("**/*", local)
+        page = ctx.new_page()
+        page.goto(ORIGIN + "/tests/fixture.html")
+        result = page.evaluate("""([day, times]) => {
+            const f = fixture;
+            f.reset();
+            const keys = [f.first, f.second];
+            times.forEach((time, i) => f.addRow(keys[i], f.operator, 'River', time));
+            const run = f.review({...f.settings, rangeMode: 'date', fromDate: day, toDate: day});
+            const selected = run.targets.map(target => keys.indexOf(target.message));
+            run.stop();
+            return [selected, f.ledger];
+        }""", [day, times])
+        assert result == [indices, []], (zone, day, result)
+        print(f"PASS  reviewed message identities across the local date change in {zone} on {day}")
+        ctx.close()
+    return len(cases)
+
+
 def run():
     manifest = json.loads((ROOT / "extension/manifest.json").read_text())
     # Cover every extension entry point, including a future accidental injection.
@@ -423,6 +455,7 @@ def run():
         for label, error in results:
             print(("FAIL  " if error else "PASS  ") + label + ("\n" + error if error else ""))
         failures = sum(bool(error) for _, error in results)
+        calendar_count = calendar_checks(browser, local)
 
         page.goto(ORIGIN + popup)
         assert page.get_by_text("Live actions paused").is_visible()
@@ -481,7 +514,7 @@ def run():
         browser.close()
     for error in errors:
         print("FAIL ", error)
-    print(f"{len(results) + 11 + guided_count + preview_count} checks, {failures + len(errors)} failures")
+    print(f"{len(results) + 11 + guided_count + calendar_count + preview_count} checks, {failures + len(errors)} failures")
     return 1 if failures or errors else 0
 
 

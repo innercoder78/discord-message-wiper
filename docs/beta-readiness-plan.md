@@ -144,6 +144,10 @@ The executor computes a disposition for each frozen target in memory. A new scop
 
 The [validation record](../tests/README.md#read-only-preview) covers the package graph, offline browser measurements and remaining installation and accessibility checks. Live bindings remain unverified across all eight types, layouts, locales and permission states. The passive observation gates above remain open.
 
+### Stage 11 safety audit
+
+The audit records 613 passing offline checks, the 16-file package inventory and the evidence required before installation or live compatibility can be claimed. The beta release is on hold. [Pre-beta safety audit](pre-beta-safety-audit.md)
+
 ## Evidence required for release
 
 - Record the candidate commit and package checksum, the tested browser versions and environments, the adapter matrix, observed gaps, tests run and results. Each matrix entry identifies kind, layout, locale, theme, permissions and evidence status. Use controlled accounts and invented content for passive checks.
