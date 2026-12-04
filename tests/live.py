@@ -15,8 +15,8 @@ def scene_markup(dm):
           <h3><a id="message-username-{mid}" href="/users/{author}">Same name</a></h3>
           <span id="message-timestamp-{mid}"><time datetime="2026-11-10T12:00:00Z">12:00</time></span>
           <button aria-label="More" aria-controls="actions-{mid}">More</button>
-          <div class="reaction_test"><button aria-pressed="true"><img width=16 height=16 alt="👍"
-            src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"></button></div></li>'''
+          <div class="reaction_test"><button aria-pressed="true" aria-label="👍, normal reaction"><img width=16 height=16 alt="👍"
+            src="/assets/emoji.svg"></button></div></li>'''
     return path, f'''<nav><a href="{path}" aria-current="page">{icon}Test</a></nav>
         <aside aria-label="User area"><a aria-label="Your profile" href="/users/{ACCOUNT}">Current account</a></aside>
         <main><header><button aria-label="Show User Profile">Profile</button></header>
@@ -35,7 +35,7 @@ def live_checks(browser):
     def route(r):
         if r.request.is_navigation_request():
             r.fulfill(body="<html lang=en><body></body></html>", content_type="text/html")
-        elif r.request.url.startswith("https://cdn.discordapp.com/avatars/"):
+        elif r.request.url.endswith("/assets/emoji.svg") or r.request.url.startswith(("https://cdn.discordapp.com/avatars/", "https://cdn.discordapp.com/emojis/")):
             r.fulfill(body='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"/>', content_type="image/svg+xml")
         else:
             errors.append(r.request.url)
@@ -59,7 +59,7 @@ def live_checks(browser):
             onMessage:{addListener:fn=>window.receiver=fn}})""")
 
     def scan(**changes):
-        f = dict(everything=True, messages=True, reactions=True, zone="UTC")
+        f = dict(displayName="Same name", everything=True, messages=True, reactions=True, zone="UTC")
         page.evaluate("filter => receiver({cmd:'scan',filter})", {**f, **changes})
         return page.evaluate("sent.at(-1)")
 
@@ -72,12 +72,75 @@ def live_checks(browser):
         passed.append(label)
         print("PASS  live adapter regression · " + label)
 
-    reaction = OTHER + "/👍"
+    reaction = OTHER + "/👍/normal"
     for dm in (True, False):
         scene(dm)
         plan = scan()
         check(("DM" if dm else "text") + " own-only targets and standalone reaction",
               [t["key"] for t in plan["targets"]] == [OWN, reaction])
+    for wanted in ("same name", "Same name ", " Same name"):
+        scene()
+        keys = [t["key"] for t in scan(displayName=wanted)["targets"]]
+        check("exact Display Name preserves case and whitespace " + repr(wanted),
+              keys == [OWN + "/👍/normal", reaction])
+    scene()
+    page.locator("li h3 a").first.evaluate("e=>e.textContent=' Same name '")
+    check("untrimmed name with independent ownership qualifies",
+          [t["key"] for t in scan(displayName=" Same name ")["targets"]] == [OWN, reaction])
+    check("blank deletion filter is rejected", scan(displayName=" ")["state"] == "ended")
+    check("reaction-only scan is independent of author name", len(scan(displayName="", messages=False)["targets"]) == 2)
+    scene()
+    scan()
+    start([OWN])
+    page.locator("li h3 a").first.evaluate("e=>e.textContent='Changed'")
+    page.clock.run_for(1600)
+    check("renamed author stops before dispatch", page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
+
+    scene()
+    chip = page.locator("li").last.locator("[aria-pressed]")
+    chip.evaluate("""e=>{
+        const other=e.cloneNode(true);
+        other.setAttribute('aria-label','👍, super reaction'); e.after(other);
+        other.onclick=()=>other.setAttribute('aria-pressed','false');
+    }""")
+    plan = scan()
+    super_key = OTHER + "/👍/super"
+    check("same emoji has distinct normal and super targets",
+          [(t["key"],t["variant"]) for t in plan["targets"] if t["kind"]=="reaction"] == [(reaction,"normal"),(super_key,"super")])
+    start([super_key])
+    page.clock.run_for(4000)
+    check("only reviewed super chip changed and only its variant is proven",
+          chip.first.get_attribute("aria-pressed") == "true" and page.evaluate("sent.at(-1).proven") == ["reaction/super"])
+    scene()
+    chip.evaluate("e=>e.after(e.cloneNode(true))")
+    check("duplicate exact emoji and variant blocks review", scan()["state"] == "ended")
+    for label in ("👍", "👍, normal and super reaction", "👎, super reaction"):
+        scene()
+        chip.evaluate("(e,label)=>e.setAttribute('aria-label',label)",label)
+        check("ambiguous reaction label rejected " + label, scan()["state"] == "ended")
+    scene()
+    scan()
+    start([reaction])
+    chip.evaluate("e=>e.setAttribute('aria-label','👍, super reaction')")
+    page.clock.run_for(1600)
+    check("variant change before dispatch stops untouched", page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
+    scene()
+    chip.evaluate("""e=>e.onclick=()=>{
+        e.setAttribute('aria-pressed','false'); e.setAttribute('aria-label','👍, super reaction')
+    }""")
+    scan()
+    start([reaction])
+    page.clock.run_for(4000)
+    check("variant change after dispatch is unknown", page.evaluate("sent.at(-1).results[0].outcome==='Unknown'"))
+    scene()
+    chip.evaluate("""e=>{
+        e.setAttribute('aria-label',':sample:, normal reaction');
+        const img=e.querySelector('img'); img.alt=':sample:'; img.src='https://cdn.discordapp.com/emojis/100000000000006.webp';
+        const other=e.cloneNode(true); other.querySelector('img').src='https://cdn.discordapp.com/emojis/100000000000007.webp'; e.after(other);
+    }""")
+    page.wait_for_load_state("networkidle")
+    check("same custom emoji name retains distinct asset IDs",
+          [t["emoji"] for t in scan()["targets"] if t["kind"]=="reaction"] == ["custom/100000000000006","custom/100000000000007"])
     scene()
     page.locator('[aria-label="Your profile"]').evaluate("e=>e.removeAttribute('aria-label')")
     check("unrelated identity in user area cannot identify the operator", scan()["state"] == "ended")
@@ -145,8 +208,15 @@ def live_checks(browser):
     def wire_delete(case):
         page.evaluate("""([mode,mid]) => {
           const row=document.querySelector('li'), more=row.querySelector('[aria-label="More"]');
+          const hidden=(role)=>{
+            const el=document.createElement('div'); el.hidden=true; el.setAttribute('role',role); document.body.append(el); return el;
+          };
+          const staleMenu=mode==='old menu'?hidden('menu'):null;
+          const staleDialog=mode==='old dialog'?hidden('dialog'):null;
+          const staleReceipt=mode==='old receipt'?hidden('status'):null;
           more.onclick=()=>{
-            const menu=document.createElement('div'); menu.id=mode==='unrelated menu'?'alien':'actions-'+mid;
+            const menu=staleMenu || document.createElement('div'); menu.hidden=false;
+            menu.id=mode==='unrelated menu'?'alien':'actions-'+mid;
             menu.setAttribute('role','menu');
             const item=document.createElement('button'); item.setAttribute('role','menuitem'); item.textContent='Delete Message';
             document.body.append(menu); menu.append(item);
@@ -154,17 +224,39 @@ def live_checks(browser):
               const edit=document.createElement('button'); edit.setAttribute('role','menuitem'); edit.textContent='Edit Message'; menu.append(edit);
             }
             if(mode==='shared menu id') document.querySelectorAll('[aria-label="More"]')[1].setAttribute('aria-controls',menu.id);
+            if(mode==='conflicting menu') menu.setAttribute('aria-labelledby','another-opener');
+            if(mode==='conflicting menu owner'){
+              more.removeAttribute('aria-controls'); more.id='my-opener';
+              menu.setAttribute('aria-labelledby',more.id);
+              document.querySelectorAll('[aria-label="More"]')[1].setAttribute('aria-controls',menu.id);
+            }
+            if(mode==='user link menu'){
+              more.removeAttribute('aria-controls');
+              const link=document.createElement('a'); link.href=location.pathname+'/'+mid; link.textContent='link'; menu.append(link);
+            }
             item.onclick=()=>{
               menu.remove();
-              const dialog=document.createElement('div'); dialog.setAttribute('role','dialog');
+              const dialog=staleDialog || document.createElement('div'); dialog.hidden=false; dialog.setAttribute('role','dialog');
+              dialog.setAttribute('aria-details',mode==='wrong dialog'?'another-row':row.id);
+              if(mode==='multiple references') dialog.setAttribute('aria-details',row.id+' '+row.id);
               dialog.innerHTML='<h2>Delete Message</h2><span id="message-timestamp-'+(mode==='wrong dialog'?'other':mid)+'">Time</span><button>Delete</button>';
+              if(mode==='user link dialog' || mode==='copied timestamp'){
+                dialog.removeAttribute('aria-details');
+                if(mode==='user link dialog') dialog.insertAdjacentHTML('afterbegin','<a href="'+location.pathname+'/'+mid+'">link</a>');
+              }
               document.body.append(dialog);
               dialog.querySelector('button').onclick=()=>{
                 dialog.remove(); row.remove();
-                if(mode==='receipt'){
-                  const status=document.createElement('div'); status.setAttribute('role','status');
+                if(['receipt','old receipt','wrong receipt','user link receipt','duplicate receipt'].includes(mode)){
+                  const status=staleReceipt || document.createElement('div'); status.hidden=false; status.setAttribute('role','status');
+                  status.setAttribute('aria-details',mode==='wrong receipt'?'another-row':row.id);
                   status.setAttribute('aria-label','Message deleted'); status.innerHTML='<span id="message-timestamp-'+mid+'">Time</span>';
+                  if(mode==='user link receipt'){
+                    status.removeAttribute('aria-details');
+                    status.insertAdjacentHTML('beforeend','<a href="'+location.pathname+'/'+mid+'">link</a>');
+                  }
                   document.body.append(status);
+                  if(mode==='duplicate receipt') status.after(status.cloneNode(true));
                 }
               };
             };
@@ -172,6 +264,10 @@ def live_checks(browser):
         }""",[case, OWN])
     for case, clicks, outcome in (("unrelated menu",1,"Failed"),("shared menu id",1,"Failed"),
                                   ("moderator delete only",1,"Failed"),("wrong dialog",2,"Unknown"),
+                                  ("conflicting menu owner",1,"Failed"),("old menu",1,"Failed"),("conflicting menu",1,"Failed"),("user link menu",1,"Failed"),
+                                  ("old dialog",2,"Unknown"),("user link dialog",2,"Unknown"),("copied timestamp",2,"Unknown"),
+                                  ("multiple references",2,"Unknown"),("old receipt",3,"Unknown"),("wrong receipt",3,"Unknown"),
+                                  ("user link receipt",3,"Unknown"),("duplicate receipt",3,"Unknown"),
                                   ("row vanished",3,"Unknown"),("receipt",3,"Confirmed")):
         scene()
         wire_delete(case)

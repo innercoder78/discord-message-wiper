@@ -11,7 +11,7 @@
     const signal = new AbortController();
     let bound, filter, plan = [], queue = [], index = 0, revision = 0;
     let state = 'settings', phase, timer, deadline, remaining, opener, menu, dialog, dispatched;
-    let results = [], previousReceipts, unselectedSince;
+    let results = [], existingSurfaces, previousReceipts, unselectedSince, dialogId;
     const proven = new Set();
     function post(message) { port.postMessage(message); }
     function update(note) {
@@ -21,7 +21,7 @@
     function end(note) {
       clearTimeout(timer);
       if (dispatched && index < queue.length) {
-        proven.delete(queue[index].kind);
+        proven.delete(queue[index].capability);
         results.push({key: queue[index].key, outcome: 'Unknown'});
       }
       dispatched = false;
@@ -81,6 +81,7 @@
       filter = settings;
       if (typeof filter.everything !== 'boolean' || !filter.messages && !filter.reactions ||
           (!filter.everything && !(Number.isFinite(filter.from) && Number.isFinite(filter.to) && filter.from <= filter.to))) d.reject('Select valid dates or everything currently loaded.');
+      if (filter.messages && (typeof filter.displayName !== 'string' || !filter.displayName.trim())) d.reject('Enter the exact Display Name for message deletion.');
       checkScope();
       if (d.visible(document,d.surfaces).length) d.reject('Close the open menu or dialog before scanning.');
       const nodes = d.all(bound.list,d.rows);
@@ -93,13 +94,14 @@
         const host = d.rowInfo(row,bound);
         if (!host) { excluded++; continue; }
         if (!filter.everything && !ReviewFilters.inDateRange(host.time,filter)) continue;
-        if (filter.messages && host.author === bound.operator) {
-          plan.push({...host, kind:'message', key:host.id});
+        if (filter.messages && host.author === bound.operator && host.name === filter.displayName) {
+          plan.push({...host, kind:'message', capability:'message', rowId:row.id, key:host.id});
         } else if (filter.reactions) {
           const chips = d.reactions(host);
-          for (const chip of chips.filter(c => c.pressed === 'true')) {
-            if (chips.filter(c => c.emoji === chip.emoji).length !== 1) d.reject('A selected reaction has ambiguous identity.');
-            plan.push({...host, kind:'reaction', key:host.id + '/' + chip.emoji, emoji:chip.emoji,
+          for (const chip of chips.filter(c => c.enabled && c.pressed === 'true')) {
+            if (chips.filter(c => c.emoji === chip.emoji && c.variant === chip.variant).length !== 1) d.reject('A selected reaction has ambiguous identity.');
+            plan.push({...host, kind:'reaction', key:host.id + '/' + chip.emoji + '/' + chip.variant, rowId:row.id,
+              capability:'reaction/' + chip.variant, emoji:chip.emoji, variant:chip.variant,
               control:chip.control, emojiName:chip.name});
           }
         }
@@ -111,18 +113,18 @@
       index = 0;
       post({state, revision, title:bound.title, channel:bound.channel, kind:bound.peer ? 'One-on-one DM' : 'Server text channel',
         excluded, loaded:nodes.length, proven:[...proven],
-        targets:plan.map(({key,kind,id,author,time,name,emojiName}) => ({key,kind,id,author,time,name,emojiName}))});
+        targets:plan.map(({key,kind,capability,id,author,time,name,emoji,emojiName,variant}) => ({key,kind,capability,id,author,time,name,emoji,emojiName,variant}))});
     }
     function hostFor(t) {
-      const row = d.single(d.all(bound.list,'[id="' + t.row.id + '"]'));
+      const row = d.single(d.all(bound.list,'[id="' + t.rowId + '"]'));
       const live = row === t.row && d.rowInfo(row,bound);
-      if (!live || live.id !== t.id || live.time !== t.time || live.author !== t.author ||
-          (t.kind === 'message' && live.author !== bound.operator)) d.reject('Reviewed row, author or timestamp changed. Scan again.');
+      if (!live || live.id !== t.id || live.time !== t.time || live.author !== t.author || live.name !== t.name ||
+          (t.kind === 'message' && (live.author !== bound.operator || live.name !== filter.displayName))) d.reject('Reviewed row, author or timestamp changed. Scan again.');
       return live;
     }
     function chipFor(t,host) {
-      const chip = d.single(d.reactions(host).filter(c => c.emoji === t.emoji));
-      if (chip?.control !== t.control) d.reject('Reviewed reaction control changed or disappeared.');
+      const chip = d.single(d.reactions(host).filter(c => c.emoji === t.emoji && c.variant === t.variant));
+      if (!chip?.enabled || chip.control !== t.control) d.reject('Reviewed reaction control changed or disappeared.');
       return chip;
     }
     function click(el) {
@@ -165,11 +167,14 @@
           if (performance.now() - unselectedSince < 750) return;
         } else {
           if (layers.length && (layers.length !== 1 || layers[0] !== dialog)) d.reject('An unexpected Discord surface opened.');
-          const receipt = d.visible(document,'[role="status"],[role="alert"]').find(el =>
-            !previousReceipts.has(el) && !el.closest(d.rows) && /^message deleted[.!]?$/i.test(d.label(el)) && d.targetMarker(el,t,bound));
-          if (!receipt || layers.length || document.getElementById(t.row.id)) return;
+          const receipts = d.visible(document,d.feedback).filter(el => !previousReceipts.has(el) &&
+            /^message deleted[.!]?$/i.test(el.getAttribute('aria-label') || ''));
+          if (receipts.length > 1) d.reject('Discord displayed ambiguous deletion feedback.');
+          if (!receipts.length) return;
+          if (receipts[0].getAttribute('aria-details') !== t.rowId) d.reject('The deletion feedback does not identify the reviewed message.');
+          if (layers.length || !d.boundToRow(receipts[0],t,false)) return;
         }
-        proven.add(t.kind);
+        proven.add(t.capability);
         return settle(t,'Confirmed');
       }
       const host = hostFor(t);
@@ -189,30 +194,37 @@
         } else {
           opener = d.single(d.controls(host).filter(el => /^(More|More Options|More message actions)$/i.test(d.label(el))));
           if (!opener) return;
+          existingSurfaces = new Set(d.all(document,d.surfaces));
           click(opener);
           nextPhase('menu');
         }
       } else if (phase === 'menu') {
         if (!layers.length) return;
         menu = d.single(layers);
-        if (!menu?.matches('[role="menu"]') || !host.row.contains(opener) ||
-            !d.linkedMenu(menu,opener,t,bound)) d.reject('Discord did not bind the open menu to the reviewed row.');
-        const items = d.visible(menu,'[role="menuitem"]').filter(d.enabled);
+        if (!menu?.matches('[role="menu"]') || existingSurfaces.has(menu) ||
+            !d.linkedMenu(menu,opener,t)) d.reject('Discord did not bind the open menu to the reviewed row.');
+        const items = d.surfaceControls(menu,'[role="menuitem"]').filter(d.enabled);
         if (!d.single(items.filter(el => /^Edit Message$/i.test(d.label(el))))) {
           d.reject('Discord does not offer author editing on this exact message.');
         }
         const item = d.single(items.filter(el => /^Delete Message$/i.test(d.label(el))));
         if (!item) d.reject('This message has no unique Delete Message control.');
+        existingSurfaces = new Set(d.all(document,d.surfaces));
+        dialogId = item.getAttribute('aria-controls');
         dispatched = true; // A changed client might apply this choice without a dialog.
         click(item);
         nextPhase('dialog');
       } else if (phase === 'dialog') {
         if (!layers.length || (layers.length === 1 && layers[0] === menu)) return;
         dialog = d.single(layers);
-        if (!dialog?.matches('[role="dialog"],[aria-modal="true"]') || !d.targetMarker(dialog,t,bound) ||
-            !d.visible(dialog,'h1,h2,h3,[role="heading"]').some(el => /^Delete Message$/i.test(el.textContent.trim()))) d.reject('The confirmation does not independently identify this message. Check Discord before proceeding.');
-        const button = d.single(d.visible(dialog,'button,[role="button"]').filter(el => /^Delete$/i.test(d.label(el))));
-        previousReceipts = new Set(d.visible(document,'[role="status"],[role="alert"]'));
+        if (!dialog?.matches('[role="dialog"],[aria-modal="true"]') || existingSurfaces.has(dialog) ||
+            !d.boundToRow(dialog,t,true) || (dialogId !== null && (dialog.id !== dialogId || !d.uniqueId(dialog)))) {
+          d.reject('The confirmation does not independently identify this message. Check Discord before proceeding.');
+        }
+        const heading = d.single(d.surfaceControls(dialog,'h1,h2,h3,[role="heading"]'));
+        if (!heading || !/^Delete Message$/i.test(heading.textContent.trim())) d.reject('The confirmation has no unique Delete Message heading.');
+        const button = d.single(d.surfaceControls(dialog,'button,[role="button"]').filter(el => /^Delete$/i.test(d.label(el))));
+        previousReceipts = new Set(d.all(document,d.feedback));
         click(button);
         nextPhase('outcome');
       }
@@ -227,7 +239,7 @@
         if (performance.now() >= deadline) d.reject(phase === 'outcome' ? 'Discord did not confirm this exact action. The queue stopped.' : 'A required Discord control did not appear. The queue stopped.');
         timer = setTimeout(tick,150);
       } catch (error) {
-        proven.delete(queue[index].kind);
+        proven.delete(queue[index].capability);
         if (!dispatched) results.push({key:queue[index].key,outcome:'Failed'});
         end(error.message);
       }
@@ -240,7 +252,7 @@
           if (msg.typed !== 'DELETE' || msg.ack !== true || !Array.isArray(msg.keys)) d.reject('Confirmation is incomplete.');
           queue = plan.filter(t => msg.keys.includes(t.key));
           if (!queue.length || queue.length !== msg.keys.length ||
-              (queue.some(t => !proven.has(t.kind)) && (queue.length !== 1 || msg.trial !== true))) d.reject('First verify one selected target in a controlled conversation.');
+              (queue.some(t => !proven.has(t.capability)) && (queue.length !== 1 || msg.trial !== true))) d.reject('First verify one selected target in a controlled conversation.');
           for (const t of queue) {
             const host = hostFor(t);
             if (t.kind === 'reaction' && chipFor(t,host).pressed !== 'true') d.reject('Reaction selection changed.');

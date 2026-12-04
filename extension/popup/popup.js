@@ -7,15 +7,17 @@
   function filter() {
     const everything = $('all').checked, fromDate = $('from').value, toDate = $('to').value;
     const {from,to} = ReviewFilters.dateBounds({rangeMode:'date', fromDate, toDate});
-    return {everything, fromDate, toDate, from, to,
+    return {displayName:$('display-name').value, everything, fromDate, toDate, from, to,
       messages:$('messages').checked, reactions:$('reactions').checked, zone:Intl.DateTimeFormat().resolvedOptions().timeZone};
   }
   function refresh() {
     const f = filter();
-    const valid = (f.everything || f.from <= f.to) && (f.messages || f.reactions);
+    $('from').disabled = f.everything;
+    $('to').disabled = f.everything;
+    const valid = (!f.messages || f.displayName.trim()) && (f.everything || f.from <= f.to) && (f.messages || f.reactions);
     $('scan').disabled = pending || !valid;
     const choice = selected();
-    const needsTrial = choice.some(t => !proven.includes(t.kind));
+    const needsTrial = choice.some(t => !proven.includes(t.capability));
     $('trial-label').hidden = !needsTrial;
     $('start').disabled = state !== 'review' || !choice.length || !$('ack').checked || $('typed').value !== 'DELETE' ||
       (needsTrial && (choice.length !== 1 || !$('trial').checked));
@@ -32,6 +34,7 @@
     $('progress').hidden = true;
     const f = filter();
     $('status').textContent = !f.messages && !f.reactions ? 'Select at least one action.' :
+      f.messages && !f.displayName.trim() ? 'Enter the exact Display Name shown on your messages.' :
       !f.everything && !(f.from <= f.to) ? 'Enter valid From and To dates in order, or select everything currently loaded.' : 'Ready to scan.';
     refresh();
   }
@@ -60,8 +63,9 @@
         const input = document.createElement('input');
         input.type = 'checkbox';
         input.value = String(i);
-        input.checked = targets.length === 1 || proven.includes(t.kind);
-        label.append(input, ' ' + (t.kind === 'message' ? 'Delete message' : 'Remove ' + t.emojiName) + ' · ' +
+        input.checked = targets.length === 1 || proven.includes(t.capability);
+        const emoji = t.emoji?.startsWith('custom/') ? t.emojiName + ' (' + t.emoji + ')' : t.emojiName;
+        label.append(input, ' ' + (t.kind === 'message' ? 'Delete message' : 'Remove ' + t.variant + ' reaction ' + emoji) + ' · ' +
           t.name + ' (' + t.author + ') · ' + new Date(t.time).toLocaleString() + ' · message ' + t.id);
         return label;
       });

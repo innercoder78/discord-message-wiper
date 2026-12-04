@@ -73,20 +73,37 @@
       ...visible(header, 'a[href^="/users/"]'), ...(header.matches('a') ? [header] : [])]);
     const time = Date.parse(stamp.dateTime);
     if (!author || !Number.isFinite(time) || (s.peer && author !== s.peer && author !== s.operator)) return null;
-    return { row, id, author, time, name: header.textContent.trim() };
+    return { row, id, author, time, name: header.textContent };
+  }
+  function reactionIdentity(control) {
+    const img = single(visible(control, 'img'));
+    if (!img || control.hasAttribute('aria-labelledby')) return null;
+    const url = new URL(img.currentSrc || img.src, location.href);
+    const custom = url.origin === 'https://cdn.discordapp.com' && /^\/emojis\/(\d{15,22})\.(?:webp|png|gif)$/.exec(url.pathname);
+    const unicode = url.origin === location.origin && url.pathname.startsWith('/assets/') && /^\p{RGI_Emoji}$/v.test(img.alt);
+    if (!custom && !unicode) return null;
+
+    // Parse the chip's own accessible label. Emoji names can contain words
+    // such as "super"; neither those names nor the absence of a badge is a variant.
+    const name = img.alt;
+    const prefix = name + ', ';
+    const label = control.getAttribute('aria-label') || '';
+    if (!name || !label.startsWith(prefix)) return null;
+    const variant = /^(normal|super) reaction$/i.exec(label.slice(prefix.length))?.[1].toLowerCase();
+    if (!variant) return null;
+    return {emoji:custom ? 'custom/' + custom[1] : name, variant, name};
   }
   function reactions(host) {
     const found = [];
     for (const control of visible(host.row, 'button[aria-pressed],[role="button"][aria-pressed]')) {
-      if (!enabled(control) || control.closest(rows) !== host.row ||
-          !control.closest('[class*="reaction_"],[id="message-reactions-' + host.id + '"]') ||
-          control.closest('[id^="message-content-"],[class*="repliedMessage_"],blockquote,article')) continue;
-      const img = single(visible(control,'img'));
-      if (!img) continue;
-      const url = new URL(img.currentSrc || img.src, location.href);
-      const custom = url.origin === 'https://cdn.discordapp.com' && /^\/emojis\/(\d{15,22})\.(?:webp|png|gif)$/.exec(url.pathname);
-      const emoji = custom ? 'custom/' + custom[1] : /^\p{RGI_Emoji}$/v.test(img.alt) ? img.alt : null;
-      if (emoji) found.push({control, emoji, name: img.alt, pressed: control.getAttribute('aria-pressed')});
+      const group = control.closest('[class*="reaction_"],[id^="message-reactions-"]');
+      const strip = control.closest('[id^="message-reactions-"]');
+      if (!group || !host.row.contains(group) || control.closest(rows) !== host.row || control.closest(nested) ||
+          (strip && strip.id !== 'message-reactions-' + host.id)) continue;
+      const identity = reactionIdentity(control);
+      const pressed = control.getAttribute('aria-pressed');
+      if (!identity || !['true','false'].includes(pressed)) reject('Cannot identify the emoji, variant or selection of a loaded reaction.');
+      found.push({...identity, control, pressed, enabled:enabled(control)});
     }
     return found;
   }
@@ -94,23 +111,37 @@
     return visible(host.row, 'button[aria-label],[role="button"][aria-label]').filter(el =>
       enabled(el) && el.closest(rows) === host.row && !el.closest(nested));
   }
-  function linkedMenu(menu, opener, target, scope) {
-    if (target.row.contains(menu) || targetMarker(menu,target,scope)) return true;
-    if (opener.id && menu.getAttribute('aria-labelledby') === opener.id &&
-        document.querySelectorAll('[id="' + CSS.escape(opener.id) + '"]').length === 1) return true;
-    if (!menu.id || opener.getAttribute('aria-controls') !== menu.id) return false;
-    // Some clients reuse a global menu id for every row's opener.
-    const linked = visible(scope.list,'[aria-controls]').filter(el => el.getAttribute('aria-controls') === menu.id);
-    return single(linked) === opener;
+  const feedback = '[role="alert"],[role="status"]';
+  const content = nested + ',[contenteditable="true"],[class*="markup_"],[class*="embed_"],[class*="forwardedMessage_"]';
+  function uniqueId(el) {
+    return !!el.id && single(all(document, '#' + CSS.escape(el.id))) === el;
   }
-  function targetMarker(root, target, s) {
-    // Only message UI chrome can bind an action surface. A pasted user link or
-    // quoted reply inside a message body must never bind a confirmation.
-    const path = '/channels/' + s.guild + '/' + s.channel + '/' + target.id;
-    const markers = visible(root, '[id^="message-timestamp-"],a[href^="/channels/"]').filter(el => !el.closest(nested));
-    return markers.length > 0 && markers.every(el => el.tagName === 'A' ?
-      el.getAttribute('href') === path : el.id === 'message-timestamp-' + target.id);
+  function linkedMenu(menu, opener, target) {
+    if (menu.closest(content) || !controls(target).includes(opener)) return false;
+    const row = menu.closest(rows);
+    if (row && row !== target.row) return false;
+    const controlsId = opener.getAttribute('aria-controls');
+    const labelId = menu.getAttribute('aria-labelledby');
+    if (menu.id) {
+      if (!uniqueId(menu)) return false;
+      const owners = all(document, '[aria-controls~="' + CSS.escape(menu.id) + '"]');
+      if (owners.length && single(owners) !== opener) return false;
+    }
+    if (controlsId !== null && (!menu.id || controlsId !== menu.id)) return false;
+    if (labelId !== null && (!uniqueId(opener) || labelId !== opener.id)) return false;
+    if (menu.hasAttribute('aria-details') && !boundToRow(menu,target,true)) return false;
+    return controlsId !== null || labelId !== null;
+  }
+  function boundToRow(surface, target, present) {
+    // Only a relationship declared by the application surface itself is proof.
+    // User-authored links, excerpts and copied timestamp IDs are never evidence.
+    if (surface.closest(content + ',' + rows) || surface.getAttribute('aria-details') !== target.rowId) return false;
+    const matches = all(document, '#' + CSS.escape(target.rowId));
+    return present ? single(matches) === target.row : !target.row.isConnected && matches.length === 0;
+  }
+  function surfaceControls(surface, selector) {
+    return visible(surface, selector).filter(el => !el.closest(content + ',' + rows) && el.closest(surfaces) === surface);
   }
   globalThis.DiscordWiperDOM = Object.freeze({rows, surfaces, all, single, shown, enabled, visible, label, reject,
-    scope, sameScope, rowInfo, reactions, controls, linkedMenu, targetMarker});
+    scope, sameScope, rowInfo, reactions, controls, uniqueId, linkedMenu, boundToRow, surfaceControls, feedback});
 })();

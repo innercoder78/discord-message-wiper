@@ -33,6 +33,8 @@ def run():
             def local(route):
                 if route.request.url == url and route.request.is_navigation_request():
                     route.fulfill(body=html, content_type="text/html; charset=utf-8")
+                elif route.request.url == "https://discord.com/assets/emoji.svg":
+                    route.fulfill(body='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"/>', content_type="image/svg+xml")
                 else:
                     unexpected.append(route.request.url)
                     route.abort()
@@ -88,9 +90,21 @@ def run():
             wait_for("document.readyState==='complete'")
             evaluate("window.field = id => document.getElementById(id); true")
             assert evaluate("field('scan').disabled && !field('all').checked && field('from').checkVisibility() && field('to').checkVisibility()")
+            evaluate("""window.fill = (id, value) => {
+                field(id).value=value; field(id).dispatchEvent(new Event('input',{bubbles:true}));
+            }; fill('from','2026-11-09'); fill('to','2026-11-11'); field('all').click()""")
+            assert evaluate("field('from').disabled && field('to').disabled && field('scan').disabled && field('from').checkVisibility() && field('to').checkVisibility()")
+            evaluate("field('all').click()")
+            assert evaluate("!field('from').disabled && !field('to').disabled && field('from').value==='2026-11-09' && field('to').value==='2026-11-11'")
+            evaluate("fill('display-name','same name'); field('scan').click()")
+            wait_for("!field('plan').hidden")
+            assert evaluate("field('counts').textContent.startsWith('0 messages · 2 standalone reactions')")
+            evaluate("fill('display-name','Same name')")
+            assert evaluate("field('plan').hidden && field('start').disabled")
             evaluate("field('all').click(); field('scan').click()")
             wait_for("!field('plan').hidden")
             assert evaluate("field('counts').textContent.startsWith('1 message · 1 standalone reaction')"), evaluate("field('counts').textContent")
+            assert evaluate("field('targets').textContent.includes('Remove normal reaction 👍')")
             evaluate("""field('targets').querySelectorAll('input')[1].click();
                 field('trial').click(); field('ack').click(); field('typed').value='DELETE';
                 field('typed').dispatchEvent(new Event('input',{bubbles:true}));""")
