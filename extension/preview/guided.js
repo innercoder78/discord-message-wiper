@@ -318,6 +318,13 @@ const GuidedOffline = (() => {
       executing = false;
       clearConfirmation();
       showAuthors(null);
+      for (const id of ['review-lists', 'review-notice', 'outcomes', 'progress', 'counts', 'timing', 'percentage']) {
+        get(id).replaceChildren();
+      }
+      get('meter').value = 0;
+      get('meter').max = 1;
+      get('meter').removeAttribute('aria-valuetext');
+      outcomeText = metricText = timingText = undefined;
       setStep(1, heading ? 'settings-heading' : null);
       refreshScope();
       settingsError(message || live.unavailable);
@@ -442,6 +449,7 @@ const GuidedOffline = (() => {
         get('moderator').checked = false;
         leaveReview('', false);
       },
+      stop(reason) { run?.stop(reason); },
       refreshScope, review
     });
   }

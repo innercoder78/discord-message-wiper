@@ -3147,5 +3147,39 @@
     });
   }
 
+  for (const kind of ['one-to-one', 'group-dm', 'server-announcement']) {
+    await test(kind + ' rejects a reaction chip moved from a different retained message', () => {
+      f.reset(kind);
+      const source = f.addRow(f.first, f.peer);
+      const destination = f.addRow(f.second, f.peer);
+      destination.querySelector('[aria-label="Reactions"]').append(f.addReaction(source));
+      review();
+      equal(targets(), []);
+      run.finishEmpty();
+      clock.drain();
+      equal([run.state.mode, f.ledger, [...f.records.get(f.first).reactions]], ['complete', [], ['wave/normal']]);
+    });
+
+    await test(kind + ' refuses a confirmation control with conflicting target evidence', () => {
+      f.reset(kind);
+      stage('dialog');
+      const button = f.scene.querySelector('[aria-label="Confirm delete message"]');
+      button.dataset.message = f.second;
+      clock.drain();
+      states('stalled', 'blocked');
+      equal(f.ledger, [['more', f.first], ['menu', f.first]]);
+      equal(f.records.get(f.first).deleted, false);
+    });
+  }
+
+  await test('announcement excludes a row whose declared author conflicts with its profile', () => {
+    f.reset('server-announcement');
+    f.addRow(f.first).dataset.author = f.peer;
+    review();
+    equal(targets(), []);
+    run.finishEmpty();
+    equal([run.state.settled, f.ledger], [0, []]);
+  });
+
   return results;
 })()

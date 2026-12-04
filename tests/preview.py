@@ -32,7 +32,8 @@ def audit(package):
     assert set(manifest) == {"manifest_version", "name", "version", "description", "permissions",
                              "host_permissions", "icons", "action"}
     assert set(manifest["action"]) == {"default_title", "default_icon", "default_popup"}
-    assert manifest["permissions"] == ["activeTab", "scripting"] and manifest["version"] == "1.1"
+    assert manifest["manifest_version"] == 3 and manifest["version"] == "1.1"
+    assert manifest["permissions"] == [] and manifest["host_permissions"] == []
     assert manifest["action"]["default_popup"] == "popup/popup.html"
     assert {p.relative_to(package).as_posix() for p in package.rglob("*") if p.is_file()} == set(FILES)
     expected = {
@@ -86,7 +87,11 @@ def preview_checks(browser, origin, host_origin, root):
         requests = []
         ctx.on("page", lambda p: p.on("pageerror", lambda error: errors.append(str(error))))
 
+        host = ctx.new_page()
+        opening_host = True
+
         def route(request_route):
+            nonlocal opening_host
             req = request_route.request
             if req.url.startswith(origin + "/"):
                 name = urlsplit(req.url).path.lstrip("/")
@@ -94,7 +99,9 @@ def preview_checks(browser, origin, host_origin, root):
                         req.resource_type in {"document", "stylesheet", "script"}):
                     request_route.fulfill(path=package / name, content_type=mimetypes.guess_type(name)[0])
                     return
-            if req.url == host_origin + "/scene" and req.is_navigation_request():
+            if (req.url == host_origin + "/scene" and req.method == "GET" and
+                    req.is_navigation_request() and req.frame == host.main_frame and opening_host):
+                opening_host = False
                 request_route.fulfill(body='<button id="normal">Normal activity</button><output></output>',
                                       content_type="text/html")
                 return
@@ -105,7 +112,6 @@ def preview_checks(browser, origin, host_origin, root):
                 request_route.abort()
 
         ctx.route("**/*", route)
-        host = ctx.new_page()
         host.goto(host_origin + "/scene")
         host.evaluate("""() => {
             const button = document.querySelector('button');
@@ -239,6 +245,11 @@ def preview_checks(browser, origin, host_origin, root):
         record("pause, skip and stop retain the reviewed denominator")
 
         page.locator("#restart").click()
+        for selector in ("#review-lists", "#authors", "#outcomes", "#progress", "#counts"):
+            assert page.locator(selector).text_content() == ""
+        assert page.locator("#typed").input_value() == "" and page.locator("#confirm").is_disabled()
+        assert page.locator("#meter").get_attribute("aria-valuetext") is None
+        record("restart clears prior target identities, outcomes and consent from the document")
         review()
         consent()
         cdp.send("Emulation.setTimezoneOverride", {"timezoneId": "UTC"})

@@ -52,7 +52,7 @@ const ConversationEvidence = (() => {
   function onTarget(element, target) {
     return inConversation(element, target) && element.dataset.message === target.message &&
       element.dataset.account === target.operatorId &&
-      (target.conversationKind !== 'server-text' || element.dataset.author === target.author) &&
+      element.dataset.author === target.author &&
       (target.conversationKind !== 'forum-post' || element.dataset.operationScope === 'forum-reply') &&
       (!target.chatPaneId || (element.dataset.operationScope === 'voice-chat-message' &&
         element.dataset.chatPane === target.chatPaneId));
@@ -286,7 +286,7 @@ const ConversationEvidence = (() => {
         (target.matches?.('main') && node.matches(mainSlots))));
   }
 
-  const { boundary, dateBounds, filterError, filters } = ReviewFilters;
+  const { dateBounds, inDateRange, filterError, filters } = ReviewFilters;
 
   function rowExclusion(ctx, row) {
     const message = row?.dataset.message;
@@ -309,9 +309,12 @@ const ConversationEvidence = (() => {
   function rowEnvelope(ctx, row, filter, exclusion = rowExclusion(ctx, row)) {
     if (exclusion) return null;
     const timestamp = one(row, ':scope > time[aria-label="Sent"]')?.dateTime;
-    const time = timestamp && instant.test(timestamp) && Number.isFinite(boundary(timestamp.slice(0, 10), false))
-      ? Date.parse(timestamp) : NaN;
-    if (time < filter.from || time > filter.to) return null;
+    // Validate the written calendar date independently of the viewing time zone.
+    const day = timestamp?.slice(0, 10);
+    const midnight = Date.parse(day + 'T00:00:00Z');
+    const time = instant.test(timestamp) && Number.isFinite(midnight) &&
+      new Date(midnight).toISOString().slice(0, 10) === day ? Date.parse(timestamp) : NaN;
+    if (Number.isFinite(time) && !inDateRange(time, filter)) return null;
     return { message: row.dataset.message, time };
   }
 
@@ -322,7 +325,7 @@ const ConversationEvidence = (() => {
     const sender = one(row, ':scope > a[aria-label="Author"]');
     const author = profile(sender);
     const name = sender?.textContent;
-    if (!author || !name?.trim() || (ctx.kind === 'server-text' && (row.dataset.author !== author || !inConversation(row, ctx))) ||
+    if (!author || !name?.trim() || (ctx.server && (row.dataset.author !== author || !inConversation(row, ctx))) ||
         (ctx.kind === 'one-to-one' && author !== ctx.operatorId && author !== ctx.peerId) ||
         (ctx.kind === 'group-dm' && !ctx.membership.split(' ').includes(author))) return null;
     return { ...envelope, author, name };
@@ -346,7 +349,7 @@ const ConversationEvidence = (() => {
     if (matches.length !== 1 || button !== target.control || !enabled(button) || !target.emoji.trim() ||
         button.getAttribute('aria-label') !== target.emoji ||
         button.dataset.account !== target.operatorId ||
-        (target.conversationKind && !onTarget(button, target)) ||
+        !onTarget(button, target) ||
         button.getAttribute('aria-pressed') !== String(pressed)) return null;
     return button;
   }
@@ -389,7 +392,7 @@ const ConversationEvidence = (() => {
       if (!info) { exclude('Message link or author identity could not be verified.'); continue; }
       if (rowsFor(ctx, info.message).length !== 1) { exclude('Message identity is ambiguous in the loaded history.'); continue; }
       const base = { ...info, row, channel: ctx.channel, server: ctx.server, operatorId: ctx.operatorId,
-        ...((ctx.parent || ctx.chatPaneId || ctx.kind === 'server-text') && { conversationKind: ctx.kind }),
+        conversationKind: ctx.kind,
         ...(ctx.parent && { parent: ctx.parent }),
         ...(ctx.chatPaneId && { chatPaneId: ctx.chatPaneId }) };
       if (mayDelete(ctx, filter, info)) {
@@ -423,7 +426,7 @@ const ConversationEvidence = (() => {
     const info = row && readRow(ctx, row, filter);
     if (!info || ctx.channel !== target.channel || ctx.server !== target.server || ctx.parent !== target.parent ||
         ctx.chatPaneId !== target.chatPaneId ||
-        (target.conversationKind && ctx.kind !== target.conversationKind) || ctx.operatorId !== target.operatorId ||
+        ctx.kind !== target.conversationKind || ctx.operatorId !== target.operatorId ||
         (target.kind === 'message' && !mayDelete(ctx, filter, info)) ||
         info.author !== target.author || info.name !== target.name || info.time !== target.time) return null;
     return row;
@@ -458,11 +461,9 @@ const ConversationEvidence = (() => {
       node !== row && row.contains(record.target) && node.contains(control));
   }
 
-  function messageControl(ctx, scope, selector, action, target) {
+  function messageControl(scope, selector, action, target) {
     const button = one(scope, selector);
-    const scoped = Boolean(target.conversationKind);
-    if ((ctx.kind === 'server-announcement' || scoped) && button?.dataset.action !== action) return null;
-    return scoped && !onTarget(button, target) ? null : button;
+    return button?.dataset.action === action && onTarget(button, target) ? button : null;
   }
 
   function openSurfaces() {
@@ -482,8 +483,7 @@ const ConversationEvidence = (() => {
     if (open.length !== 1 || element.parentElement !== ctx.layer || !element.matches('[role="' + role + '"]') ||
         element.id !== expected || document.querySelectorAll('#' + CSS.escape(expected)).length !== 1 ||
         element.getAttribute('aria-label') !== title ||
-        (target.conversationKind &&
-          element.dataset.action !== (role === 'menu' ? 'message-actions' : 'confirm-delete')) ||
+        element.dataset.action !== (role === 'menu' ? 'message-actions' : 'confirm-delete') ||
         !onTarget(element, target)) return null;
     return element;
   }

@@ -459,7 +459,7 @@ const ConversationReview = (() => {
           perform(() => row.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })), 350);
           return;
         }
-        return openPopup(evidence.messageControl(ctx, row, moreActions, 'open-message-actions', target), 'menu');
+        return openPopup(evidence.messageControl(row, moreActions, 'open-message-actions', target), 'menu');
       }
 
       if (surfaceChanged) return stall(scopedPane ? 'Expected surface changed' : 'Expected surface was replaced');
@@ -472,13 +472,13 @@ const ConversationReview = (() => {
       }
       if (phase === 'menu') {
         if (!evidence.enabled(opener) ||
-            opener !== evidence.messageControl(ctx, row, moreActions, 'open-message-actions', target)) {
+            opener !== evidence.messageControl(row, moreActions, 'open-message-actions', target)) {
           return stall('Row opener changed');
         }
-        return openPopup(evidence.messageControl(ctx, surface,
+        return openPopup(evidence.messageControl(surface,
           ':scope > button[role="menuitem"][aria-label="Delete message"]', 'open-delete-dialog', target), 'dialog');
       }
-      return commit(evidence.messageControl(ctx, surface, ':scope > button[aria-label="Confirm delete message"]', 'confirm-delete', target));
+      return commit(evidence.messageControl(surface, ':scope > button[aria-label="Confirm delete message"]', 'confirm-delete', target));
     }
   }
 

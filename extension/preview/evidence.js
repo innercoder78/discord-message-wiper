@@ -63,7 +63,7 @@ const PreviewEvidence = (() => {
     const accounts = new Map();
     for (const { reaction, ...row } of rows) {
       const exclude = (action, reason) => exclusions.push({ row: row.message, action, reason });
-      if (row.time < selection.from || row.time > selection.to) {
+      if (!ReviewFilters.inDateRange(row.time, selection)) {
         exclude('Date filter', 'Original sent time is outside the selected date range.');
         continue;
       }

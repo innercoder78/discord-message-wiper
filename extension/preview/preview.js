@@ -22,7 +22,6 @@ const PreviewPage = (() => {
 
   function mount(panel) {
     let binding = PreviewEvidence.example('one-to-one');
-    let run;
     const clock = {
       now: () => performance.now(),
       setTimeout: (callback, delay) => window.setTimeout(callback, delay),
@@ -36,13 +35,12 @@ const PreviewPage = (() => {
         guide.reset(kind);
       },
       open(settings, changed, _clock, selectionCurrent) {
-        run = open(() => binding, settings, changed, selectionCurrent, clock);
-        return run;
+        return open(() => binding, settings, changed, selectionCurrent, clock);
       }
     });
     const lifetime = new AbortController();
     const options = { signal: lifetime.signal };
-    const invalidate = () => run?.stop('Navigation ended the reviewed scope.');
+    const invalidate = () => guide.stop('Navigation ended the reviewed scope.');
     window.navigation?.addEventListener('navigate', invalidate, options);
     window.addEventListener('hashchange', invalidate, options);
     window.addEventListener('popstate', invalidate, options);
@@ -51,7 +49,6 @@ const PreviewPage = (() => {
     window.addEventListener('pagehide', dispose, options);
     function dispose() {
       lifetime.abort();
-      run = null;
       binding = null;
     }
     panel.hidden = false;

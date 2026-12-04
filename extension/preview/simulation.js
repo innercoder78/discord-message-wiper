@@ -54,14 +54,16 @@ const PreviewSimulation = (() => {
     function advance() {
       const token = ++generation;
       timer = clock.setTimeout(() => {
-        if (mode !== 'running' || !valid(token)) return;
+        if (mode !== 'running' || generation !== token) return;
+        const attempt = ++generation;
+        if (!valid(attempt)) return;
         let result;
         try {
           result = execute(targets[index]);
         } catch {
           result = { outcome: 'failed', reason: 'The simulation could not compute a result.' };
         }
-        if (!valid(token)) return;
+        if (!valid(attempt)) return;
         if (!['confirmed', 'failed', 'unknown'].includes(result?.outcome)) {
           result = { outcome: 'unknown', reason: 'The simulation returned an indeterminate result.' };
         }
