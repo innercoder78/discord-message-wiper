@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from preview import preview_checks
 from live import live_checks
+from panel import panel_checks
 from diagnostics import diagnostic_checks
 
 ORIGIN = "https://dm-fixture.invalid"
@@ -462,7 +463,7 @@ def run():
         page.goto(ORIGIN + popup)
         assert page.get_by_label("From", exact=True).is_visible() and page.get_by_label("To", exact=True).is_visible()
         assert not page.get_by_label("Everything currently loaded").is_checked()
-        assert page.locator("#start").is_disabled() and page.locator("#scan").is_disabled()
+        assert page.locator("#start").count() == 0 and page.locator("#scan").is_disabled()
         print("PASS  popup opens with visible dates and no authorized action")
 
         # Use intercepted production-looking origins, with no real Discord session.
@@ -514,7 +515,7 @@ def run():
         page_host = urlsplit(page.url)._replace(path="", query="", fragment="").geturl()
         ctx.close()
         preview_count = preview_checks(browser, ORIGIN, page_host, ROOT)
-        live_count = live_checks(browser)
+        live_count = live_checks(browser) + panel_checks(browser)
         diagnostic_count = diagnostic_checks(browser)
         browser.close()
     for error in errors:

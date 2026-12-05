@@ -50,7 +50,7 @@ def audit(package):
             assert resource.is_relative_to(package) and resource.is_file()
             if tag == "script":
                 scripts.add(resource)
-    scripts.update(package / "live" / name for name in ("dom.js", "session.js", "diagnostics.js"))
+    scripts.update(package / "live" / name for name in ("dom.js", "session.js", "panel.js", "diagnostics.js"))
     assert scripts == set(package.rglob("*.js"))
     forbidden = re.compile(r"\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|"
                            r"sendBeacon|localStorage|sessionStorage|indexedDB|cookie|caches|postMessage|"
@@ -58,8 +58,7 @@ def audit(package):
                            r"contentWindow|eval|Function|Worker|importScripts|import|require)\s*\b|"
                            r"\.(?:opener|parent)\s*\.|createElement\(['\"](?:script|iframe|a|img)['\"]")
     for script in scripts:
-        code = re.sub(r"\bport\??\.postMessage\(", "(", script.read_text())
-        assert not forbidden.search(code), script.name
+        assert not forbidden.search(script.read_text()), script.name
     diagnostic = (package / "live/diagnostics.js").read_text()
     assert not re.search(r"\b(?:dispatchEvent|MouseEvent|PointerEvent|scrollIntoView|click|focus|setAttribute|"
                          r"removeAttribute|MutationObserver|chrome|browser)\s*[(.]", diagnostic)
@@ -84,7 +83,7 @@ def preview_checks(browser, origin, host_origin, root):
         package = Path(temp) / "unpacked"
         build(package)
         audit(package)
-        assert len(FILES) == 14
+        assert len(FILES) == 15
         assert (package / "LICENSE").read_bytes() == (root / "LICENSE").read_bytes()
         record("package contains the complete, unchanged MIT license")
         record("allowlisted package, manifest entry points and complete local resource graph")
@@ -142,7 +141,7 @@ def preview_checks(browser, origin, host_origin, root):
         }""")
         popup = ctx.new_page()
         popup.goto(origin + "/popup/popup.html")
-        assert popup.locator("#scan").is_disabled() and popup.locator("#start").is_disabled()
+        assert popup.locator("#scan").is_disabled() and popup.locator("#start").count() == 0
         assert popup.get_by_role("link").count() == 0
         page = ctx.new_page()
         page.goto(origin + "/tests/preview/index.html")

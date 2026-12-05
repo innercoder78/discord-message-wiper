@@ -1,25 +1,23 @@
 (() => {
   'use strict';
-  if (globalThis.discordWiperListening) return;
-  globalThis.discordWiperListening = true;
+  if (globalThis.createDiscordWiperSession) return;
   const d = globalThis.DiscordWiperDOM;
-  // Keep unresolved actions for this tab document, even when its popup reconnects.
+  // Keep unresolved actions for this tab document, across in-page reviews.
   const unresolved = new Map();
   let attemptId = 0;
   let active, lastFailure;
   globalThis.discordWiperLastFailure = () => lastFailure;
   globalThis.discordWiperActionInProgress = () => active?.isActing() === true;
-  chrome.runtime.onConnect.addListener(port => {
-    if (port.name !== 'discord-wiper' || port.sender?.id !== chrome.runtime.id ||
-        port.sender.url !== chrome.runtime.getURL('popup/popup.html')) return;
-    active?.close();
+  // Called only inside the extension's isolated world. The page has no message or event command bridge.
+  globalThis.createDiscordWiperSession = (render, unmount) => {
+    if (active) return null;
     const signal = new AbortController();
     let bound, filter, plan = [], queue = [], index = 0, revision = 0;
     let state = 'settings', phase, timer, deadline, remaining, opener, menu, dialog, outstanding;
     let results = [], existingSurfaces, previousReceipts, unselectedSince, dialogId;
     // One bounded record per target. Only fixed vocabulary, counts and booleans
     // enter the retained report. Never keep elements, target keys or exceptions.
-    let evidence;
+    let evidence, contextTarget;
     function retainFailure(reason) {
       if (!evidence) return;
       lastFailure = {...evidence, phase, reason, outcome:outstanding ? 'Unknown' : 'Failed'};
@@ -31,7 +29,7 @@
       if (signal.signal.aborted) return;
       const path = location.pathname;
       const pending = [...unresolved.values()].filter(t => path === t.path || path.startsWith(t.path + '/'));
-      port.postMessage({...message, unresolved:pending.map(({attempt,key,rowId}) => ({attempt,key,rowId}))});
+      render({...message, unresolved:pending.map(({attempt,key,rowId}) => ({attempt,key,rowId}))});
     }
     function update(note) {
       post({state, note, revision, index, total: queue.length, results: [...results],
@@ -60,13 +58,13 @@
     function close() {
       if (signal.signal.aborted) return;
       clearTimeout(timer);
-      if (outstanding) retainFailure('Popup disconnected during an outstanding action.');
+      if (outstanding) retainFailure('Review closed during an outstanding action.');
       markUnknown();
       state = 'ended';
       observer.disconnect();
       signal.abort();
       if (active?.close === close) active = null;
-      port.disconnect();
+      unmount();
     }
     active = {close, isActing: () => ['running','paused'].includes(state)};
     const observer = new MutationObserver(records => {
@@ -92,7 +90,6 @@
     window.addEventListener('popstate', navigation, {signal:signal.signal});
     window.addEventListener('pagehide', close, {signal:signal.signal});
     document.addEventListener('visibilitychange', navigation, {signal:signal.signal});
-    port.onDisconnect.addListener(close);
 
     function checkScope() {
       if (!bound || !d.sameScope(bound, d.scope(filter.kind))) d.reject('Conversation, account or access changed. Scan again.');
@@ -182,7 +179,7 @@
     }
     function ready() {
       evidence = {kind:queue[index].kind, clicks:{}};
-      opener = menu = dialog = null;
+      contextTarget = opener = menu = dialog = null;
       unselectedSince = null;
       nextPhase('ready');
       timer = setTimeout(tick,1000);
@@ -234,14 +231,10 @@
           evidence.beforeReveal = before.counts;
           if (before.counts.owned > 1) d.reject('The reviewed row has competing More controls.');
           if (!before.opener) {
-            // dispatchEvent cannot set CSS :hover. Use Discord's own focusable
-            // message wrapper (or row), then allow a real pointer hover.
-            const focusTarget = [host.wrapper,host.row].find(el => el?.hasAttribute('tabindex') && d.enabled(el) && !el.closest('[hidden],[aria-hidden="true"]'));
+            const focusTarget = [host.wrapper,host.row].find(el => el?.hasAttribute('tabindex') && d.clickability(el) === 'available');
             evidence.focusTarget = !focusTarget ? 'none' : focusTarget === host.row ? 'row' : 'wrapper';
             focusTarget?.focus({preventScroll:true});
             evidence.focusLanded = !!focusTarget && document.activeElement === focusTarget;
-            deadline = performance.now() + 15000;
-            update('If the toolbar stays hidden, hover over the reviewed message without clicking. Keep this popup open.');
           }
         }
       } else if (phase === 'controls') {
@@ -254,16 +247,33 @@
           evidence.controls = inspected.counts;
           if (inspected.counts.owned > 1) d.reject('The reviewed row has competing More controls.');
           opener = inspected.opener;
-          if (!opener) return;
           existingSurfaces = new Set(d.all(document,d.surfaces));
-          click(opener);
+          if (opener) {
+            click(opener);
+          } else {
+            // Hover-only toolbar. Request the app's context menu once on the reviewed
+            // wrapper. Never interact with the hidden control or change its styling.
+            if (inspected.counts.hidden !== 1 || !inspected.control ||
+                inspected.control.closest('[hidden],[aria-hidden="true"],:disabled,[aria-disabled="true"],[inert]')) return;
+            contextTarget = host.wrapper || host.row;
+            evidence.contextTarget = d.clickability(contextTarget);
+            if (evidence.contextTarget !== 'available') d.reject('The reviewed message is unavailable for its context menu.');
+            const rect = contextTarget.getBoundingClientRect();
+            const clientX = rect.left + rect.width / 2, clientY = rect.top + rect.height / 2;
+            const hit = document.elementFromPoint(clientX, clientY);
+            if (!hit || !contextTarget.contains(hit) || hit.closest(d.rows) !== host.row ||
+                hit.closest('a,button,input,select,textarea,[role="button"],[role="link"],[contenteditable="true"],' + d.surfaces)) {
+              d.reject('The context-menu point is on another control.');
+            }
+            contextTarget.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, cancelable:true, view:window, button:2, clientX, clientY}));
+          }
           nextPhase('menu');
         }
       } else if (phase === 'menu') {
         if (!layers.length) return;
         menu = d.single(layers);
         evidence.menu = {menuRole:!!menu?.matches('[role="menu"]'), fresh:!!menu && !existingSurfaces.has(menu)};
-        if (evidence.menu.menuRole) Object.assign(evidence.menu,d.menuEvidence(menu,opener,t));
+        if (evidence.menu.menuRole) Object.assign(evidence.menu,d.menuEvidence(menu,contextTarget || opener,t,!!contextTarget));
         if (!evidence.menu.fresh || !evidence.menu.linked) d.reject('Discord did not bind the open menu to the reviewed row.');
         const items = d.surfaceControls(menu,'[role="menuitem"]').filter(d.enabled);
         const edits = items.filter(el => /^Edit Message$/i.test(d.label(el)));
@@ -311,13 +321,14 @@
       const current = index;
       try {
         checkScope();
+        if (!document.hasFocus()) d.reject('The Discord tab lost focus. Review the conversation again.');
         step(queue[index]);
         if (state !== 'running' || index !== current) return;
         if (performance.now() >= deadline) {
           if (phase === 'controls' && evidence.controls) {
             const {owned, hidden, disabled, obstructed} = evidence.controls;
             if (!owned) d.reject('No More control matched the reviewed row and its action toolbar.');
-            if (hidden) d.reject('The reviewed message’s More control stayed hidden after waiting for focus or hover.');
+            if (hidden) d.reject('The reviewed message’s More control is hidden and cannot be safely activated.');
             if (disabled) d.reject('The reviewed message’s More control is disabled.');
             if (obstructed) d.reject('The reviewed message’s More control is covered or outside the viewport.');
           }
@@ -347,7 +358,7 @@
       unresolved.delete(rowId);
       expire('Manual reconciliation recorded. Scan again to review any new action.');
     }
-    port.onMessage.addListener(msg => {
+    function command(msg) {
       if (signal.signal.aborted) return;
       try {
         if (msg.cmd === 'scan' && !['running','paused'].includes(state)) return scan(msg.filter);
@@ -387,6 +398,7 @@
           end('Stopped. Remaining targets were left untouched.');
         }
       } catch (error) { expire(safeReason(error)); }
-    });
-  });
+    }
+    return {command, close};
+  };
 })();

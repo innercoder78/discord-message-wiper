@@ -9,7 +9,8 @@ from time import monotonic
 from playwright.sync_api import sync_playwright
 
 from diagnostics import SECRETS
-from live import ACCOUNT, PEER, account_strip_markup, hidden_toolbar, masked_account_markup, scene_markup, wire_delete
+from panel import Panel
+from live import ACCOUNT, PEER, account_strip_markup, masked_account_markup, scene_markup, wire_delete
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.package import build
@@ -20,11 +21,15 @@ def run():
         package = Path(tmp) / "unpacked"
         build(package)
         with pw.chromium.launch_persistent_context(
-            Path(tmp) / "profile", executable_path=os.getenv("CHROMIUM"), channel="chromium",
+            Path(tmp) / "profile", executable_path=os.getenv("CHROMIUM"), channel="chromium", headless=not bool(os.getenv("DISPLAY")),
             ignore_default_args=["--disable-extensions"], args=["--enable-unsafe-extension-debugging"],
         ) as ctx:
             ctx.set_offline(True)
             page = ctx.pages[0]
+            ui = Panel(page)
+            # Playwright normally emulates an always-focused document. Let Chrome
+            # transfer focus to and from the actual extension action popup.
+            ui.cdp.send("Emulation.setFocusEmulationEnabled", {"enabled": False})
             browser = ctx.browser.new_browser_cdp_session()
             ext = browser.send("Extensions.loadUnpacked", {"path": str(package)})["id"]
             path, html = scene_markup(False)
@@ -51,8 +56,7 @@ def run():
             chip = page.locator("[aria-pressed]").last
             chip.evaluate("e=>{ window.clicks=0; e.onclick=()=>{window.clicks++} }")
             [tab] = browser.send("Target.getTargets", {"filter": [{"type": "tab"}]})["targetInfos"]
-            def close_popup(target):
-                browser.send("Target.closeTarget", {"targetId": target})
+            def wait_closed(target):
                 limit = monotonic() + 5
                 while monotonic() < limit:
                     if all(t["targetId"] != target for t in browser.send("Target.getTargets")["targetInfos"]):
@@ -130,7 +134,6 @@ def run():
                         const controls = [...document.querySelectorAll('select, input:not([type=checkbox]), button, progress')]
                             .filter(e => e.checkVisibility());
                         const from = rect(field('from')), to = rect(field('to'));
-                        const commands = [...document.querySelectorAll('.commands button')].filter(e => e.checkVisibility()).map(rect);
                         const last = document.querySelector(selector);
                         last.scrollIntoView({block: 'center'});
                         const reachable = rect(last).top >= 0 && rect(last).bottom <= innerHeight;
@@ -143,7 +146,6 @@ def run():
                             titleLines: title.getClientRects().length,
                             datesAligned: from.top === to.top && from.right < to.left && from.width === to.width && from.width >= 150,
                             controlHeights: controls.filter(e => !e.matches('progress')).every(e => rect(e).height >= 40),
-                            commandsAligned: commands.every(r => r.top === commands[0].top && r.width === commands[0].width),
                             reachable,
                             background: getComputedStyle(root).backgroundColor
                         };
@@ -151,7 +153,7 @@ def run():
                     assert layout["width"] == 480, layout
                     assert layout["height"] >= 400 and layout["titleLines"] == 1, layout
                     assert layout["fits"] and layout["datesAligned"] and layout["controlHeights"], layout
-                    assert layout["commandsAligned"] and layout["reachable"], layout
+                    assert layout["reachable"], layout
                     backgrounds.append(layout["background"])
                 assert backgrounds[0] != backgrounds[1], backgrounds
 
@@ -178,7 +180,7 @@ def run():
             before_debug = page.evaluate("document.body.outerHTML")
             evaluate("field('debug-mode').click()")
             assert evaluate("""!field('diagnostics').hidden && field('operation').hidden &&
-                field('scan').disabled && field('start').disabled && field('export-diagnostics').disabled""")
+                field('scan').disabled && !field('start') && field('export-diagnostics').disabled""")
             evaluate("field('run-diagnostics').click()")
             wait_for("!field('export-diagnostics').disabled")
             assert evaluate("field('status').textContent.includes('Diagnostics complete')")
@@ -215,136 +217,97 @@ def run():
             assert evaluate("field('from').disabled && field('to').disabled && field('scan').disabled && field('from').checkVisibility() && field('to').checkVisibility()")
             evaluate("field('all').click()")
             assert evaluate("!field('from').disabled && !field('to').disabled && field('from').value==='2026-11-09' && field('to').value==='2026-11-11'")
-            evaluate("fill('display-name','same name'); field('scan').click()")
-            wait_for("field('status').textContent.includes('Conversation type mismatch')")
-            assert evaluate("field('plan').hidden && field('start').disabled")
-            evaluate("fill('kind','server-text'); field('scan').click()")
-            wait_for("!field('plan').hidden")
-            assert evaluate("field('counts').textContent.startsWith('0 messages · 2 standalone reactions')")
-            evaluate("fill('display-name','Same name')")
-            assert evaluate("field('plan').hidden && field('start').disabled")
-            evaluate("field('all').click(); field('scan').click()")
-            wait_for("!field('plan').hidden")
-            assert evaluate("field('counts').textContent.startsWith('1 message · 1 standalone reaction')"), evaluate("field('counts').textContent")
-            assert evaluate("field('targets').textContent.includes('Remove normal reaction 👍')")
-            check_layout("#start")
-            evaluate("field('ack').click(); fill('typed','DELETE'); field('debug-mode').click()")
-            assert evaluate("field('plan').hidden && !field('ack').checked && field('typed').value === '' && field('start').disabled")
-            evaluate("field('debug-mode').click(); field('scan').click()")
-            wait_for("!field('plan').hidden")
-
-            def start_reaction():
-                evaluate("""field('targets').querySelectorAll('input')[1].click();
-                    field('trial').click(); fill('typed','DELETE');""")
-                assert evaluate("field('start').disabled")
-                evaluate("field('ack').click(); fill('typed','delete')")
-                assert evaluate("field('start').disabled")
-                evaluate("fill('typed','DELETE')")
-                assert evaluate("!field('start').disabled")
-                evaluate("field('start').click()")
-
-            start_reaction()
-            page.wait_for_function("window.clicks===1")
-            close_popup(popup)
-            popup, session = open_popup()
-            wait_for("document.readyState==='complete'")
-            bind_fields()
-            evaluate("fill('kind','server-text'); fill('display-name','Same name'); field('all').click(); field('scan').click()")
-            wait_for("!field('plan').hidden && !field('reconciliation').hidden")
-            assert evaluate("field('counts').textContent.startsWith('1 message · 0 standalone reactions')")
-            assert evaluate("field('unknown-actions').querySelector('button').disabled")
-            check_layout("#unknown-actions button")
-            assert page.evaluate("window.clicks") == 1
-            evaluate("field('unknown-actions').querySelector('input').click(); field('unknown-actions').querySelector('button').click()")
-            wait_for("field('reconciliation').hidden && field('plan').hidden")
-            assert page.evaluate("window.clicks") == 1
-            chip.evaluate("e=>e.onclick=()=>{window.clicks++;e.setAttribute('aria-pressed','false')}")
-            evaluate("field('scan').click()")
-            wait_for("!field('plan').hidden")
-            start_reaction()
-            wait_for("!field('progress').hidden && !field('pause').disabled")
-            evaluate("field('pause').click()")
-            wait_for("!field('resume').disabled")
-            assert evaluate("field('debug-mode').disabled && !field('debug-mode').checked")
-            evaluate("field('debug-mode').click()")
-            assert evaluate("field('diagnostics').hidden")
-            assert evaluate("field('meter').value === 0 && field('meter').max === 1")
-            check_layout("#stop")
-            evaluate("field('resume').click()")
-            wait_for("field('outcomes').textContent.includes('Confirmed')")
-            assert evaluate("field('meter').value === 1 && field('done').textContent.startsWith('1 of 1 settled')")
-            check_layout("#outcomes li:last-child")
-            assert chip.get_attribute("aria-pressed") == "false" and page.evaluate("window.clicks") == 2
-            close_popup(popup)
-            path, html = scene_markup(True)
-            url = "https://discord.com" + path
-            page.goto(url)
-            page.locator("aside").evaluate("(el,html)=>el.outerHTML=html", masked_account_markup())
-            popup, session = open_popup()
-            wait_for("document.readyState==='complete'")
-            bind_fields()
-            evaluate("fill('display-name','Same name'); field('all').click(); field('scan').click()")
-            wait_for("!field('plan').hidden")
-            assert evaluate("field('scope').textContent.startsWith('One-on-one DM') && field('counts').textContent.startsWith('1 message')")
-            evaluate("fill('kind','server-text')")
-            assert evaluate("field('plan').hidden && field('start').disabled")
-            def start_message():
+            def launch(kind, dates=False, reactions=False):
+                assert evaluate("document.hasFocus()") and not page.evaluate("document.hasFocus()")
+                evaluate("fill('kind'," + json.dumps(kind) + "); fill('display-name','Same name')")
+                if dates:
+                    evaluate("fill('from','2026-11-10'); fill('to','2026-11-10')")
+                elif not evaluate("field('all').checked"):
+                    evaluate("field('all').click()")
+                if reactions:
+                    evaluate("field('messages').click()")
+                else:
+                    evaluate("field('reactions').click()")
                 evaluate("field('scan').click()")
-                wait_for("!field('plan').hidden")
-                evaluate("""field('targets').querySelector('input').click(); field('trial').click();
-                    field('ack').click(); fill('typed','DELETE'); field('start').click()""")
+                wait_closed(popup)
+                page.wait_for_function("document.hasFocus()")
 
-            evaluate("fill('kind','one-to-one')")
-            hidden_toolbar(page, "hover")
-            wire_delete(page, "unlinked")
-            page.evaluate("""window.actionLog = [];
-                document.addEventListener('click', e => actionLog.push(e.target.getAttribute('aria-label') || e.target.textContent))""")
-            start_message()
-            wait_for("field('status').textContent.includes('hover over')")
-            page.locator("ol > li").last.hover()
-            page.wait_for_timeout(350)
-            assert page.evaluate("actionLog.length") == 0
-            groups = page.locator("ol > li .buttons_fixture")
-            assert groups.evaluate_all("els => els.map(el => getComputedStyle(el).opacity)") == ["0", "1"]
-            page.locator("ol > li").first.hover()
-            wait_for("field('outcomes').textContent.includes('Failed')")
-            assert page.evaluate("actionLog") == ["More"]
-            close_popup(popup)
-            page.locator('[role=menu]').evaluate("el => el.remove()")
-            popup, session = open_popup()
-            wait_for("document.readyState==='complete'")
-            bind_fields()
-            evaluate("field('debug-mode').click(); field('run-diagnostics').click()")
-            wait_for("!field('export-diagnostics').disabled")
-            report_file.unlink()
-            evaluate("field('export-diagnostics').click()")
-            deadline = monotonic() + 8
-            while monotonic() < deadline and not report_file.exists():
-                page.wait_for_timeout(50)
-            report_text = report_file.read_text(encoding="utf-8")
-            assert not any(secret in report_text for secret in SECRETS + ("Same name",))
-            trace = json.loads(report_text)["lastExecutionFailure"]
-            assert trace["beforeReveal"]["hidden"] == 1 and trace["controls"]["available"] == 1
-            assert trace["phase"] == "menu" and trace["menu"]["fresh"], trace
-            assert trace["menu"]["controlsLink"] == trace["menu"]["labelLink"] == "absent"
-            assert trace["outcome"] == "Failed" and page.evaluate("actionLog") == ["More"]
-            print("PASS  installed pointer hover on reviewed row and sanitized failed menu evidence after popup reopen")
+            def reopen():
+                nonlocal popup, session
+                popup, session = open_popup()
+                wait_for("document.readyState==='complete'")
+                bind_fields()
 
-            # Fresh view, same focusable wrapper, now supported by :focus-within.
-            close_popup(popup)
-            page.goto(url)
-            popup, session = open_popup()
-            wait_for("document.readyState==='complete'")
-            bind_fields()
-            hidden_toolbar(page, "focus-within")
-            wire_delete(page, "receipt")
-            evaluate("fill('display-name','Same name'); field('all').click()")
-            start_message()
-            wait_for("field('outcomes').textContent.includes('Confirmed')")
-            assert page.locator("ol > li").count() == 1
-            print("PASS  installed native message focus, confirmation and target-specific fixture receipt")
+            launch("one-to-one")
+            ui.wait("Conversation type mismatch")
+            ui.click("Close review")
+            reopen()
+            launch("server-text", dates=True, reactions=True)
+            ui.wait("standalone reactions")
+            # Exact test target belongs to the peer message. Both fixture chips
+            # are selected, so use the temporary single-target choice in review.
+            peer = ui.evaluate("function(){return [...this.querySelectorAll('#targets label')].at(-1).textContent.trim()}")
+            ui.click(peer)
+            ui.confirm()
+            page.wait_for_function("window.clicks===1")
+            ui.click("Close review")
+            reopen()
+            launch("server-text", reactions=True)
+            ui.wait("Resolve unknown actions")
+            check = ui.evaluate("""function(){return [...this.querySelectorAll('label')]
+                .find(l=>l.textContent.includes('I checked and resolved')).textContent.trim()}""")
+            ui.click(check)
+            ui.click("Record manual reconciliation")
+            ui.wait("Manual reconciliation recorded")
+            ui.click("Scan again")
+            chip.evaluate("e=>e.onclick=()=>{window.clicks++;e.setAttribute('aria-pressed','false')}")
+            ui.click(peer)
+            ui.confirm()
+            ui.click("Pause")
+            ui.wait("Paused.")
+            ui.click("Resume")
+            ui.wait("Confirmed")
+            assert chip.get_attribute("aria-pressed") == "false" and page.evaluate("window.clicks") == 2
+            ui.click("Close review")
+            print("PASS  installed panel closure, unknown-action lock, reconciliation and confirmed reaction")
+
+            for dm, mode in ((True, "unlinked"), (True, "receipt"), (False, "receipt")):
+                path, html = scene_markup(dm, "hover")
+                url = "https://discord.com" + path
+                page.goto(url)
+                page.locator("aside").evaluate("(el,html)=>el.outerHTML=html", masked_account_markup())
+                wire_delete(page, mode, context_menu=True)
+                page.evaluate("""window.actions=[];window.contexts=[];
+                    document.addEventListener('contextmenu',e=>contexts.push(e.target.closest('li')?.id));
+                    document.addEventListener('click',e=>{
+                        if (e.target.closest('li,[role=menu],[role=dialog]')) actions.push(e.target.textContent);
+                    })""")
+                reopen()
+                launch("one-to-one" if dm else "server-text", dates=not dm)
+                ui.wait("1 message ·")
+                ui.confirm()
+                ui.wait("Failed" if mode == "unlinked" else "Confirmed")
+                assert page.evaluate("contexts.length") == 1
+                assert page.evaluate("actions") == ([] if mode == "unlinked" else ["Delete Message","Delete"])
+                ui.click("Close review")
+                if mode == "unlinked":
+                    reopen()
+                    evaluate("field('debug-mode').click(); field('run-diagnostics').click()")
+                    wait_for("!field('export-diagnostics').disabled")
+                    report_file.unlink()
+                    evaluate("field('export-diagnostics').click()")
+                    deadline = monotonic() + 8
+                    while not report_file.exists() and monotonic() < deadline:
+                        page.wait_for_timeout(50)
+                    report_text = report_file.read_text(encoding="utf-8")
+                    assert not any(s in report_text for s in SECRETS + ("Same name",))
+                    trace = json.loads(report_text)["lastExecutionFailure"]
+                    assert trace["phase"] == "menu" and trace["controls"]["hidden"] == 1
+                    assert trace["contextTarget"] == "available" and trace["menu"]["linked"] is False
+                    browser.send("Target.closeTarget", {"targetId":popup})
+                    wait_closed(popup)
             assert not unexpected, unexpected
-            print("PASS  installed 480 CSS px toolbar popup in both themes, DM and server fixture scans, type mismatch, date controls, confirmation, progress, closure, manual reconciliation and confirmed fixture reaction")
+            print("PASS  installed popup focus handoff, automatic hidden-toolbar DM and server actions, and redacted failure export")
 
 
 if __name__ == "__main__":
