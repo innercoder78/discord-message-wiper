@@ -10,7 +10,7 @@ FILES = (
     "icons/icon16.png", "icons/icon32.png", "icons/icon48.png", "icons/icon128.png",
     "icons/icon1024-transparent.png",
     "popup/popup.html", "popup/popup.css", "popup/popup.js",
-    "live/filters.js", "live/dom.js", "live/session.js", "live/panel.js", "live/diagnostics.js",
+    "live/filters.js", "live/dom.js", "live/trace.js", "live/session.js", "live/panel.js", "live/diagnostics.js",
 )
 
 

@@ -72,11 +72,11 @@ def panel_checks(browser):
         page = ctx.new_page()
         ctx.route("**/*", lambda r: r.fulfill(body=html, content_type="text/html") if r.request.is_navigation_request() else r.abort())
         for dm in (True, False):
-            path, html = scene_markup(dm, "hover")
+            path, html = scene_markup(dm, "mouseover")
             page.goto("https://discord.com" + path)
-            wire_delete(page, "receipt", context_menu=True)
+            wire_delete(page, "receipt")
             page.evaluate("""window.clicks=[]; document.addEventListener('click',e=>{
-                if(e.target.closest('li,[role=menu],[role=dialog]')) clicks.push(e.target.textContent)
+                if(e.target.closest('li,[role=menu],[role=dialog]')) clicks.push(e.target.getAttribute('aria-label') || e.target.textContent)
             });""")
             ui = Panel(page)
             frame = ui.cdp.send("Page.getFrameTree")["frameTree"]["frame"]["id"]
@@ -87,10 +87,10 @@ def panel_checks(browser):
                 assert "exceptionDetails" not in result, result
                 return result["result"].get("value")
 
-            for script in ("filters","dom","session","panel"):
+            for script in ("filters","dom","trace","session","panel"):
                 isolated((ROOT / "extension/live" / (script + ".js")).read_text())
             settings = dict(kind="one-to-one" if dm else "server-text",everything=dm,messages=True,reactions=False,
-                            displayName="Same name",zone="UTC",fromDate="2026-11-10",toDate="2026-11-10",
+                            recordExecution=True,displayName="Same name",zone="UTC",fromDate="2026-11-10",toDate="2026-11-10",
                             **{"from":1794268800000,"to":1794355199999})
             launch = "launchDiscordWiper(" + json.dumps(settings) + ",location.href)"
             assert isolated(launch) == "opened"
@@ -100,6 +100,9 @@ def panel_checks(browser):
             ui.evaluate("""function(){const b=[...this.querySelectorAll('button')].find(b=>b.textContent==='Act on reviewed targets');
                 b.disabled=false; b.click();}""")
             assert "1 message ·" in ui.text() and not page.evaluate("clicks.length")
+            # The reviewed toolbar occupies the panel's default corner while running.
+            page.locator('ol > li').first.locator('[aria-label=More]').evaluate(
+                "el=>{el.style.cssText='position:fixed;bottom:50px;right:50px;width:24px;height:24px'}")
             ui.confirm()
             ui.click('Pause')
             page.wait_for_timeout(1250)
@@ -107,8 +110,11 @@ def panel_checks(browser):
             ui.click('Resume')
             ui.wait('Confirmed')
             assert 'Confirmed' in ui.text(), ui.text()
-            assert page.evaluate("clicks") == ['Delete Message','Delete']
+            assert page.evaluate("clicks") == ['More','Delete Message','Delete']
             assert page.locator('ol > li').count() == 1
+            events = isolated("discordWiperExecutionReport().events")
+            assert any(e['type'] == 'panel covers point' and e['panelHit'] for e in events)
+            assert any(e['type'] == 'panel reposition checked' and not e['panelHit'] for e in events)
             # A new scan in this proven scope automatically includes all remaining
             # qualifying rows. The duplicate name on the peer still cannot authorize a deletion.
             new_ids = [str(int(OWN) + i) for i in (10, 11, 12)]
@@ -124,7 +130,7 @@ def panel_checks(browser):
                 }
             }""",[new_ids, ACCOUNT])
             for mid in new_ids:
-                wire_delete(page, "receipt", message=mid, context_menu=True)
+                wire_delete(page, "receipt", message=mid)
             ui.click("Scan again")
             expected = 3 if dm else 2
             assert ui.evaluate("""function(){return [this.querySelectorAll('#targets p').length,
@@ -141,10 +147,10 @@ def panel_checks(browser):
 
             # Removing the host while work is scheduled cancels the timer and frees the session.
             page.goto("https://discord.com" + path)
-            wire_delete(page, "receipt", context_menu=True)
+            wire_delete(page, "receipt")
             frame = ui.cdp.send("Page.getFrameTree")["frameTree"]["frame"]["id"]
             world = ui.cdp.send("Page.createIsolatedWorld", {"frameId":frame,"worldName":"panel-fixture"})["executionContextId"]
-            for script in ("filters","dom","session","panel"):
+            for script in ("filters","dom","trace","session","panel"):
                 isolated((ROOT / "extension/live" / (script + ".js")).read_text())
             assert isolated(launch) == "opened"
             ui.confirm()

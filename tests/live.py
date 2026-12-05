@@ -50,9 +50,10 @@ def scene_markup(dm, toolbar=None):
     icon = img if dm else '<svg width="12" height="12" aria-label="Text Channel"></svg>'
     styles = ""
     if toolbar:
-        assert toolbar in ("hover", "focus-within")
+        assert toolbar in ("mouseover", "hover", "focus-within")
+        active = ".message_fixture.revealed" if toolbar == "mouseover" else ".message_fixture:" + toolbar
         styles = f"""<style>.buttons_fixture {{opacity:0;pointer-events:none}}
-            .message_fixture:{toolbar} .buttons_fixture {{opacity:1;pointer-events:auto}}</style>"""
+            {active} .buttons_fixture {{opacity:1;pointer-events:auto}}</style>"""
 
     def row(mid, author):
         more = f'<button aria-label="More" aria-controls="actions-{mid}">More</button>'
@@ -75,8 +76,8 @@ def scene_markup(dm, toolbar=None):
         <div role="textbox" contenteditable="true">Compose</div></main>'''
 
 
-def wire_delete(page, case, message=OWN, context_menu=False):
-    page.evaluate("""([mode,mid,contextMenu]) => {
+def wire_delete(page, case, message=OWN):
+    page.evaluate("""([mode,mid]) => {
       const row=document.querySelector('li[id$="-'+mid+'"]'), more=row.querySelector('[aria-label="More"]');
       const hidden=(role)=>{
         const el=document.createElement('div'); el.hidden=true; el.setAttribute('role',role); document.body.append(el); return el;
@@ -85,11 +86,11 @@ def wire_delete(page, case, message=OWN, context_menu=False):
       const staleDialog=mode==='old dialog'?hidden('dialog'):null;
       const staleReceipt=mode==='old receipt'?hidden('status'):null;
       const openMenu=()=>{
-        if (!contextMenu && mode !== 'unlinked') more.setAttribute('aria-controls','actions-'+mid);
+        if (mode !== 'unlinked') more.setAttribute('aria-controls','actions-'+mid);
         const menu=staleMenu || document.createElement('div'); menu.hidden=false;
         menu.id=mode==='unrelated menu'?'alien':'actions-'+mid;
         menu.setAttribute('role','menu');
-        if(contextMenu && mode !== 'unlinked') menu.setAttribute('aria-details',mode==='wrong row' ? row.nextElementSibling.id : row.id);
+        if(mode==='wrong row') menu.setAttribute('aria-details',row.nextElementSibling.id);
         const item=document.createElement('button'); item.setAttribute('role','menuitem'); item.textContent='Delete Message';
         document.body.append(menu); menu.append(item);
         if(mode!=='moderator delete only'){
@@ -133,13 +134,12 @@ def wire_delete(page, case, message=OWN, context_menu=False):
           };
         };
       };
-      if(contextMenu) row.addEventListener('contextmenu',event=>{
-        if(event.target!==row.firstElementChild || event.button!==2) return;
-        event.preventDefault();
-        openMenu();
+      row.addEventListener('mouseover', event => {
+        if (event.target === row) row.firstElementChild.classList.add('revealed');
       });
-      else more.onclick=openMenu;
-    }""",[case, message, context_menu])
+      more.onclick=openMenu;
+    }""",[case, message])
+
 
 def live_checks(browser):
     passed = []
@@ -167,7 +167,7 @@ def live_checks(browser):
             window.sent = []; window.gestures = []; window.receiver = null;
             document.addEventListener('click', e => gestures.push(e.target.getAttribute('aria-label') || e.target.textContent));
         }""")
-        for name in ("filters", "dom", "session"):
+        for name in ("filters", "dom", "trace", "session"):
             page.add_script_tag(content=(ROOT / "extension/live" / (name + ".js")).read_text(encoding="utf-8"))
         reconnect()
 
@@ -544,43 +544,81 @@ def live_checks(browser):
 
     diagnostics = (ROOT / "extension/live/diagnostics.js").read_text(encoding="utf-8")
     for dm in (True, False):
-        for reveal, mode in (("focus-within", "receipt"), ("hover", "receipt"), ("hover", "unlinked"),
-                             ("hover", "wrong row"), ("hover", "wrong dialog"), ("hover", "row vanished"),
-                             ("hover", "moderator delete only"), ("hover", "old menu"), ("hover", "competing owner"),
+        for reveal, mode in (("focus-within", "receipt"), ("mouseover", "receipt"), ("mouseover", "unlinked"),
+                             ("mouseover", "wrong row"), ("mouseover", "wrong dialog"), ("mouseover", "row vanished"),
+                             ("mouseover", "moderator delete only"), ("mouseover", "old menu"), ("mouseover", "competing owner"),
                              ("hover", "unsupported")):
             scene(dm, reveal)
-            if mode != "unsupported":
-                wire_delete(page, mode, context_menu=reveal == "hover")
-            page.evaluate("""mid=>{window.contextRequests=[];
-                document.addEventListener('contextmenu', e=>contextRequests.push(e.target.closest('li')?.id));
-                if (mid) {
-                    document.querySelectorAll('li')[1].setAttribute('aria-controls','actions-'+mid);
-                }}""", OWN if mode == "competing owner" else None)
-            scan()
+            wire_delete(page, mode)
+            page.evaluate("""mid=>{window.requests=[];
+                for (const type of ['mouseover','contextmenu']) document.addEventListener(type,e=>requests.push(type));
+                if (mid) document.querySelectorAll('li')[1].setAttribute('aria-controls','actions-'+mid);
+            }""", OWN if mode == "competing owner" else None)
+            scan(recordExecution=True)
             start([OWN])
             page.clock.run_for(7000)
             last = page.evaluate("sent.at(-1)")
-            requests = page.evaluate("contextRequests")
+            assert page.evaluate("requests") == ["mouseover"]
             clicks = page.evaluate("gestures")
-            if reveal == "hover":
-                assert requests == ["chat-messages-" + CHANNEL + "-" + OWN] and "More" not in clicks
-            else:
-                assert not requests and clicks[0] == "More"
             if mode == "receipt":
                 outcome = "Confirmed"
-                assert clicks[-2:] == ["Delete Message", "Delete"]
+                assert clicks == ["More","Delete Message","Delete"]
             elif mode in ("wrong dialog", "row vanished"):
                 outcome = "Unknown"
                 assert len(last["unresolved"]) == 1
             else:
                 outcome = "Failed"
-                assert not clicks
+                assert clicks == ([] if reveal == "hover" else ["More"])
             check(f"{'DM' if dm else 'server'} {reveal} / {mode}: automatic action is row-bound",
                   last["results"] == [{"key": OWN, "outcome": outcome}])
+            events = page.evaluate(diagnostics)["report"]["executionDiagnostics"]["events"]
+            assert events[0]["type"] == "scan" and events[-1]["type"] == "ended"
+            assert [e["ms"] for e in events] == sorted(e["ms"] for e in events)
+            assert any(e["type"] == "More candidates" and e["counts"]["hidden"] for e in events)
             if mode == "unsupported":
-                trace = page.evaluate(diagnostics)["report"]["lastExecutionFailure"]
-                assert trace["contextTarget"] == "available" and trace["controls"]["hidden"] == 1 and trace["phase"] == "menu"
+                assert any(e["type"] == "timeout" and e["phase"] == "controls" for e in events)
 
+    for record in (False, True):
+        scene(toolbar="mouseover")
+        wire_delete(page, "receipt")
+        page.evaluate("""window.actions=[]; for (const type of ['focusin','mouseover','click','contextmenu'])
+            document.addEventListener(type,e=>actions.push([type,e.target.tagName]))""")
+        scan(recordExecution=record)
+        start([OWN])
+        page.clock.run_for(7000)
+        outcome = page.evaluate("sent.at(-1).results")
+        if not record:
+            baseline = (page.evaluate("actions"), outcome)
+            assert page.evaluate("discordWiperExecutionReport() == null")
+        else:
+            check("recording preserves gestures and decisions", (page.evaluate("actions"), outcome) == baseline)
+    scene()
+    scan(recordExecution=True)
+    start([OWN])
+    page.evaluate("window.dispatchEvent(new Event('blur'))")
+    page.clock.run_for(7000)
+    check("focus loss cancels pending work and retains its reason",
+          page.evaluate("!gestures.length && discordWiperExecutionReport().events.at(-1).reason.includes('lost focus')"))
+    scene()
+    page.evaluate("""() => { window.domGetRects = Element.prototype.getClientRects;
+        Element.prototype.getClientRects = () => {throw new Error('PrivateDiagnosticException')}; }""")
+    failed_scan = scan(recordExecution=True)
+    page.evaluate("() => { Element.prototype.getClientRects = window.domGetRects }")
+    check("failed scan retains a sanitized exportable terminal trace",
+          failed_scan["state"] == "ended" and page.evaluate("""() => {
+              const r = discordWiperExecutionReport();
+              return r.events[0].type === 'scan' && r.events.at(-1).type === 'ended'
+                && r.events.at(-1).reason === 'An execution check failed.'
+                && !JSON.stringify(r).includes('PrivateDiagnosticException');
+          }"""))
+    bounded = page.evaluate("""() => {
+        const trace = createDiscordWiperTrace();
+        for(let i=0;i<1000;i++) trace.event('sample',()=>({i}));
+        return trace.report;
+    }""")
+    check("bounded trace preserves beginning, tail and omission count",
+          len(bounded["events"]) == bounded["eventLimit"] and bounded["events"][0]["i"] == 0
+          and bounded["events"][-1]["i"] == 999 and bounded["omitted"] == 1000-bounded["eventLimit"])
     for case in ("duplicate", "quoted", "overlay", "disabled", "hidden ancestor"):
         scene(toolbar="focus-within")
         more = page.locator("ol > li").first.locator("[aria-label=More]")

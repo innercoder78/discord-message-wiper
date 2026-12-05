@@ -7,7 +7,7 @@
   function filter() {
     const everything = $('all').checked, fromDate = $('from').value, toDate = $('to').value;
     const {from,to} = ReviewFilters.dateBounds({rangeMode:'date', fromDate, toDate});
-    return {kind:$('kind').value, displayName:$('display-name').value, everything, fromDate, toDate, from:everything ? null : from, to:everything ? null : to,
+    return {recordExecution:$('record-execution').checked, kind:$('kind').value, displayName:$('display-name').value, everything, fromDate, toDate, from:everything ? null : from, to:everything ? null : to,
       messages:$('messages').checked, reactions:$('reactions').checked, zone:Intl.DateTimeFormat().resolvedOptions().timeZone};
   }
   function refresh() {
@@ -42,7 +42,7 @@
         func:() => !!globalThis.launchDiscordWiper});
       const target = {tabId:tab.id,documentIds:[probe.documentId]};
       if (!probe.result) await chrome.scripting.executeScript({target,
-        files:['live/filters.js','live/dom.js','live/session.js','live/panel.js']});
+        files:['live/filters.js','live/dom.js','live/trace.js','live/session.js','live/panel.js']});
       const [{result}] = await chrome.scripting.executeScript({target,
         func:(settings,url) => globalThis.launchDiscordWiper(settings,url), args:[filter(),tab.url]});
       if (result === 'opened') return window.close();

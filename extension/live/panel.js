@@ -111,11 +111,22 @@
     const status = add(panel,'p');
     status.setAttribute('role','status');
     const scan = button(panel,'Scan again', () => session.command({cmd:'scan',filter:settings}));
+    const exportTrace = button(panel,'Export Execution Diagnostics', () => {
+      const report = session.report();
+      if (!report) return;
+      const link = document.createElement('a');
+      const url = URL.createObjectURL(new Blob([JSON.stringify(report,null,2)], {type:'application/json'}));
+      link.href = url;
+      link.download = 'discord-wiper-execution.json';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url),1000);
+    });
     button(panel,'Close review', () => session.close());
 
     function render(msg) {
       const busy = ['paused','running'].includes(msg.state);
       scan.disabled = busy;
+      exportTrace.hidden = msg.state !== 'ended' || !session.report();
       review.hidden = msg.state !== 'review';
       progress.hidden = !msg.total;
       unknown.replaceChildren();
@@ -183,13 +194,28 @@
     const removal = new MutationObserver(records => {
       if (records.some(r => [...r.removedNodes].some(n => n === host || n.contains(host)))) session.close();
     });
+    // Reposition only our panel. The executor rechecks the requested point before clicking.
+    function uncover(x,y) {
+      const {width,height} = host.getBoundingClientRect();
+      for (const right of [false,true]) {
+        for (const bottom of [false,true]) {
+          const left = right ? innerWidth-width-10 : 10;
+          const top = bottom ? innerHeight-height-10 : 10;
+          if (x >= left && x <= left+width && y >= top && y <= top+height) continue;
+          const inset = [bottom ? 'auto' : '10px', right ? '10px' : 'auto',
+            bottom ? '10px' : 'auto', right ? 'auto' : '10px'].join(' ');
+          sheet.cssRules[0].style.setProperty('inset',inset,'important');
+          return;
+        }
+      }
+    }
     session = globalThis.createDiscordWiperSession(render, () => {
       window.removeEventListener('blur', resetConsent);
       guard.disconnect();
       removal.disconnect();
       host.remove();
       open = false;
-    });
+    }, host, uncover);
     if (!session) return 'existing';
     open = true;
     document.documentElement.append(host);

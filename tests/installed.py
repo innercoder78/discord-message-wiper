@@ -203,7 +203,7 @@ def run():
 
             wait_for("document.readyState==='complete'")
             bind_fields()
-            assert evaluate("!field('debug-mode').checked && field('diagnostics').hidden")
+            assert evaluate("!field('debug-mode').checked && !field('record-execution').checked && field('diagnostics').hidden")
             page.locator(".container_test").evaluate("""el => {
                 const wrapper = document.createElement('div');
                 el.replaceWith(wrapper);
@@ -266,7 +266,7 @@ def run():
                         "type": event, "x": x, "y": y, "button": "left", "clickCount": 1,
                     })
 
-            def launch(kind, dates=False, reactions=False):
+            def launch(kind, dates=False, reactions=False, record=False):
                 # A real form click focuses the popup document if the toolbar opened
                 # with focus still in Chrome's UI.
                 click_popup("display-name")
@@ -281,6 +281,8 @@ def run():
                     evaluate("field('messages').click()")
                 else:
                     evaluate("field('reactions').click()")
+                if record:
+                    evaluate("field('record-execution').click()")
                 click_popup("scan")
                 wait_closed(popup)
                 page.wait_for_function("document.hasFocus()", timeout=5000)
@@ -325,23 +327,33 @@ def run():
             print("PASS  installed panel closure, unknown-action lock, reconciliation and confirmed reaction")
 
             for dm, mode in ((True, "unlinked"), (True, "receipt"), (False, "receipt")):
-                path, html = scene_markup(dm, "hover")
+                path, html = scene_markup(dm, "mouseover")
                 url = "https://discord.com" + path
                 page.goto(url)
                 page.locator("aside").evaluate("(el,html)=>el.outerHTML=html", masked_account_markup())
-                wire_delete(page, mode, context_menu=True)
+                wire_delete(page, mode)
                 page.evaluate("""window.actions=[];window.contexts=[];
                     document.addEventListener('contextmenu',e=>contexts.push(e.target.closest('li')?.id));
                     document.addEventListener('click',e=>{
                         if (e.target.closest('li,[role=menu],[role=dialog]')) actions.push(e.target.textContent);
                     })""")
                 reopen()
-                launch("one-to-one" if dm else "server-text", dates=not dm)
+                launch("one-to-one" if dm else "server-text", dates=not dm, record=True)
                 ui.wait("1 message ·")
                 ui.confirm()
                 ui.wait("Failed" if mode == "unlinked" else "Confirmed")
-                assert page.evaluate("contexts.length") == 1
-                assert page.evaluate("actions") == ([] if mode == "unlinked" else ["Delete Message","Delete"])
+                assert page.evaluate("contexts.length") == 0
+                assert page.evaluate("actions") == (["…"] if mode == "unlinked" else ["…","Delete Message","Delete"])
+                execution_file = downloads / "discord-wiper-execution.json"
+                if execution_file.exists():
+                    execution_file.unlink()
+                ui.click("Export Execution Diagnostics")
+                deadline = monotonic() + 8
+                while not execution_file.exists() and monotonic() < deadline:
+                    page.wait_for_timeout(50)
+                execution = execution_file.read_text(encoding="utf-8")
+                assert not any(s in execution for s in SECRETS + ("Same name","https://","<div"))
+                assert json.loads(execution)["events"][-1]["type"] == "ended"
                 ui.click("Close review")
                 if mode == "unlinked":
                     reopen()
@@ -355,16 +367,18 @@ def run():
                     report_text = report_file.read_text(encoding="utf-8")
                     assert not any(s in report_text for s in SECRETS + ("Same name",))
                     trace = json.loads(report_text)["lastExecutionFailure"]
-                    assert trace["phase"] == "menu" and trace["controls"]["hidden"] == 1
-                    assert trace["contextTarget"] == "available" and trace["menu"]["linked"] is False
+                    assert trace["phase"] == "menu" and trace["beforeReveal"]["hidden"] == 1
+                    assert trace["menu"]["linked"] is False
+                    events = json.loads(report_text)["executionDiagnostics"]["events"]
+                    assert events == json.loads(execution)["events"]
                     browser.send("Target.closeTarget", {"targetId":popup})
                     wait_closed(popup)
-            for cancel in ("Stop", "Close review", "Remove panel"):
-                path, html = scene_markup(True, "hover")
+            for cancel in ("Stop", "Close review", "Remove panel", "Lose focus"):
+                path, html = scene_markup(True, "mouseover")
                 url = "https://discord.com" + path
                 page.goto(url)
                 page.locator("aside").evaluate("(el,html)=>el.outerHTML=html", masked_account_markup())
-                wire_delete(page, "receipt", context_menu=True)
+                wire_delete(page, "receipt")
                 page.evaluate("""window.actionEvents = [];
                     for (const type of ['contextmenu', 'click']) {
                         document.addEventListener(type, event => {
@@ -377,9 +391,18 @@ def run():
                 ui.confirm()
                 if cancel == "Remove panel":
                     page.evaluate("document.documentElement.lastElementChild.remove()")
+                elif cancel == "Lose focus":
+                    # Opening and focusing the native toolbar blurs the running tab.
+                    reopen()
+                    click_popup("display-name")
+                    assert not page.evaluate("document.hasFocus()")
+                    browser.send("Target.closeTarget", {"targetId": popup})
+                    wait_closed(popup)
                 else:
                     ui.click(cancel)
-                if cancel == "Stop":
+                if cancel == "Lose focus":
+                    ui.wait("lost focus")
+                elif cancel == "Stop":
                     ui.wait("Stopped.")
                 else:
                     assert not ui.root()
@@ -390,7 +413,7 @@ def run():
                 print("PASS  installed pending-action cancellation via " + cancel)
 
             assert not unexpected, unexpected
-            print("PASS  installed popup focus handoff, automatic hidden-toolbar DM and server actions, and redacted failure export")
+            print("PASS  installed popup focus handoff, automatic More in DM and server fixtures, panel downloads and retained failure export")
 
 
 if __name__ == "__main__":
