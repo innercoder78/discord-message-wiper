@@ -140,7 +140,7 @@
       if (unresolved.has(t.rowId)) d.reject('Manually reconcile this message before acting on it.');
       const row = d.single(d.all(bound.list,'[id="' + t.rowId + '"]'));
       const live = row === t.row && d.rowInfo(row,bound);
-      if (!live || live.id !== t.id || live.time !== t.time || live.author !== t.author || live.name !== t.name ||
+      if (!live || ['id','time','author','name','authorRow','authorRowId','header','wrapper','stamp'].some(key => live[key] !== t[key]) ||
           (t.kind === 'message' && (live.author !== bound.operator || live.name !== filter.displayName))) d.reject('Reviewed row, author or timestamp changed. Scan again.');
       return live;
     }
