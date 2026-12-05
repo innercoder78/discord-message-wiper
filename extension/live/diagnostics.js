@@ -13,9 +13,15 @@
   const references = new WeakMap();
   const relationships = [];
   const parents = [];
+  const identityRefs = new Map();
+  function identityRef(id) {
+    if (!id) return null;
+    if (!identityRefs.has(id)) identityRefs.set(id, identityRefs.size + 1);
+    return identityRefs.get(id);
+  }
   // Preserve only reviewed UI vocabulary. All other strings, including unknown
   // class stems, attribute names, and accessibility labels, stay in the tab.
-  const tags = new Set(('a aside article blockquote button dd div dl dt em footer form h1 h2 h3 h4 header img input ' +
+  const tags = new Set(('a aside article blockquote body button dd div dl dt em footer foreignObject form h1 h2 h3 h4 header img input ' +
     'label li main nav ol p section small span strong svg time title ul use').split(' '));
   const classStems = new Set(('account accountContainer accountPanel accountProfilePopoutWrapper actions activityPanel app avatar avatarDecoration ' +
     'avatarHoverTarget avatarStack avatarWrapper banner botTag button buttonContainer buttonInner buttonSection buttons channel ' +
@@ -37,11 +43,11 @@
     'Message deleted', 'Message deleted.', 'Message deleted!', 'Add Reaction', 'Reply', 'Forward', 'Send a gift',
     'Mute', 'Deafen'
   ];
-  const roles = new Set(('alert application button complementary dialog document feed group heading img link list ' +
+  const roles = new Set(('alert application button checkbox complementary dialog document feed group heading img link list ' +
     'listbox listitem log main menu menuitem menuitemcheckbox menuitemradio navigation none option presentation region ' +
     'search status tab tablist textbox toolbar tooltip tree treeitem').split(' '));
   const relations = ['aria-activedescendant','aria-controls','aria-describedby','aria-details','aria-labelledby','aria-owns'];
-  const flags = ['aria-disabled','aria-expanded','aria-hidden','aria-modal','aria-pressed','aria-selected','contenteditable'];
+  const flags = ['aria-checked','aria-disabled','aria-expanded','aria-hidden','aria-modal','aria-pressed','aria-selected','contenteditable'];
   const fields = [
     'alt','aria-description','aria-label','aria-live','aria-roledescription','aria-current','aria-haspopup','data-list-id',
     'data-list-item-id','data-message-id','data-user-id','data-author-id','data-channel-id','data-guild-id','data-testid',
@@ -112,7 +118,7 @@
     const stem = /^([a-zA-Z]+)_[\w-]+$/.exec(value)?.[1];
     return classStems.has(stem) ? stem + '_*' : '<redacted>';
   }
-  function describe(el, ancestors = 3) {
+  function describe(el) {
     if (!el) return null;
     if (references.has(el)) return references.get(el);
     const ref = graph.length + 1;
@@ -135,9 +141,19 @@
       const title = el.querySelector(':scope > title');
       if (title) node.svgTitle = uiLabel(title.textContent);
     }
-    if (tag === 'a' || tag === 'img') node.suppliesAccountId = !!d.account(el);
+    if (tag === 'a' || tag === 'img') {
+      node.accountRef = identityRef(d.account(el));
+      node.suppliesAccountId = node.accountRef !== null;
+    }
+    const message = d.rowId.exec(el.id);
+    if (message) {
+      node.channelRef = identityRef(message[1]);
+      node.messageRef = identityRef(message[2]);
+    } else {
+      const part = /^message-(?:username|content|timestamp|accessories|reactions)-(\d{15,22})$/.exec(el.id);
+      if (part) node.messageRef = identityRef(part[1]);
+    }
     parents.push({node, parent:el.parentElement});
-    if (ancestors && el.parentElement !== document.body) describe(el.parentElement, ancestors - 1);
     return ref;
   }
   function sample(elements) {
@@ -172,7 +188,7 @@
     regions:sample(accountRegions),
     panels:accountRegions.slice(0, sampleLimit).map(panel => {
       const matches = d.profileControls(panel);
-      const self = matches.wrappers[0] || matches.explicit[0];
+      const self = matches.wrappers[0] || matches.explicit[0] || d.single(matches.maskedAvatars);
       return {
         node:describe(panel),
         panelSelector:!panel.matches(d.panelSelector) ? 'unmatched' : panelMatches.includes(panel) ? 'matched' :
@@ -187,6 +203,7 @@
         matchedExplicitProfiles:sample(matches.explicit),
         wrapperCandidates:sample(select(panel, d.wrapperSelector)),
         matchedWrappers:sample(matches.wrappers),
+        matchedMaskedAvatars:sample(matches.maskedAvatars),
         controls:sample(select(panel, controls + ',[tabindex],[aria-haspopup]')),
         identityCandidates:sample(select(panel, 'img,a[href]')),
         selectorIdentitySources:sample(self ? d.accountSources(self,matches.explicit,matches.wrappers).sources : [])
@@ -239,13 +256,26 @@
   const rowIds = new Map();
   for (const row of select(list, d.rows)) rowIds.set(row.id, (rowIds.get(row.id) || 0) + 1);
   const exclusions = {};
-  const rows = rowCandidates.slice(0, rowLimit).map(row => {
+  // Reserve sample slots for rarer structures even if they occur late in history.
+  const priority = new Set();
+  for (const selector of ['[id^="message-reactions-"]', d.messageWrapper + '[aria-labelledby]']) {
+    const candidates = rowCandidates.filter(row => {
+      const match = row.querySelector(selector);
+      return match && (selector.startsWith('[id') || !row.querySelector('[id^="message-username-"]'));
+    });
+    for (const row of candidates.slice(0, 6)) priority.add(row);
+  }
+  for (const row of rowCandidates) {
+    if (priority.size >= rowLimit) break;
+    priority.add(row);
+  }
+  const rows = rowCandidates.filter(row => priority.has(row)).map(row => {
     const [,rowChannel,id] = d.rowId.exec(row.id) || [];
     const rowScope = scope.value || {list, channel};
     let exclusion;
     const verification = check(() => {
       if (!rowScope.list) exclusion = 'Row identity or history';
-      else d.rowInfo(row, rowScope, reason => { exclusion = reason; });
+      else return d.rowInfo(row, rowScope, reason => { exclusion = reason; });
     });
     const {headers,timestamps} = id ? d.rowSelectors(row,id) : {headers:[],timestamps:[]};
     const reason = list?.contains(row) && rowIds.get(row.id) > 1 ? 'Duplicate row identity' : verification.reason || exclusion;
@@ -265,12 +295,21 @@
       check:reason ? {result:'excluded',reason} : {result:scope.value ? 'matched' : 'row evidence only'},
       headerCandidates:sample(select(row, '[id^="message-username-"],[class*="username_"],h2,h3')),
       matchedHeaders:sample(headers),
+      labelOwners:sample(select(row, d.messageWrapper + '[aria-labelledby]')),
+      verifiedAuthorRow:describe(verification.value?.authorRow),
+      verifiedAuthorHeader:describe(verification.value?.header),
+      verifiedAuthorRef:identityRef(verification.value?.author),
       avatarCandidates:sample(select(row, 'img[class*="avatar"],a[href^="/users/"]')),
       timestampCandidates:sample(select(row, 'time,[id^="message-timestamp-"]')),
       matchedTimestamps:sample(timestamps),
       reactions:{
         groups:sample(select(row, reactionCandidates)),
         matchedGroups:sample(reactionGroups),
+        groupContents:select(row, reactionCandidates).slice(0, sampleLimit).map(group => ({
+          node:describe(group), children:sample(group.children),
+          stateAndArtwork:sample(select(group, '[role],[aria-label],[aria-pressed],[aria-checked],img,svg'))
+        })),
+        addControls:sample(reactionButtons.filter(el => el.closest(d.addReaction))),
         controls:sample(reactionButtons),
         artwork:sample(reactionButtons.slice(0, sampleLimit).flatMap(el => select(el,'img,svg'))),
         matchedControls:sample(chips),
@@ -299,13 +338,34 @@
       d.surfaceControls(surface, controls + ',[role="menuitem"],[role="heading"],h1,h2,h3'))),
     feedback:sample(feedback)
   };
-  // Resolve only to nodes already included in the report. Export no DOM IDs.
-  for (const {node,parent} of parents) node.parent = references.get(parent) || null;
+  // Index IDs once so a duplicate never looks like a unique relationship.
+  const targets = new Map();
+  for (const el of select(document, '[id]')) {
+    const match = targets.get(el.id);
+    if (match) match.count++;
+    else targets.set(el.id, {el, count:1});
+  }
+  // Follow message-specific labels on sampled wrappers, including headers outside
+  // the row sample. Other accessibility edges only point to already reported nodes.
+  for (const row of priority) {
+    for (const wrapper of select(row, d.messageWrapper + '[aria-labelledby]').slice(0, sampleLimit)) {
+      const tokens = wrapper.getAttribute('aria-labelledby').trim().split(/\s+/).slice(0, sampleLimit);
+      for (const token of tokens) {
+        if (/^message-(?:username|content|timestamp)-\d{15,22}$/.test(token)) {
+          const match = targets.get(token);
+          if (match?.count === 1) describe(match.el);
+        }
+      }
+    }
+  }
+  // Newly described parents append their own parent to this queue, up to body.
+  for (const {node,parent} of parents) node.parent = parent && node.tag !== 'body' ? describe(parent) : null;
   for (const {tokens,links} of relationships) {
     tokens.forEach((token,index) => {
-      const target = document.getElementById(token);
-      links[index].targetPresent = !!target;
-      links[index].node = references.get(target) || null;
+      const match = targets.get(token);
+      links[index].targetPresent = !!match;
+      links[index].targetCount = match?.count || 0;
+      links[index].node = match?.count === 1 ? references.get(match.el) || null : null;
     });
   }
   return {

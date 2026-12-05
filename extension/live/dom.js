@@ -9,8 +9,12 @@
   const profileSelector = '[aria-label="Set Status" i],[aria-label="Your profile" i],[aria-label="Your account" i]';
   const settingsSelector = 'button[aria-label="User Settings" i],[role="button"][aria-label="User Settings" i]';
   const wrapperSelector = '[class^="avatarWrapper_"],[class*=" avatarWrapper_"]';
+  const avatarSelector = 'img[class^="avatar_"],img[class*=" avatar_"]';
+  const maskedAvatarSelector = ':scope :is(svg[class^="mask_"],svg[class*=" mask_"]) ' +
+    ':is([class^="avatarStack_"],[class*=" avatarStack_"]) > :is(' + avatarSelector + ')';
+  const messageWrapper = ':scope > div:is([class^="message_"],[class*=" message_"])';
   const composerSelector = '[role="textbox"][contenteditable="true"]';
-  const reactionSelector = '[class*="reaction_"],[id^="message-reactions-"]';
+  const reactionSelector = '[class^="reaction_"],[class*=" reaction_"],[id^="message-reactions-"]';
   const surfaces = '[role="menu"],[role="dialog"],[aria-modal="true"]';
   const nested = '[id^="message-content-"],[id^="message-accessories-"],[class*="repliedMessage_"],blockquote,article';
   const all = (root, selector) => Array.from(root.querySelectorAll(selector));
@@ -48,19 +52,34 @@
     // Only the account strip containing User Settings can supply an avatar wrapper.
     const strips = visible(panel, stripSelector).filter(strip => visible(strip, settingsSelector).length === 1);
     const wrappers = strips.flatMap(strip => visible(strip, wrapperSelector));
-    return {explicit, strips, wrappers};
+    const maskedAvatars = strips.flatMap(strip => visible(strip, maskedAvatarSelector));
+    return {explicit, strips, wrappers, maskedAvatars};
   }
   function currentAccount() {
     const panels = accountPanels();
     const panel = single(panels);
     if (!panel) reject((panels.length ? 'Multiple account panels are visible.' : 'The account panel was not found.') +
       ' Open the desktop layout with your lower-left account controls visible.');
-    const {explicit, wrappers} = profileControls(panel);
+    const {explicit, strips, wrappers, maskedAvatars} = profileControls(panel);
+    if (strips.length > 1 || visible(panel, settingsSelector).length > 1 || maskedAvatars.length > 1) {
+      reject('The account panel has competing account strips or avatars. Scan stopped.');
+    }
     if (explicit.length > 1 || wrappers.length > 1 ||
         (explicit.length && wrappers.length && !explicit[0].contains(wrappers[0]) && !wrappers[0].contains(explicit[0]))) {
       reject('The account panel has multiple profile controls. Close extra profile or voice panels and scan again.');
     }
-    const self = wrappers[0] || explicit[0];
+    const masked = single(maskedAvatars);
+    const profile = wrappers[0] || explicit[0];
+    if (masked) {
+      const strip = strips[0];
+      const settings = single(visible(strip, settingsSelector));
+      if (masked.closest(nested + ',' + surfaces + ',' + rows) || settings.contains(masked) ||
+          (profile && !profile.contains(masked)) || visible(strip,avatarSelector).length !== 1) {
+        reject('The account strip has ambiguous profile artwork. Scan stopped.');
+      }
+      identity(visible(strip, 'img,a[href^="/users/"]'));
+    }
+    const self = profile || masked;
     if (!self) reject('Account panel found. Its profile control could not be identified in this layout. Check that your avatar and User Settings are visible.');
     const {images, sources} = accountSources(self, explicit, wrappers);
     const operator = identity(sources);
@@ -73,8 +92,9 @@
     const controls = [...new Set([self, profile])];
     const links = controls.flatMap(el => [...(el.matches('a') ? [el] : []), ...visible(el,'a[href^="/users/"]')]);
     const images = explicit.length ? visible(profile, 'img') : [];
-    if (wrappers.length) images.push(...visible(self, 'img[class^="avatar_"],img[class*=" avatar_"]'));
-    return {images, sources:[...links, ...images, ...controls.filter(el => el.matches('img'))]};
+    if (self.matches('img')) images.push(self);
+    if (wrappers.length) images.push(...visible(self, avatarSelector));
+    return {images, sources:[...links, ...images]};
   }
   function activeRoute() {
     return /^\/channels\/(@me|\d{15,22})\/(\d{15,22})(?:\/\d{15,22})?\/?$/.exec(location.pathname);
@@ -133,29 +153,88 @@
   function sameScope(a, b) {
     return ['list','nav','main','panel','self','composer','operator','peer','guild','channel','url'].every(k => a[k] === b[k]);
   }
-  function rowInfo(row, s, exclude = () => null) {
+  const groupStart = '[class^="groupStart_"],[class*=" groupStart_"]';
+  const groupBoundary = groupStart + ',[class^="divider_"],[class*=" divider_"],[role="separator"]';
+  const localAuthorMarkers = '[id^="message-username-"],[class^="username_"],[class*=" username_"],' +
+    avatarSelector + ',h2,h3,[role="heading"],[data-author-id],a[href^="/users/"]';
+
+  // Read only what this row declares. A headerless row supplies no author by itself.
+  function readRow(row, s, exclude) {
     const match = rowId.exec(row.id);
-    if (!match || match[1] !== s.channel || !shown(row) || row.closest('ol') !== s.list ||
-        row.parentElement.closest(rows) || !s.list.contains(row)) return exclude('Row identity or history');
+    if (!row.matches(rows) || !match || match[1] !== s.channel || !shown(row) || row.closest('ol') !== s.list || !s.list.contains(row) ||
+        row.parentElement.closest(rows + ',' + nested + ',' + surfaces) || !uniqueId(row)) return exclude('Row identity or history');
     if (row.matches('[class*="systemMessage_"]') || visible(row,'[class*="botTag_"],[class*="threadStarterMessage_"],[class*="systemMessage_"]').length) return exclude('Special message type');
     const id = match[2];
     const {owned, headers, timestamps} = rowSelectors(row,id);
-    const header = single(headers), stamp = single(timestamps);
-    if (!header) return exclude('Row-local author header');
+    const wrappers = all(row,messageWrapper);
+    if (wrappers.length > 1) return exclude('Ambiguous message wrapper');
+    const wrapper = single(wrappers);
+    const labels = (wrapper?.getAttribute('aria-labelledby') || '').split(/\s+/);
+    const authors = labels.filter(token => token.startsWith('message-username-'));
+    const header = single(headers);
+    if (!header && !authors.length) return exclude('Row-local author header');
+    const stamp = single(timestamps);
+    const time = Date.parse(stamp?.dateTime);
+    if (!stamp || !Number.isFinite(time) || !/(?:Z|[+-]\d\d:\d\d)$/.test(stamp.dateTime)) return exclude('Original sent time');
+    if (!header) {
+      const authorHeaderId = single(authors);
+      if (!authorHeaderId || !/^message-username-\d{15,22}$/.test(authorHeaderId) || !shown(wrapper) ||
+          row.parentElement !== s.list || row.matches(groupBoundary + ',[data-author-id]') ||
+          all(row, groupBoundary + ',' + localAuthorMarkers).some(owned) ||
+          all(row, 'a[href]').some(link => owned(link) && account(link)) || row.querySelector(rows) ||
+          !wrapper.contains(stamp) || stamp.id !== 'message-timestamp-' + id || !uniqueId(stamp) ||
+          single(labels.filter(token => token.startsWith('message-timestamp-'))) !== stamp.id) {
+        return exclude('Grouped author relationship');
+      }
+      return {row, id, wrapper, stamp, time, authorHeaderId};
+    }
+    if (!uniqueId(header) || (authors.length && single(authors) !== header.id)) return exclude('Row-local author header');
+    if (!shown(stamp)) return exclude('Original sent time');
     const names = visible(header, '[class^="username_"],[class*=" username_"]').filter(owned);
     if (names.length > 1) return exclude('Ambiguous displayed author');
-    if (!stamp || !/(?:Z|[+-]\d\d:\d\d)$/.test(stamp.dateTime)) return exclude('Original sent time');
-    const author = identity([...visible(row,'img[class*="avatar_"]').filter(owned),
-      ...visible(header, 'a[href^="/users/"]'), ...(header.matches('a') ? [header] : [])]);
-    const time = Date.parse(stamp.dateTime);
-    if (!Number.isFinite(time)) return exclude('Original sent time');
+    const author = identity([...visible(row,avatarSelector).filter(owned), ...visible(header, 'a[href^="/users/"]').filter(owned),
+      ...(header.matches('a') ? [header] : [])]);
     if (!author || (s.peer && author !== s.peer && author !== s.operator)) return exclude('Row-local account ID');
-    return { row, id, author, time, name: (names[0] || header).textContent };
+    return {row, id, wrapper, stamp, time, authorRow:row, authorRowId:row.id, header, author, name:(names[0] || header).textContent};
+  }
+  function matchesGroupHead(head, headerId) {
+    if (head.header.id !== headerId || !head.wrapper?.matches(groupStart) || !head.wrapper.contains(head.header)) return false;
+    const authorMarkers = all(head.row, '[id^="message-username-"],a[href],[data-author-id]').filter(el =>
+      el.closest(rows) === head.row && !el.closest(content + ',' + surfaces));
+    return [head.row, ...authorMarkers].every(el => {
+      if (el.id.startsWith('message-username-') && el !== head.header) return false;
+      if (el.hasAttribute('data-author-id') && el.getAttribute('data-author-id') !== head.author) return false;
+      const linkedAccount = el.matches('a') && account(el);
+      return !linkedAccount || linkedAccount === head.author;
+    });
+  }
+  function rowInfo(row, s, exclude = () => null) {
+    const target = readRow(row, s, exclude);
+    if (!target || target.header) return target;
+
+    // Every intervening sibling must independently qualify as a continuation of
+    // this exact header. Stop at the first local author, divider or unknown row.
+    for (let sibling = row.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
+      const member = readRow(sibling, s, () => null);
+      if (!member) break;
+      if (member.header) {
+        if (!matchesGroupHead(member, target.authorHeaderId)) break;
+        return {...target, header:member.header, authorRow:sibling, authorRowId:sibling.id,
+          author:member.author, name:member.name};
+      }
+      if (member.authorHeaderId !== target.authorHeaderId) break;
+    }
+    return exclude('Group continuity');
   }
   function rowSelectors(row,id) {
-    const owned = el => el.closest(rows) === row && !el.closest(nested);
+    const owned = el => el.closest(rows) === row && !el.closest(content + ',' + surfaces);
     const headers = visible(row, '[id="message-username-' + id + '"]').filter(owned);
-    const timestamps = visible(row, '[id="message-timestamp-' + id + '"] time[datetime],time[id="message-timestamp-' + id + '"][datetime]').filter(owned);
+    const timeId = 'message-timestamp-' + id;
+    // A dialog can separately display a copy of the time. Only row-owned markers
+    // supply the date. A continuation's IDREF additionally requires global uniqueness.
+    const marker = single(all(row, '[id="' + timeId + '"]').filter(owned));
+    const timestamps = marker ?
+      (marker.matches('time[datetime]') ? [marker] : all(marker, 'time[datetime]').filter(owned)) : [];
     return {owned, headers, timestamps};
   }
   function reactionIdentity(control) {
@@ -177,15 +256,30 @@
     if (!variant) return null;
     return {emoji:custom ? 'custom/' + custom[1] : name, variant, name};
   }
+  const accessorySelector = '[id^="message-accessories-"]';
+  const stripIdSelector = '[id^="message-reactions-"]';
+  const reactionContent = '[id^="message-content-"],blockquote,article,[class*="repliedMessage_"],' +
+    '[class*="markup_"],[class*="embed_"],[class*="forwardedMessage_"],[contenteditable="true"],' + surfaces;
+  function reactionRegion(el, host) {
+    if (el.closest(rows) !== host.row || el.closest(reactionContent)) return false;
+    const strip = el.closest(stripIdSelector);
+    if (strip && (strip.id !== 'message-reactions-' + host.id || !uniqueId(strip))) return false;
+    const accessories = el.closest(accessorySelector);
+    if (!accessories) return true;
+    const wrapper = accessories.parentElement;
+    return !!strip && strip.parentElement === accessories && accessories.id === 'message-accessories-' + host.id &&
+      uniqueId(accessories) && strip.matches('[role="group"]') && wrapper === single(all(host.row,messageWrapper)) &&
+      (wrapper.getAttribute('aria-describedby') || '').split(/\s+/).includes(strip.id);
+  }
+  const addReaction = '[class^="reactionBtn_"],[class*=" reactionBtn_"],[aria-label="Add Reaction" i]';
   function reactionGroups(host) {
-    return visible(host.row, reactionSelector).filter(el => el.closest(rows) === host.row && !el.closest(nested));
+    return visible(host.row, reactionSelector).filter(el => reactionRegion(el,host) && !el.closest(addReaction));
   }
   function reactionControls(host) {
     return visible(host.row, 'button[aria-pressed],[role="button"][aria-pressed]').filter(control => {
       const group = control.closest(reactionSelector);
-      const strip = control.closest('[id^="message-reactions-"]');
-      return group && host.row.contains(group) && control.closest(rows) === host.row && !control.closest(nested) &&
-        (!strip || strip.id === 'message-reactions-' + host.id);
+      return group && host.row.contains(group) && reactionRegion(control,host) && !control.closest(addReaction) &&
+        (!control.closest(accessorySelector) || group.parentElement === control.closest(stripIdSelector));
     });
   }
   function reactions(host, missingState) {
@@ -196,7 +290,11 @@
       if (!identity || !['true','false'].includes(pressed)) reject('The reaction control has an unclear emoji, variant or selected state. Turn off reaction removal to scan messages alone.');
       found.push({...identity, control, pressed, enabled:enabled(control)});
     }
-    if (missingState && reactionGroups(host).some(group => !found.some(chip => group.contains(chip.control)))) missingState();
+    if (missingState && reactionGroups(host).some(group => {
+      if (found.some(chip => group.contains(chip.control))) return false;
+      const leaves = all(group, '*').filter(el => !el.childElementCount);
+      return !leaves.length || leaves.some(el => !el.closest(addReaction));
+    })) missingState();
     return found;
   }
   function controls(host) {
@@ -241,5 +339,5 @@
     accountSources, rowSelectors,
     dmProfileControls, channelIconNames, reactionControls, reactionGroups, reactionIdentity, controls,
     rowId, nested, historySelector, panelSelector, stripSelector, profileSelector, settingsSelector, wrapperSelector,
-    composerSelector, reactionSelector});
+    composerSelector, reactionSelector, messageWrapper, addReaction});
 })();

@@ -9,7 +9,7 @@ from time import monotonic
 from playwright.sync_api import sync_playwright
 
 from diagnostics import SECRETS
-from live import ACCOUNT, PEER, account_strip_markup, scene_markup
+from live import ACCOUNT, PEER, account_strip_markup, masked_account_markup, scene_markup
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.package import build
@@ -279,7 +279,7 @@ def run():
             path, html = scene_markup(True)
             url = "https://discord.com" + path
             page.goto(url)
-            page.locator("aside").evaluate("(el,html)=>el.outerHTML=html", account_strip_markup())
+            page.locator("aside").evaluate("(el,html)=>el.outerHTML=html", masked_account_markup())
             popup, session = open_popup()
             wait_for("document.readyState==='complete'")
             bind_fields()

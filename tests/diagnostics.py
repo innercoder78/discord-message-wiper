@@ -1,7 +1,7 @@
 """Check the diagnostic snapshot on intercepted, local Discord Web markup."""
 import json
 
-from live import ACCOUNT, PEER, CHANNEL, GUILD, OWN, OTHER, ROOT, account_strip_markup, scene_markup
+from live import ACCOUNT, PEER, CHANNEL, GUILD, OWN, OTHER, ROOT, account_strip_markup, grouped_markup, masked_account_markup, scene_markup
 
 
 DIAGNOSTICS = (ROOT / "extension/live/diagnostics.js").read_text(encoding="utf-8")
@@ -76,6 +76,53 @@ def diagnostic_checks(browser):
         assert all(row["actions"]["matchedMore"]["count"] == 1 for row in good["messages"]["rows"])
         assert all(row["reactions"]["chips"][0]["variant"] == "normal" for row in good["messages"]["rows"])
         record("existing account, scope, row, reaction and action selectors agree on supported markup")
+
+        scene()
+        page.locator("aside").evaluate("(el,html) => el.outerHTML = html", masked_account_markup())
+        late = str(int(OTHER) + 50)
+        page.locator("ol").evaluate("""(list,html) => {
+            const head = list.firstElementChild;
+            const wrapper = document.createElement('div');
+            wrapper.className = 'message_fixture groupStart_fixture';
+            wrapper.append(...head.childNodes);
+            head.append(wrapper);
+            for (let i = 0; i < 30; i++) list.append(document.createElement('li'));
+            list.append(head);
+            head.insertAdjacentHTML('afterend',html);
+        }""", grouped_markup(late, OWN, selected_chip=False))
+        report = run()
+        panel = report["account"]["panels"][0]
+        assert panel["matchedExplicitProfiles"]["count"] == panel["matchedWrappers"]["count"] == 0
+        by_ref = {n["ref"]: n for n in report["nodes"]}
+        avatar_ref, = panel["matchedMaskedAvatars"]["nodes"]
+        path = []
+        ref = avatar_ref
+        while ref:
+            path.append(ref)
+            ref = by_ref[ref]["parent"]
+        assert panel["matchedStrips"]["nodes"][0] in path and panel["node"] in path and by_ref[path[-1]]["tag"] == "body"
+        continuation = report["messages"]["rows"][-1]
+        origin = by_ref[continuation["verifiedAuthorRow"]]
+        assert origin["messageRef"] == by_ref[continuation["verifiedAuthorHeader"]]["messageRef"]
+
+        assert continuation["verifiedAuthorRef"] == by_ref[avatar_ref]["accountRef"]
+        wrapper = by_ref[continuation["labelOwners"]["nodes"][0]]
+        links = wrapper["attributes"]["aria-labelledby"]["links"]
+        assert links[0]["targetCount"] == 1 and links[0]["node"] == continuation["verifiedAuthorHeader"]
+        assert by_ref[links[2]["node"]]["visible"] is False
+        assert by_ref[links[2]["node"]]["messageRef"] == by_ref[continuation["node"]]["messageRef"]
+        assert by_ref[links[0]["node"]]["messageRef"] != by_ref[links[2]["node"]]["messageRef"]
+        reactions = continuation["reactions"]
+        assert reactions["matchedGroups"]["count"] == reactions["addControls"]["count"] == 1
+        assert reactions["matchedControls"]["count"] == 0 and not reactions["incomplete"]
+        assert reactions["groupContents"][0]["stateAndArtwork"]["count"] >= 2
+        page.locator("li h3").last.evaluate("h => h.after(h.cloneNode(true))")
+        ambiguous = run()
+        row = ambiguous["messages"]["rows"][-1]
+        wrapper = ambiguous["nodes"][row["labelOwners"]["nodes"][0] - 1]
+        link = wrapper["attributes"]["aria-labelledby"]["links"][0]
+        assert link["targetCount"] == 2 and link["node"] is None and row["verifiedAuthorRef"] is None
+        record("complete masked avatar ancestry, anonymous author bindings, duplicate labels and late accessory samples")
 
         scene(path_suffix="?token=SecretUrl#PrivateConversation")
         page.locator("aside").evaluate("(el,html) => el.outerHTML = html", account_strip_markup())

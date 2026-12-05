@@ -16,6 +16,33 @@ def account_strip_markup():
         <button aria-label="User Settings">Settings</button></div></section>"""
 
 
+def masked_account_markup():
+    return f'''<section class="panels_fixture">
+      <div class="container_fixture"><div role="button" aria-label="Synthetic profile">
+      <svg class="mask_fixture" width="24" height="24" aria-hidden="true">
+      <foreignObject width="24" height="24"><div class="avatarStack_fixture">
+      <img class="avatar_fixture" aria-hidden="true" width="16" height="16"
+        src="https://cdn.discordapp.com/avatars/{ACCOUNT}/abcd.png"></div></foreignObject></svg></div>
+      <div><button aria-label="User Settings">Settings</button></div></div></section>'''
+
+
+def grouped_markup(mid, source, selected_chip=True):
+    # The verified chip shape is synthetic. The observed strip alone proves no state.
+    chip = ('<div class="reaction_fixture"><button aria-pressed="true" aria-label="👍, normal reaction">'
+            '<img width="16" height="16" alt="👍" src="/assets/emoji.svg"></button></div>') if selected_chip else ''
+    return f'''<li class="messageListItem_fixture" id="chat-messages-{CHANNEL}-{mid}">
+      <div class="message_fixture wrapper_fixture"
+        aria-labelledby="message-username-{source} message-content-{mid} message-timestamp-{mid}"
+        aria-describedby="message-reactions-{mid}">
+      <span style="visibility:hidden"><span><time id="message-timestamp-{mid}"
+        datetime="2026-11-11T12:00:00Z">12:00</time></span></span>
+      <div id="message-content-{mid}">Synthetic continuation</div>
+      <div id="message-accessories-{mid}"><div id="message-reactions-{mid}" role="group" class="reactions_fixture">
+      {chip}<span><div role="button" class="reactionBtn_fixture" aria-expanded="false">
+      <svg width="16" height="16" aria-label="Add Reaction"></svg></div></span></div></div>
+      <button aria-label="More" aria-controls="actions-{mid}">More</button></div></li>'''
+
+
 def scene_markup(dm):
     scope = "@me" if dm else GUILD
     path = f"/channels/{scope}/{CHANNEL}"
@@ -90,6 +117,125 @@ def live_checks(browser):
         print("PASS  live adapter regression · " + label)
 
     reaction = OTHER + "/👍/normal"
+    continuation = str(int(OTHER) + 11)
+    scene()
+    page.locator("aside").evaluate("(el,html) => el.outerHTML = html", masked_account_markup())
+    strip = page.locator(".container_fixture")
+    check("masked stack in a unique settings strip identifies the operator", scan()["targets"][0]["key"] == OWN)
+    for label, mutation in (
+        ("duplicate masked artwork", "s.querySelector('svg').after(s.querySelector('svg').cloneNode(true))"),
+        ("competing settings strips", "s.after(s.cloneNode(true))"),
+        ("missing settings", "s.querySelector('button').remove()"),
+        ("missing mask", "s.querySelector('svg').removeAttribute('class')"),
+        ("missing stack", "s.querySelector('.avatarStack_fixture').removeAttribute('class')"),
+        ("competing account link", "s.insertAdjacentHTML('beforeend','<a href=/users/" + PEER + ">Profile</a>')"),
+    ):
+        strip.evaluate("s => {" + mutation + "}")
+        check(label + " blocks masked account identification", scan()["state"] == "ended")
+        page.locator("section").evaluate("(el,html) => el.outerHTML = html", masked_account_markup())
+
+    middle_id = str(int(OTHER) + 10)
+
+    def grouped(source=OWN, middle=False):
+        scene()
+        head = page.locator("#chat-messages-" + CHANNEL + "-" + source)
+        head.evaluate("""(row,html) => {
+            const wrapper = document.createElement('div');
+            wrapper.className = 'message_fixture groupStart_fixture';
+            wrapper.append(...row.childNodes);
+            row.append(wrapper);
+            row.insertAdjacentHTML('afterend',html);
+        }""", (grouped_markup(middle_id, source) if middle else '') + grouped_markup(continuation, source))
+
+    target = page.locator("#chat-messages-" + CHANNEL + "-" + continuation)
+    grouped()
+    target.evaluate("row => row.parentNode.append(row)")
+    check("an intervening peer with the same display name breaks the declared group",
+          not any(t["id"] == continuation for t in scan()["targets"]))
+    grouped(middle=True)
+    plan = scan()
+    check("consecutive wrappers independently bound to the same group head qualify",
+          [t["id"] for t in plan["targets"] if t["kind"] == "message"] == [OWN, middle_id, continuation])
+    check("continuation date comes from its hidden local timestamp",
+          [t["key"] for t in scan(everything=False, fromDate="2026-11-11", toDate="2026-11-11",
+                                   **{"from":1794355200000, "to":1794441599999})["targets"]] == [middle_id, continuation])
+    grouped(OTHER)
+    grouped_reaction = continuation + "/👍/normal"
+    check("peer continuation exposes only its selected accessory reaction", scan()["targets"][-1]["key"] == grouped_reaction)
+    wrapper = target.locator(":scope > .message_fixture")
+    for label, mutation in (
+        ("absent author relationship", "w.removeAttribute('aria-labelledby')"),
+        ("competing author references", "w.setAttribute('aria-labelledby',w.getAttribute('aria-labelledby')+' message-username-" + OWN + "')"),
+        ("missing source row", "document.querySelectorAll('li')[1].remove()"),
+        ("reference on quoted content", "w.firstElementChild.setAttribute('aria-labelledby',w.getAttribute('aria-labelledby')); w.removeAttribute('aria-labelledby')"),
+        ("duplicate author header", "const h=document.querySelectorAll('h3')[1]; h.after(h.cloneNode(true))"),
+        ("later author row", "w.parentNode.after(document.querySelectorAll('li')[1])"),
+        ("conflicting local avatar", "w.insertAdjacentHTML('beforeend','<img class=avatar_fake>')"),
+        ("timestamp outside its wrapper", "w.parentNode.append(w.querySelector('time'))"),
+    ):
+        wrapper.evaluate("w => {" + mutation + "}")
+        check(label + " excludes the continuation", not any(t["id"] == continuation for t in scan()["targets"]))
+        grouped(OTHER)
+    for label, mutation in (
+        ("new group marker on the target", "row.firstElementChild.classList.add('groupStart_test')"),
+        ("intervening new same-author group", "mid.firstElementChild.classList.add('groupStart_test')"),
+        ("intervening unidentified sibling", "mid.before(document.createElement('li'))"),
+        ("intervening system message", "mid.classList.add('systemMessage_test')"),
+        ("intervening separator", "mid.insertAdjacentHTML('beforebegin','<div role=separator></div>')"),
+        ("intervening conflicting local author", "mid.firstElementChild.insertAdjacentHTML('afterbegin','<a href=/users/" + PEER + ">Same name</a>')"),
+        ("intervening ambiguous header", "mid.firstElementChild.insertAdjacentHTML('afterbegin','<h3>Same name</h3>')"),
+        ("intervening missing relationship", "mid.firstElementChild.removeAttribute('aria-labelledby')"),
+        ("intervening reference to another author", "const w=mid.firstElementChild; w.setAttribute('aria-labelledby',w.getAttribute('aria-labelledby').replace('" + OWN + "','" + OTHER + "'))"),
+        ("competing header on the group head", "mid.previousElementSibling.firstElementChild.insertAdjacentHTML('beforeend','<span id=message-username-extra>Other</span>')"),
+        ("conflicting identity on the group head", "mid.previousElementSibling.dataset.authorId='" + PEER + "'"),
+        ("unmarked reference origin", "mid.previousElementSibling.firstElementChild.classList.remove('groupStart_fixture')"),
+    ):
+        grouped(middle=True)
+        target.evaluate("row => { const mid = row.previousElementSibling; " + mutation + "}")
+        result = scan()
+        check(label + " excludes the target from both operations",
+              result["state"] == "review" and not any(t["id"] == continuation for t in result["targets"]))
+
+    for source, key in ((OWN, continuation), (OTHER, grouped_reaction)):
+        grouped(source, middle=True)
+        scan()
+        start([key])
+        page.clock.run_for(1010)
+        target.evaluate("row => row.previousElementSibling.firstElementChild.classList.add('groupStart_test')")
+        page.clock.run_for(500)
+        check("group boundary inserted before dispatch stops " + ("deletion" if source == OWN else "reaction removal"),
+              page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
+
+    grouped(OTHER)
+    for label, mutation in (
+        ("incorrect accessories ID", "w.querySelector('[id^=message-accessories]').id += '0'"),
+        ("incorrect strip ID", "w.querySelector('[role=group]').id += '0'"),
+        ("unbound strip", "w.removeAttribute('aria-describedby')"),
+        ("ambiguous strip", "const g=w.querySelector('[role=group]');g.after(g.cloneNode(true))"),
+        ("quoted chip", "const c=w.querySelector('.reaction_fixture');const q=document.createElement('blockquote');c.after(q);q.append(c)"),
+    ):
+        wrapper.evaluate("w => {" + mutation + "}")
+        check(label + " excludes accessory reaction", grouped_reaction not in [t["key"] for t in scan()["targets"]])
+        grouped(OTHER)
+    wrapper.locator(".reactionBtn_fixture").evaluate("""b => {
+        b.setAttribute('aria-pressed','true'); b.setAttribute('aria-label','👍, normal reaction');
+        b.append(b.closest('[role=group]').querySelector('img').cloneNode(true));
+    }""")
+    check("Add Reaction cannot impersonate a pressed chip", scan()["targets"][-1]["key"] == grouped_reaction)
+    start([grouped_reaction])
+    page.clock.run_for(1010)
+    page.locator("h3").last.evaluate("h => h.replaceWith(h.cloneNode(true))")
+    page.clock.run_for(500)
+    check("replacement of the referenced header before dispatch stops without a click",
+          page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
+    grouped(OTHER)
+    scan()
+    start([grouped_reaction])
+    page.clock.run_for(1010)
+    wrapper.evaluate("(w, ids) => w.setAttribute('aria-labelledby',w.getAttribute('aria-labelledby').replace(ids[0],ids[1]))", [OTHER, OWN])
+    page.clock.run_for(500)
+    check("retargeting a declared author before dispatch stops without a click",
+          page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
     for dm in (True, False):
         scene(dm)
         plan = scan()
@@ -317,9 +463,9 @@ def live_checks(browser):
           page.evaluate("gestures.length===1 && sent.at(-1).results[0].outcome==='Unknown'") and
           bool(scan()["unresolved"]))
 
-    def wire_delete(case):
+    def wire_delete(case, message=OWN):
         page.evaluate("""([mode,mid]) => {
-          const row=document.querySelector('li'), more=row.querySelector('[aria-label="More"]');
+          const row=document.querySelector('li[id$="-'+mid+'"]'), more=row.querySelector('[aria-label="More"]');
           const hidden=(role)=>{
             const el=document.createElement('div'); el.hidden=true; el.setAttribute('role',role); document.body.append(el); return el;
           };
@@ -373,7 +519,18 @@ def live_checks(browser):
               };
             };
           };
-        }""",[case, OWN])
+        }""",[case, message])
+
+    grouped(middle=True)
+    wire_delete("receipt", continuation)
+    scan()
+    start([continuation])
+    page.clock.run_for(1200)
+    check("grouped message opens its own menu", page.evaluate("gestures.length===1 && !!document.querySelector('[role=menu]')"))
+    target.evaluate("row => row.before(document.querySelector('ol').lastElementChild)")
+    page.clock.run_for(500)
+    check("intervening peer after More blocks the Delete Message choice",
+          page.evaluate("sent.at(-1).state==='ended' && gestures.length===1 && !document.querySelector('[role=dialog]')"))
     for case, clicks, outcome in (("unrelated menu",1,"Failed"),("shared menu id",1,"Failed"),
                                   ("moderator delete only",1,"Failed"),("wrong dialog",2,"Unknown"),
                                   ("conflicting menu owner",1,"Failed"),("old menu",1,"Failed"),("conflicting menu",1,"Failed"),("user link menu",1,"Failed"),
