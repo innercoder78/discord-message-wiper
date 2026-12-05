@@ -3,6 +3,9 @@
   const $ = id => document.getElementById(id);
   if (location.protocol !== 'chrome-extension:') return;
   let port, revision, targets = [], proven = [], state = 'settings', pending = false;
+  let report, inspecting = false;
+  const debugging = () => $('debug-mode').checked;
+  const acting = () => ['running','paused'].includes(state);
   const selected = () => Array.from($('targets').querySelectorAll('input:checked'), el => targets[Number(el.value)]);
   function filter() {
     const everything = $('all').checked, fromDate = $('from').value, toDate = $('to').value;
@@ -12,14 +15,18 @@
   }
   function refresh() {
     const f = filter();
+    $('settings').disabled = debugging() || pending || acting();
+    $('debug-mode').disabled = pending || acting() || inspecting;
+    $('run-diagnostics').disabled = !debugging() || inspecting;
+    $('export-diagnostics').disabled = !debugging() || !report || inspecting;
     $('from').disabled = f.everything;
     $('to').disabled = f.everything;
     const valid = ['one-to-one','server-text'].includes(f.kind) && (!f.messages || f.displayName.trim()) && (f.everything || f.from <= f.to) && (f.messages || f.reactions);
-    $('scan').disabled = pending || !valid;
+    $('scan').disabled = debugging() || pending || acting() || !valid;
     const choice = selected();
     const needsTrial = choice.some(t => !proven.includes(t.capability));
     $('trial-label').hidden = !needsTrial;
-    $('start').disabled = state !== 'review' || !choice.length || !$('ack').checked || $('typed').value !== 'DELETE' ||
+    $('start').disabled = debugging() || pending || state !== 'review' || !choice.length || !$('ack').checked || $('typed').value !== 'DELETE' ||
       (needsTrial && (choice.length !== 1 || !$('trial').checked));
   }
   function clearConsent() {
@@ -44,7 +51,7 @@
     refresh();
   });
   function showReconciliation(actions) {
-    const busy = ['running','paused'].includes(state);
+    const busy = acting();
     $('reconciliation').hidden = !actions.length;
     $('unknown-actions').replaceChildren(...actions.map(action => {
       const item = document.createElement('div');
@@ -58,8 +65,10 @@
       button.disabled = true;
       check.onchange = () => { button.disabled = !check.checked; };
       button.onclick = () => {
-        if (!check.checked || button.disabled) return;
+        if (debugging() || pending || acting() || !check.checked || button.disabled) return;
         button.disabled = true;
+        pending = true;
+        refresh();
         port?.postMessage({cmd:'reconcile',rowId:action.rowId,attempt:action.attempt,checked:true});
       };
       item.append(label,button);
@@ -69,7 +78,6 @@
   function receive(msg) {
     pending = false;
     state = msg.state;
-    $('settings').disabled = ['running','paused'].includes(state);
     $('plan').hidden = state !== 'review';
     showReconciliation(msg.unresolved);
     if (state === 'review') {
@@ -127,14 +135,17 @@
     const [probe] = await chrome.scripting.executeScript({target,func:() => globalThis.discordWiperListening === true});
     if (!probe.result) await chrome.scripting.executeScript({target:{tabId:tab.id,documentIds:[probe.documentId]},
       files:['live/filters.js','live/dom.js','live/session.js']});
-    port = chrome.tabs.connect(tab.id,{documentId:probe.documentId,name:'discord-wiper'});
-    port.onMessage.addListener(receive);
-    port.onDisconnect.addListener(() => {
+    const connected = chrome.tabs.connect(tab.id,{documentId:probe.documentId,name:'discord-wiper'});
+    port = connected;
+    connected.onMessage.addListener(msg => {
+      if (port === connected && !debugging()) receive(msg);
+    });
+    connected.onDisconnect.addListener(() => {
       void chrome.runtime.lastError;
+      if (port !== connected) return;
       port = null;
       pending = false;
       state = 'settings';
-      $('settings').disabled = false;
       $('plan').hidden = true;
       showReconciliation([]);
       for (const id of ['pause','resume','skip','stop']) $(id).disabled = true;
@@ -143,8 +154,9 @@
     });
   }
   $('scan').onclick = async () => {
+    refresh();
+    if ($('scan').disabled) return;
     pending = true;
-    $('settings').disabled = true;
     $('plan').hidden = true;
     $('status').textContent = 'Inspecting loaded messages…';
     refresh();
@@ -153,7 +165,6 @@
       port.postMessage({cmd:'scan',filter:filter()});
     } catch (error) {
       pending = false;
-      $('settings').disabled = false;
       $('status').textContent = error.message;
       refresh();
     }
@@ -161,12 +172,85 @@
   $('start').onclick = () => {
     refresh();
     if ($('start').disabled) return;
-    $('start').disabled = true;
+    pending = true;
+    refresh();
     port.postMessage({cmd:'start',revision,typed:$('typed').value,ack:$('ack').checked,
       trial:$('trial').checked,keys:selected().map(t => t.key)});
     clearConsent();
   };
-  for (const cmd of ['pause','resume','skip','stop']) $(cmd).onclick = () => port?.postMessage({cmd});
+  for (const cmd of ['pause','resume','skip','stop']) $(cmd).onclick = () => {
+    if (!debugging() && !$(cmd).disabled) port?.postMessage({cmd});
+  };
+  $('debug-mode').addEventListener('change', () => {
+    if (pending || acting() || inspecting) {
+      $('debug-mode').checked = !debugging();
+      return;
+    }
+    $('diagnostics').hidden = !debugging();
+    $('operation').hidden = debugging();
+    $('run-note').hidden = debugging();
+    if (debugging()) {
+      const previous = port;
+      port = null;
+      previous?.disconnect();
+      state = 'settings';
+      targets = [];
+      proven = [];
+      $('targets').replaceChildren();
+      showReconciliation([]);
+      clearConsent();
+      revision = null;
+      $('plan').hidden = true;
+      $('progress').hidden = true;
+      $('status').textContent = 'Ready to inspect the open Discord view.';
+    } else {
+      report = null;
+      settingsChanged();
+    }
+    refresh();
+  });
+  $('run-diagnostics').onclick = async () => {
+    if (!debugging() || inspecting || pending || acting()) return;
+    inspecting = true;
+    report = null;
+    $('status').textContent = 'Inspecting the open Discord view…';
+    refresh();
+    try {
+      const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
+      if (!tab?.url || !/^https:\/\/discord\.com\/channels(?:[/?#]|$)/.test(tab.url)) {
+        $('status').textContent = 'Open the extension from a Discord Web channels view.';
+        return;
+      }
+      const [probe] = await chrome.scripting.executeScript({target:{tabId:tab.id,frameIds:[0]},
+        func:() => !!globalThis.DiscordWiperDOM});
+      const target = {tabId:tab.id,documentIds:[probe.documentId]};
+      if (!probe.result) await chrome.scripting.executeScript({target,files:['live/dom.js']});
+      const [{result}] = await chrome.scripting.executeScript({target,files:['live/diagnostics.js']});
+      if (result?.status === 'busy') {
+        $('status').textContent = 'Stop or finish the active Discord run before inspecting this tab.';
+      } else if (result?.status === 'complete') {
+        report = {...result.report, extensionVersion:chrome.runtime.getManifest().version};
+        $('status').textContent = 'Diagnostics complete. Export the sanitized JSON report.';
+      } else {
+        $('status').textContent = 'Reopen the extension from the active Discord Web channels view and try again.';
+      }
+    } catch {
+      $('status').textContent = 'Diagnostics could not inspect this tab. Reopen the extension from Discord Web and try again.';
+    } finally {
+      inspecting = false;
+      refresh();
+    }
+  };
+  $('export-diagnostics').onclick = () => {
+    if (!debugging() || !report || inspecting) return;
+    const file = new Blob([JSON.stringify(report,null,2) + '\n'], {type:'application/json'});
+    const link = $('diagnostic-download');
+    const url = URL.createObjectURL(file);
+    link.href = url;
+    link.click();
+    link.removeAttribute('href');
+    setTimeout(() => URL.revokeObjectURL(url),1000);
+  };
   window.addEventListener('pagehide',() => port?.disconnect(),{once:true});
   refresh();
 })();

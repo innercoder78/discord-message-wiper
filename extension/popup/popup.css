@@ -61,12 +61,14 @@ small {
   color: var(--muted);
 }
 
-.dates, .commands {
+.dates, .commands, .diagnostic-buttons {
   display: grid;
   gap: 8px;
 }
 
 .dates { grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); }
+
+.diagnostic-buttons { grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
 
 .commands {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 5.25rem), 1fr));

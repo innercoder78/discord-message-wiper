@@ -1,0 +1,319 @@
+// This injected script returns only a sanitized snapshot from the isolated world.
+(() => {
+  'use strict';
+  const d = globalThis.DiscordWiperDOM;
+  if (globalThis.discordWiperActionInProgress?.()) return {status:'busy'};
+  if (location.origin !== 'https://discord.com' || !/^\/channels(?:\/|$)/.test(location.pathname) || document.hidden) {
+    return {status:'unavailable'};
+  }
+
+  const sampleLimit = 12;
+  const rowLimit = 24;
+  const graph = [];
+  const references = new WeakMap();
+  const relationships = [];
+  const parents = [];
+  // Preserve only reviewed UI vocabulary. All other strings, including unknown
+  // class stems, attribute names, and accessibility labels, stay in the tab.
+  const tags = new Set(('a aside article blockquote button dd div dl dt em footer form h1 h2 h3 h4 header img input ' +
+    'label li main nav ol p section small span strong svg time title ul use').split(' '));
+  const classStems = new Set(('account accountContainer accountPanel accountProfilePopoutWrapper actions activityPanel app avatar avatarDecoration ' +
+    'avatarHoverTarget avatarStack avatarWrapper banner botTag button buttonContainer buttonInner buttonSection buttons channel ' +
+    'channelAvatar channelIcon channelTextArea chat chatContent childWrapper clickTarget clickable closeButton ' +
+    'compact container content contentWrapper controlButton controls defaultColor description divider embed ' +
+    'forumOrHome forwardedMessage groupStart guildIcon header headerText icon iconContainer iconWrapper inner ' +
+    'interactive layout link linkButton linkTop listItem main mainContent markup mask member memberInner ' +
+    'menu message messageContent messageListItem messagesWrapper modeSelected name nameTag panel panels ' +
+    'reaction reactionBtn reactionCount reactionInner reactionMe reactions replyBadge repliedMessage row ' +
+    'scroller scrollerContent scrollerInner section selected selectedRow side sidebar sidebarList status ' +
+    'statusWrapper systemMessage threadSidebar threadStarterMessage timestamp timestampInline title toolbar ' +
+    'topic typeDefault unread userArea userPanel username userSettings voicePanel withTagAsButton withTagless wrapper').split(' '));
+  const labels = [
+    'User area', 'Set Status', 'Your profile', 'Your account', 'User Settings', 'Channel header',
+    'Show User Profile', 'Hide User Profile', 'Messages', 'Direct Messages', 'Private Channels', 'Group DM', 'Group Direct Message',
+    'Text', 'Text Channel', 'Text icon', 'Text Channel icon', 'Announcement', 'Announcement Channel', 'News Channel',
+    'Public Thread', 'Private Thread', 'Thread', 'Forum', 'Forum Channel', 'Voice', 'Voice Channel', 'Voice Chat',
+    'Stage Channel', 'More', 'More Options', 'More message actions', 'Edit Message', 'Delete Message', 'Delete',
+    'Message deleted', 'Message deleted.', 'Message deleted!', 'Add Reaction', 'Reply', 'Forward', 'Send a gift',
+    'Mute', 'Deafen'
+  ];
+  const roles = new Set(('alert application button complementary dialog document feed group heading img link list ' +
+    'listbox listitem log main menu menuitem menuitemcheckbox menuitemradio navigation none option presentation region ' +
+    'search status tab tablist textbox toolbar tooltip tree treeitem').split(' '));
+  const relations = ['aria-activedescendant','aria-controls','aria-describedby','aria-details','aria-labelledby','aria-owns'];
+  const flags = ['aria-disabled','aria-expanded','aria-hidden','aria-modal','aria-pressed','aria-selected','contenteditable'];
+  const fields = [
+    'alt','aria-description','aria-label','aria-live','aria-roledescription','aria-current','aria-haspopup','data-list-id',
+    'data-list-item-id','data-message-id','data-user-id','data-author-id','data-channel-id','data-guild-id','data-testid',
+    'datetime','disabled','href','hidden','id','inert','role','src','srcset','style','tabindex','title','type','loading',
+    ...relations, ...flags
+  ];
+  const idStems = ['chat-messages', 'message-username', 'message-timestamp', 'message-content', 'message-accessories',
+    'message-reactions', 'actions', 'message-actions', 'popout', 'uid'];
+  const idPattern = value => {
+    const stem = idStems.find(prefix => value.startsWith(prefix + '-'));
+    if (!stem) return /^\d{15,22}$/.test(value) ? '<id>' : '<redacted>';
+    const rest = value.slice(stem.length + 1);
+    if (/^\d{15,22}-\d{15,22}$/.test(rest)) return stem + '-<id>-<id>';
+    return stem + (/^\d{15,22}$/.test(rest) ? '-<id>' : '-<redacted>');
+  };
+  const uiLabel = value => labels.find(label => label.toLowerCase() === value?.trim().toLowerCase()) || '<redacted>';
+
+  function routePattern(path) {
+    if (/^\/channels\/@me\/?$/.test(path)) return '/channels/@me';
+    if (/^\/channels\/@me\/\d{15,22}\/?$/.test(path)) return '/channels/@me/<id>';
+    if (/^\/channels\/\d{15,22}\/\d{15,22}\/?$/.test(path)) return '/channels/<id>/<id>';
+    if (/^\/channels\/\d{15,22}\/\d{15,22}\/\d{15,22}\/?$/.test(path)) return '/channels/<id>/<id>/<id>';
+    if (/^\/channels\/@me\/\d{15,22}\/\d{15,22}\/?$/.test(path)) return '/channels/@me/<id>/<id>';
+    return '/channels/<redacted>';
+  }
+  function urlPattern(value) {
+    if (!value || !URL.canParse(value, location.href)) return '<redacted>';
+    const url = new URL(value, location.href);
+    if (url.origin === location.origin) {
+      if (/^\/channels(?:\/|$)/.test(url.pathname)) return routePattern(url.pathname);
+      if (/^\/users\/\d{15,22}\/?$/.test(url.pathname)) return '/users/<id>';
+      if (url.pathname.startsWith('/assets/')) return '/assets/<redacted>';
+    }
+    if (['https://cdn.discordapp.com','https://media.discordapp.net'].includes(url.origin)) {
+      if (/^\/avatars\/\d{15,22}\//.test(url.pathname)) return 'Discord CDN /avatars/<id>/<asset>';
+      if (/^\/guilds\/\d{15,22}\/users\/\d{15,22}\/avatars\//.test(url.pathname)) {
+        return 'Discord CDN /guilds/<id>/users/<id>/avatars/<asset>';
+      }
+      if (url.pathname.startsWith('/embed/avatars/')) return 'Discord CDN /embed/avatars/<asset>';
+      if (url.pathname.startsWith('/emojis/')) return 'Discord CDN /emojis/<asset>';
+    }
+    return '<redacted>';
+  }
+  function timestampPattern(value) {
+    if (!Number.isFinite(Date.parse(value))) return 'unparseable';
+    return /(?:Z|[+-]\d\d:\d\d)$/.test(value) ? 'offset-bearing' : 'no explicit offset';
+  }
+  function attributePattern(el, name) {
+    const value = el.getAttribute(name);
+    if (name === 'id') return idPattern(value);
+    if (name === 'href' || name === 'src') return urlPattern(value);
+    if (name === 'datetime') return timestampPattern(value);
+    if (name === 'aria-label' || name === 'aria-roledescription') return uiLabel(value);
+    if (name === 'role') return roles.has(value) ? value : '<redacted>';
+    if (name === 'data-list-id') return value === 'chat-messages' ? value : '<redacted>';
+    if (name === 'data-list-item-id') {
+      if (/^(?:channels|chat-messages|guildsnav)___\d{15,22}$/.test(value)) return value.split('___')[0] + '___<id>';
+    }
+    if (name.startsWith('data-') && name.endsWith('-id')) return idPattern(value);
+    if (flags.includes(name) && ['true','false','mixed','plaintext-only'].includes(value)) return value;
+    if (name === 'aria-current' && ['page','true','false'].includes(value)) return value;
+    if (name === 'aria-haspopup' && ['true','false','menu','listbox','tree','grid','dialog'].includes(value)) return value;
+    if (name === 'tabindex' && ['0','-1'].includes(value)) return value;
+    return '<present>';
+  }
+  function classPattern(value) {
+    if (classStems.has(value)) return value;
+    const stem = /^([a-zA-Z]+)_[\w-]+$/.exec(value)?.[1];
+    return classStems.has(stem) ? stem + '_*' : '<redacted>';
+  }
+  function describe(el, ancestors = 3) {
+    if (!el) return null;
+    if (references.has(el)) return references.get(el);
+    const ref = graph.length + 1;
+    references.set(el, ref);
+    const tag = tags.has(el.localName) ? el.localName : '<other>';
+    const node = {ref, tag, visible:d.shown(el), classes:[...new Set([...el.classList].map(classPattern))], attributes:{}};
+    graph.push(node);
+    for (const name of fields.filter(name => el.hasAttribute(name))) {
+      if (relations.includes(name)) {
+        const tokens = el.getAttribute(name).trim().split(/\s+/).filter(Boolean);
+        const links = tokens.slice(0, sampleLimit).map(token => ({pattern:idPattern(token)}));
+        node.attributes[name] = {count:tokens.length, links};
+        relationships.push({tokens:tokens.slice(0, sampleLimit), links});
+      } else {
+        node.attributes[name] = attributePattern(el, name);
+      }
+    }
+    node.otherAttributeCount = el.attributes.length - Object.keys(node.attributes).length - Number(el.hasAttribute('class'));
+    if (tag === 'svg') {
+      const title = el.querySelector(':scope > title');
+      if (title) node.svgTitle = uiLabel(title.textContent);
+    }
+    if (tag === 'a' || tag === 'img') node.suppliesAccountId = !!d.account(el);
+    parents.push({node, parent:el.parentElement});
+    if (ancestors && el.parentElement !== document.body) describe(el.parentElement, ancestors - 1);
+    return ref;
+  }
+  function sample(elements) {
+    const unique = [...new Set(elements)];
+    return {count:unique.length, nodes:unique.slice(0, sampleLimit).map(el => describe(el))};
+  }
+  function check(read) {
+    try {
+      return {result:'matched', value:read()};
+    } catch (error) {
+      return {result:'failed', reason:error instanceof d.EvidenceError ? error.message : 'An evidence check failed.'};
+    }
+  }
+  const outcome = ({result,reason}) => reason ? {result,reason} : {result};
+  const select = (root, selector) => root ? d.all(root, selector) : [];
+  const controls = 'button,[role="button"]';
+  const accountCandidates = select(document, d.panelSelector);
+  const panelMatches = d.accountPanels();
+  const accountCheck = check(d.currentAccount);
+  const settingsControls = select(document, d.settingsSelector);
+  const accountRegions = [...new Set([
+    ...accountCandidates,
+    ...select(document, 'aside,[class*="accountPanel_"],[class*="userPanel_"],[class*="userArea_"]'),
+    ...settingsControls.map(el => el.parentElement?.parentElement).filter(Boolean)
+  ])];
+  const account = {
+    check:outcome(accountCheck),
+    panelCandidates:sample(accountCandidates),
+    matchedPanels:sample(panelMatches),
+    settingsControls:sample(settingsControls),
+    verifiedProfile:describe(accountCheck.value?.self),
+    regions:sample(accountRegions),
+    panels:accountRegions.slice(0, sampleLimit).map(panel => {
+      const matches = d.profileControls(panel);
+      const self = matches.wrappers[0] || matches.explicit[0];
+      return {
+        node:describe(panel),
+        panelSelector:!panel.matches(d.panelSelector) ? 'unmatched' : panelMatches.includes(panel) ? 'matched' :
+          d.shown(panel) ? 'excluded by containing region' : 'hidden',
+        directChildren:sample(panel.children),
+        stripCandidates:sample(select(panel, d.stripSelector)),
+        matchedStrips:sample(matches.strips),
+        stripEvidence:select(panel,d.stripSelector).slice(0, sampleLimit).map(strip => ({
+          node:describe(strip), visibleSettings:sample(d.visible(strip,d.settingsSelector))
+        })),
+        profileCandidates:sample(select(panel, d.profileSelector)),
+        matchedExplicitProfiles:sample(matches.explicit),
+        wrapperCandidates:sample(select(panel, d.wrapperSelector)),
+        matchedWrappers:sample(matches.wrappers),
+        controls:sample(select(panel, controls + ',[tabindex],[aria-haspopup]')),
+        identityCandidates:sample(select(panel, 'img,a[href]')),
+        selectorIdentitySources:sample(self ? d.accountSources(self,matches.explicit,matches.wrappers).sources : [])
+      };
+    })
+  };
+
+  const route = d.activeRoute();
+  const [,guild,channel] = route || [];
+  const historyMatches = d.visible(document, d.historySelector);
+  const list = d.single(historyMatches);
+  const main = list?.closest('main,[role="main"]');
+  const navMatches = route ? d.selectedLinks(guild, channel, main) : [];
+  const navCandidates = route ? select(document, 'a[href^="/channels/"]').filter(el => {
+    const path = new URL(el.href, location.href).pathname;
+    const base = '/channels/' + guild + '/' + channel;
+    return path === base || path.startsWith(base + '/');
+  }) : [];
+  const navRoots = select(document, 'nav,[role="navigation"]');
+  const selected = '[aria-current="page"],[aria-selected="true"],[class*="modeSelected_"],[class*="selected_"]';
+  const scope = check(d.scope);
+  const mainRegions = select(document, 'main,[role="main"]');
+  const historyCandidates = select(document, d.historySelector + ',[data-list-id="chat-messages"],[class*="scrollerInner_"],[role="log"]')
+    .concat(mainRegions.flatMap(region => select(region, 'ol,[role="list"]')));
+  const conversation = {
+    check:outcome(scope),
+    route:routePattern(location.pathname),
+    routeFamily:route ? guild === '@me' ? 'DM route' : 'Server route' : 'Other Discord channels view',
+    navRoots:sample(navRoots),
+    routeLinks:sample(navCandidates),
+    selectedLinks:sample(navMatches),
+    selectedNavigation:sample(navRoots.flatMap(nav => select(nav, selected))),
+    routeLinkEvidence:navCandidates.slice(0, sampleLimit).map(link => ({
+      node:describe(link),
+      iconsAndArtwork:sample(select(link, 'svg,[role="img"],img')),
+      channelTypes:d.channelIconNames(link).slice(0, sampleLimit).map(uiLabel)
+    })),
+    mainRegions:sample(mainRegions),
+    histories:sample(historyCandidates),
+    matchedHistories:sample(historyMatches),
+    composers:sample(select(document, '[role="textbox"],[contenteditable="true"]')),
+    matchedComposers:sample(main ? d.writableComposers(main) : []),
+    headerControls:sample(select(document, 'header button,header [role="button"],[role="toolbar"] button,[role="toolbar"] [role="button"]')),
+    matchedDmProfileControls:sample(main ? d.dmProfileControls(main,list) : [])
+  };
+
+  const exactRows = select(document, d.rows);
+  const rowCandidates = select(document, d.rows + ',[id^="chat-messages-"],[class*="messageListItem_"],' +
+    '[data-list-id="chat-messages"] [role="listitem"],[data-list-id="chat-messages"] > li');
+  const rowIds = new Map();
+  for (const row of select(list, d.rows)) rowIds.set(row.id, (rowIds.get(row.id) || 0) + 1);
+  const exclusions = {};
+  const rows = rowCandidates.slice(0, rowLimit).map(row => {
+    const [,rowChannel,id] = d.rowId.exec(row.id) || [];
+    const rowScope = scope.value || {list, channel};
+    let exclusion;
+    const verification = check(() => {
+      if (!rowScope.list) exclusion = 'Row identity or history';
+      else d.rowInfo(row, rowScope, reason => { exclusion = reason; });
+    });
+    const {headers,timestamps} = id ? d.rowSelectors(row,id) : {headers:[],timestamps:[]};
+    const reason = list?.contains(row) && rowIds.get(row.id) > 1 ? 'Duplicate row identity' : verification.reason || exclusion;
+    if (reason) exclusions[reason] = (exclusions[reason] || 0) + 1;
+    const host = {row,id};
+    const reactionGroups = d.reactionGroups(host);
+    const chips = d.reactionControls(host);
+    let incomplete = false;
+    const reactions = check(() => d.reactions(host, () => { incomplete = true; }));
+    const buttons = select(row, controls + ',[role="menuitem"]');
+    const reactionCandidates = d.reactionSelector + ',[class*="reactions_"],[class*="reactionInner_"]';
+    const reactionButtons = buttons.filter(el => el.hasAttribute('aria-pressed') || el.closest(reactionCandidates));
+    return {
+      node:describe(row),
+      matchesRowSelector:row.matches(d.rows),
+      channelMatchesRoute:rowChannel && channel ? rowChannel === channel : null,
+      check:reason ? {result:'excluded',reason} : {result:scope.value ? 'matched' : 'row evidence only'},
+      headerCandidates:sample(select(row, '[id^="message-username-"],[class*="username_"],h2,h3')),
+      matchedHeaders:sample(headers),
+      avatarCandidates:sample(select(row, 'img[class*="avatar"],a[href^="/users/"]')),
+      timestampCandidates:sample(select(row, 'time,[id^="message-timestamp-"]')),
+      matchedTimestamps:sample(timestamps),
+      reactions:{
+        groups:sample(select(row, reactionCandidates)),
+        matchedGroups:sample(reactionGroups),
+        controls:sample(reactionButtons),
+        artwork:sample(reactionButtons.slice(0, sampleLimit).flatMap(el => select(el,'img,svg'))),
+        matchedControls:sample(chips),
+        check:outcome(reactions),
+        incomplete,
+        chips:chips.slice(0, sampleLimit).map(control => ({
+          node:describe(control),
+          variant:d.reactionIdentity(control)?.variant || null,
+          enabled:d.enabled(control)
+        })),
+        ambiguousSelectedIdentity:reactions.value?.some(chip => chip.enabled && chip.pressed === 'true' &&
+          reactions.value.filter(other => other.emoji === chip.emoji && other.variant === chip.variant).length !== 1) || false
+      },
+      actions:{
+        candidates:sample(buttons),
+        rowOwnedEnabled:sample(d.controls(host)),
+        matchedMore:sample(d.moreControls(host))
+      }
+    };
+  });
+  const surfaces = d.visible(document,d.surfaces);
+  const feedback = d.visible(document,d.feedback);
+  const actions = {
+    surfaces:sample(surfaces),
+    currentSurfaceControls:sample(surfaces.slice(0, sampleLimit).flatMap(surface =>
+      d.surfaceControls(surface, controls + ',[role="menuitem"],[role="heading"],h1,h2,h3'))),
+    feedback:sample(feedback)
+  };
+  // Resolve only to nodes already included in the report. Export no DOM IDs.
+  for (const {node,parent} of parents) node.parent = references.get(parent) || null;
+  for (const {tokens,links} of relationships) {
+    tokens.forEach((token,index) => {
+      const target = document.getElementById(token);
+      links[index].targetPresent = !!target;
+      links[index].node = references.get(target) || null;
+    });
+  }
+  return {
+    status:'complete',
+    report:{
+      schemaVersion:1, limits:{nodesPerSample:sampleLimit, rows:rowLimit},
+      account, conversation, messages:{candidates:rowCandidates.length, selectorMatches:exactRows.length,
+        excludedInSample:exclusions, rows}, actions, nodes:graph
+    }
+  };
+})();

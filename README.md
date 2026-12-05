@@ -14,6 +14,16 @@ This unpacked Chrome extension inspects messages loaded in the active Discord We
 
 Check the exact message or reaction in Discord and dismiss any leftover menu or confirmation. Once you know the outcome, reopen the popup in that conversation and scan. Under **Resolve unknown actions**, acknowledge the exact target and select **Record manual reconciliation**. This records your check without changing anything in Discord. Any further action requires a fresh scan and confirmation. A full Discord reload or closing the tab ends the in-memory session. If that happens while an outcome is uncertain, check it manually before starting again.
 
+## Collect a Debug Mode report
+
+1. Open the Discord Web view where you saw the problem. If the problem involves a message or reaction, bring it into the loaded conversation before opening the extension.
+2. Open the extension from Chrome’s toolbar, check **Debug Mode**, and click **Run Diagnostics**. Debug Mode starts unchecked every time you open the popup. It inspects the loaded view even when the account or conversation check fails. It works on the Channels home page and in conversation types unavailable for actions.
+3. Click **Export Diagnostic Report** to save `discord-wiper-diagnostics.json` locally. Attach the JSON when sharing the issue for analysis. This workflow uses the popup alone.
+
+Debug Mode keeps Discord untouched. It reads the rendered interface without clicking, scrolling, opening menus, or sending network requests. The JSON includes selector results, counts, and samples of element types, class patterns, accessibility attributes, and relationships. It redacts names, message content, identifiers, timestamp values, URLs, and unknown attribute and class values. The report stays in the popup until you leave Debug Mode or close the popup. Export saves a local copy.
+
+You can enable Debug Mode before or after a run. Entering it clears the reviewed targets and consent. After leaving it, scan again and complete the normal confirmation steps before acting.
+
 ## Report a bug
 
 Open **Issues → New issue** in this repository. Include the extension version or commit, Chrome and OS versions, interface language, conversation type, selected operation and reaction variant if applicable. Include the popup’s diagnostic sentence or the counts of rows missing an author header, account ID or original sent time. A channel-type mismatch means the popup selection and open tab disagree. A missing account ID means the visible profile control could be located but could not establish ownership. For a filter issue, describe the difference using invented names or relative dates. For an **Unknown** result, report what you observed afterward without repeating the action.

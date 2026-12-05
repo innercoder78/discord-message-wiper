@@ -29,11 +29,17 @@ Discord may expose none of these bindings in a given build. A scan can find no e
 
 An outstanding action becomes Unknown if the popup disconnects before the result is verified, including when the Delete Message choice has opened a confirmation. The tab document remembers the affected message across popup reopen and in-page navigation. Manual reconciliation requires the original conversation and account, a clear Discord action surface and explicit acknowledgment. This evidence lives in memory for the tab document. Reloading Discord or closing its tab ends that session.
 
+## Diagnostic evidence
+
+[Debug Mode](../README.md#collect-a-debug-mode-report) runs the current rendered-interface checks and records the first blocking account or scope result alongside independent evidence for navigation, histories, composers, loaded rows, reactions, and action controls. When scope is blocked, a row can show valid structural evidence while its ownership and eligibility remain unverified. A menu, dialog, or feedback surface appears in the report only if Discord had already rendered it. Debug Mode performs no interaction to reveal additional controls.
+
+The JSON includes up to 24 row samples in document order and 12 elements per selector sample, with counts for the full candidate sets. Element references connect reported parents and accessibility targets within that report. The collector emits reviewed class stems and attribute patterns, replaces other values with placeholders, and drops raw text, IDs, timestamps, URLs, and CSS hashes. Each report describes one snapshot of the current tab. Run it again after switching views or loading a different portion of history.
+
 ## Ordinary-use validation
 
 Use the [unpacked installation and test steps](../README.md#install-for-a-controlled-test). Scan first in a controlled DM. Compare the displayed channel, author IDs and times against the expected messages, including a peer message with the same visible name if available. Repeat separately in an ordinary server text channel. Check unsupported views, navigation during pause, a missing date and a one-day interval. Each destructive test requires fresh consent in the popup for its selected target.
 
-When the popup stops, report its diagnostic sentence. When it opens a review, the evidence counts can explain why only some rows qualified. An unrecognized reaction variant blocks the reaction scan. Turning off reaction removal allows a message-only scan. If a menu or dialog fails verification, dismiss it in Discord. An Unknown outcome requires manual reconciliation. The popup's diagnostic wording and aggregate counts can be shared without copying the target list.
+When the popup stops, run Debug Mode and include the exported JSON and the diagnostic sentence. When it opens a review, the evidence counts can explain why only some rows qualified. An unrecognized reaction variant blocks the reaction scan. Turning off reaction removal allows a message-only scan. If a menu or dialog fails verification, dismiss it in Discord. An Unknown outcome requires manual reconciliation. The popup's diagnostic wording and aggregate counts can be shared without copying the target list.
 
 Record the browser version, locale, conversation type, selected operation and the wording of any block or outcome. A report can say that a peer row was excluded, a target-specific dialog could not be identified, or the remaining reaction became unselected. Omit actual identifiers and message text. No developer tools are required.
 
