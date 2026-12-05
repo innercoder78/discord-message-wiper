@@ -1,0 +1,208 @@
+// Values supplied by the executor are fixed labels, counts and decisions.
+// Page elements enter the report only through the structural allowlists below.
+(() => {
+  'use strict';
+  if (globalThis.createDiscordWiperTrace) return;
+  const tags = new Set('html body main ol ul li div span button a img svg path section input aside h1 h2 h3 h4 time dialog header footer p form'.split(' '));
+  const roles = new Set('button menu menuitem menuitemcheckbox menuitemradio dialog alertdialog alert status log region toolbar group link textbox heading list listbox option tooltip presentation none'.split(' '));
+  const stems = ['buttonContainer','buttons','wrapper','message','messageListItem','contents','button',
+    'menu','item','submenu','separator','label','layer','layerContainer','overlay','modal','dialog','backdrop',
+    'popout','popover','toast','notice','notification','status','alert','heading','header','footer','content','container'];
+  const surfacePhase = {controls:'menu', menu:'confirmation', dialog:'feedback'};
+  const surfaceHints = '[role~="menu"],[role~="dialog"],[role~="alertdialog"],[role~="alert"],[role~="status"],' +
+    '[role~="log"],[aria-modal],[aria-live],dialog,[popover],' +
+    ['menu','submenu','modal','dialog','popout','popover','toast','notice','notification','status','alert'].map(stem =>
+      '[class^="' + stem + '_"],[class*=" ' + stem + '_"]').join(',');
+  const controls = 'button,a,[role],[tabindex],[aria-label],[aria-labelledby],[aria-describedby],[aria-details],' +
+    '[aria-controls],[aria-live],input,summary,h1,h2,h3,h4';
+  const fields = ['role','aria-label','aria-roledescription','aria-description','aria-hidden','aria-expanded','aria-haspopup',
+    'aria-modal','aria-disabled','aria-live','aria-atomic','aria-relevant','aria-busy','disabled','hidden','inert',
+    'title','id','href','src','open','popover','data-state','data-popover','data-menu','data-message-id','data-list-item-id','data-testid'];
+  const idPatterns = /^(?:message-(?:delete|edit|actions)|message|message-actions)$/;
+  const generatedIds = /^(chat-messages|message-username|message-timestamp|message-content|message-accessories|message-reactions|actions|popout|uid)(?=-)/;
+  const idShape = value => idPatterns.test(value) ? value : generatedIds.exec(value)?.[1] || 'redacted';
+  const idrefs = ['aria-labelledby','aria-describedby','aria-details','aria-controls','aria-owns','aria-activedescendant','aria-errormessage','popovertarget','commandfor'];
+  const states = new Set('true false menu dialog listbox tree grid polite assertive off 0 -1'.split(' '));
+  const uiLabels = new Map(['More','More Options','More Message Actions','Message Actions','Edit Message','Delete Message',
+    'Confirm Delete','Delete','Cancel','Close','Message Deleted','Message Deleted.','Message Deleted!','Message was deleted',
+    'Message was deleted.','Dismiss','Copy Message Link','Reply','Forward','Add Reaction','Pin Message','Mark Unread']
+    .map(label => [label.toLowerCase(),label]));
+  const uiLabel = value => value.length <= 48 && uiLabels.get(value.trim().toLowerCase()) || 'redacted';
+  const nodeLimit = 5;
+  const mutationLimit = 32;
+  const sampleLimit = 16;
+  globalThis.createDiscordWiperTrace = panel => {
+    const start = performance.now();
+    const refs = new WeakMap();
+    let count = 0;
+    const report = {schemaVersion:2, eventLimit:384, omitted:0,
+      surfaceLimits:{roots:nodeLimit, mutationRecords:mutationLimit, changesPerDispatch:sampleLimit,
+        descendants:8, idrefsPerAttribute:4}, surfaceChangesOmitted:0, events:[]};
+    let watch;
+    const d = globalThis.DiscordWiperDOM;
+    function ref(el) {
+      if (!el) return null;
+      if (!refs.has(el) && count < 2048) refs.set(el, ++count);
+      return refs.get(el) || null;
+    }
+    function node(el) {
+      if (!el) return null;
+      return {ref:ref(el), tag:tags.has(el.localName) ? el.localName : 'other',
+        role:roles.has(el.getAttribute('role')) ? el.getAttribute('role') : null,
+        classes:stems.filter(stem => [...el.classList].some(name => name.startsWith(stem + '_'))), panel:el === panel};
+    }
+    function position(el) {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      const x = r.left + r.width / 2, y = r.top + r.height / 2;
+      const hit = document.elementFromPoint(x,y);
+      const ancestry = [];
+      for (let parent = el; parent && ancestry.length < 6; parent = parent.parentElement) ancestry.push(node(parent));
+      const chain = [];
+      for (let parent = hit; parent && chain.length < 5; parent = parent.parentElement) chain.push(node(parent));
+      let scroller = el.parentElement;
+      while (scroller && scroller.scrollHeight <= scroller.clientHeight) scroller = scroller.parentElement;
+      return {ancestry, rect:[r.left,r.top,r.width,r.height].map(Math.round),
+        viewport:[innerWidth,innerHeight], scroll:[Math.round(scrollX),Math.round(scrollY)],
+        ancestorScroll:scroller ? [ref(scroller),Math.round(scroller.scrollTop),scroller.clientHeight,scroller.scrollHeight] : null,
+        focus:node(document.activeElement), documentFocus:document.hasFocus(), hit:chain,
+        containsHit:!!hit && el.contains(hit), panelHit:!!panel && hit === panel};
+    }
+    function event(type, collect) {
+      // A missing observation must never turn into an execution failure.
+      try {
+        const details = collect?.() || {};
+        const entry = {ms:Math.round(performance.now()-start), type, ...structuredClone(details)};
+        if (report.events.length === report.eventLimit) {
+          report.events.splice(32,1);
+          report.omitted++;
+        }
+        report.events.push(entry);
+      } catch { report.omitted++; }
+    }
+    function element(el, target) {
+      const result = {...node(el), connected:el.isConnected, parent:node(el.parentElement),
+        visible:d.shown(el), enabled:d.enabled(el), attributes:{}, relationships:{}};
+      const a = result.attributes;
+      for (const name of fields) {
+        const value = el.getAttribute(name);
+        if (value === null) continue;
+        if (name === 'role') a.role = result.role || 'redacted';
+        else if (name === 'aria-label' || name === 'title') a[name] = uiLabel(value);
+        else if (name === 'id') a.id = idShape(value);
+        else a[name] = name.startsWith('aria-') && states.has(value) ? value : 'present';
+      }
+      if (el.hasAttribute('tabindex')) {
+        const value = el.getAttribute('tabindex');
+        a.tabindex = ['0','-1'].includes(value) ? value : 'present';
+      }
+      // Read only a short label candidate and discard its value unless it exactly
+      // matches fixed UI vocabulary. Limit text traversal through preview markup.
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let text = '', part;
+      for (let i = 0; i < 8 && text.length <= 48 && (part = walker.nextNode()); i++) {
+        text += part.data.slice(0,49-text.length);
+        if (i === 7) part = walker.nextNode();
+      }
+      if (text) result.textLabel = part || text.length > 48 ? 'redacted' : uiLabel(text);
+      for (const name of idrefs) {
+        const value = el.getAttribute(name);
+        if (value === null) continue;
+        // Resolve IDs in memory. Export only report-local references and counts.
+        if (value.length > 1024) {
+          result.relationships[name] = {truncated:true};
+          continue;
+        }
+        const tokens = value.trim().split(/\s+/).filter(Boolean);
+        result.relationships[name] = {count:tokens.length, links:tokens.slice(0,4).map(token => {
+          const matches = document.querySelectorAll('#' + CSS.escape(token));
+          const targets = [];
+          for (let i = 0; i < Math.min(3,matches.length); i++) targets.push(ref(matches[i]));
+          return {shape:idShape(token), matches:matches.length, targets,
+            reviewedRow:token === target.rowId};
+        })};
+      }
+      return result;
+    }
+    function descendants(root, target) {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+      const prominent = [], other = [];
+      let child;
+      for (let i = 0; i < 60 && (child = walker.nextNode()); i++) {
+        (child.matches(controls) ? prominent : other).push(child);
+      }
+      const sample = [...prominent.slice(0,6),...other.slice(0,2)];
+      return {truncated:!!child || prominent.length + other.length > sample.length,
+        nodes:sample.map(el => element(el,target))};
+    }
+    function surfaceSnapshot(active, moment, records) {
+      const {phase, trigger, target} = active;
+      event('action surfaces', () => {
+        // Prefer changed roots. This also samples fresh markup with no recognized
+        // role, class or name. The executor never consumes these candidates.
+        const candidates = new Map();
+        function add(el, source) {
+          if (!el || el === panel || el.matches('html,body,head,script,style,link')) return;
+          if (!candidates.has(el)) candidates.set(el,source);
+        }
+        for (const record of records.slice(0,mutationLimit)) {
+          if (record.type === 'childList') {
+            for (const [nodes, source] of [[record.addedNodes,'added'],[record.removedNodes,'removed']]) {
+              for (let i = 0; i < Math.min(nodes.length, nodeLimit); i++) {
+                const el = nodes[i];
+                if (el.nodeType === Node.ELEMENT_NODE) {
+                  add(el,source);
+                  add(el.querySelector(surfaceHints),source);
+                }
+              }
+            }
+          }
+          const el = record.target.nodeType === Node.ELEMENT_NODE ? record.target : record.target.parentElement;
+          add(el?.closest(surfaceHints), 'changed surface');
+          if (trigger !== el && !target.row.contains(el)) add(el,'changed element');
+        }
+        const hinted = document.querySelectorAll(surfaceHints);
+        for (let i = 0; i < Math.min(hinted.length,32); i++) {
+          if (d.shown(hinted[i])) add(hinted[i],'visible surface');
+        }
+        for (let i = 0; i < Math.min(hinted.length,nodeLimit); i++) add(hinted[i],'surface hint');
+        const focus = document.activeElement;
+        return {phase, moment, row:ref(target.row), rowConnected:target.row.isConnected,
+          trigger:element(trigger,target), focus:node(focus), mutationRecords:records.length, hintCount:hinted.length,
+          candidates:candidates.size, samples:[...candidates].slice(0,nodeLimit).map(([el,source]) => ({
+            source, node:element(el,target), ...descendants(el,target)
+          }))};
+      });
+    }
+    function finishAction() {
+      if (!watch) return;
+      const active = watch;
+      watch = null;
+      try {
+        const records = active.observer.takeRecords();
+        active.observer.disconnect();
+        surfaceSnapshot(active,'before leaving phase',records);
+      } catch { report.omitted++; }
+    }
+    function watchAction(phase, trigger, target) {
+      finishAction();
+      try {
+        const active = {phase:surfacePhase[phase],trigger,target,changes:0};
+        active.observer = new MutationObserver(records => {
+          if (active.changes++ < sampleLimit) surfaceSnapshot(active,'render change',records);
+          else report.surfaceChangesOmitted++;
+        });
+        active.observer.observe(document.documentElement, {subtree:true,childList:true,attributes:true,characterData:true,
+          attributeFilter:[...fields,...idrefs,'class','style','tabindex']});
+        watch = active;
+        surfaceSnapshot(active,'before dispatch',[]);
+      } catch { report.omitted++; }
+    }
+    function afterDispatch() {
+      if (!watch) return;
+      try { surfaceSnapshot(watch,'after dispatch',watch.observer.takeRecords()); }
+      catch { report.omitted++; }
+    }
+    return {event, ref, position, report, watchAction, afterDispatch, finishAction};
+  };
+})();

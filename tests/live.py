@@ -50,9 +50,10 @@ def scene_markup(dm, toolbar=None):
     icon = img if dm else '<svg width="12" height="12" aria-label="Text Channel"></svg>'
     styles = ""
     if toolbar:
-        assert toolbar in ("hover", "focus-within")
+        assert toolbar in ("mouseover", "hover", "focus-within")
+        active = ".message_fixture.revealed" if toolbar == "mouseover" else ".message_fixture:" + toolbar
         styles = f"""<style>.buttons_fixture {{opacity:0;pointer-events:none}}
-            .message_fixture:{toolbar} .buttons_fixture {{opacity:1;pointer-events:auto}}</style>"""
+            {active} .buttons_fixture {{opacity:1;pointer-events:auto}}</style>"""
 
     def row(mid, author):
         more = f'<button aria-label="More" aria-controls="actions-{mid}">More</button>'
@@ -75,8 +76,8 @@ def scene_markup(dm, toolbar=None):
         <div role="textbox" contenteditable="true">Compose</div></main>'''
 
 
-def wire_delete(page, case, message=OWN, context_menu=False):
-    page.evaluate("""([mode,mid,contextMenu]) => {
+def wire_delete(page, case, message=OWN):
+    page.evaluate("""([mode,mid]) => {
       const row=document.querySelector('li[id$="-'+mid+'"]'), more=row.querySelector('[aria-label="More"]');
       const hidden=(role)=>{
         const el=document.createElement('div'); el.hidden=true; el.setAttribute('role',role); document.body.append(el); return el;
@@ -85,11 +86,25 @@ def wire_delete(page, case, message=OWN, context_menu=False):
       const staleDialog=mode==='old dialog'?hidden('dialog'):null;
       const staleReceipt=mode==='old receipt'?hidden('status'):null;
       const openMenu=()=>{
-        if (!contextMenu && mode !== 'unlinked') more.setAttribute('aria-controls','actions-'+mid);
+        if (mode === 'unlinked') more.removeAttribute('aria-controls');
+        else more.setAttribute('aria-controls','actions-'+mid);
         const menu=staleMenu || document.createElement('div'); menu.hidden=false;
         menu.id=mode==='unrelated menu'?'alien':'actions-'+mid;
         menu.setAttribute('role','menu');
-        if(contextMenu && mode !== 'unlinked') menu.setAttribute('aria-details',mode==='wrong row' ? row.nextElementSibling.id : row.id);
+        if(mode==='undetected menu'){
+          menu.setAttribute('role','listbox');
+          menu.className='menu_SecretSelector';
+          menu.setAttribute('aria-label','PrivateConversation');
+          menu.setAttribute('data-testid','SecretAttribute');
+          menu.setAttribute('aria-labelledby','synthetic-menu-heading');
+          menu.innerHTML='<h3 id="synthetic-menu-heading">Message Actions</h3><h3 id="synthetic-menu-heading">PrivateMessageBody</h3>';
+        }
+        if(mode==='unmarked menu'){
+          menu.removeAttribute('role');
+          menu.removeAttribute('id');
+          more.removeAttribute('aria-controls');
+        }
+        if(mode==='wrong row') menu.setAttribute('aria-details',row.nextElementSibling.id);
         const item=document.createElement('button'); item.setAttribute('role','menuitem'); item.textContent='Delete Message';
         document.body.append(menu); menu.append(item);
         if(mode!=='moderator delete only'){
@@ -116,9 +131,26 @@ def wire_delete(page, case, message=OWN, context_menu=False):
             dialog.removeAttribute('aria-details');
             if(mode==='user link dialog') dialog.insertAdjacentHTML('afterbegin','<a href="'+location.pathname+'/'+mid+'">link</a>');
           }
+          if(mode==='undetected dialog'){
+            dialog.setAttribute('role','alertdialog');
+            dialog.setAttribute('aria-describedby','synthetic-private-preview');
+            dialog.insertAdjacentHTML('afterbegin','<p id="synthetic-private-preview">PrivateMessageBody</p>');
+          }
           document.body.append(dialog);
           dialog.querySelector('button').onclick=()=>{
             dialog.remove(); row.remove();
+            if(mode==='undetected feedback'){
+              setTimeout(()=>{
+                const toast=document.createElement('section');
+                toast.id='secret-status-id';
+                toast.className='toast_SecretSelector';
+                toast.setAttribute('aria-live','polite');
+                toast.setAttribute('aria-details',row.id);
+                toast.innerHTML='<span>Message was deleted.</span><a href="https://example.invalid/SecretUrl">Dismiss</a>';
+                document.body.append(toast);
+                setTimeout(()=>toast.remove(),25);
+              },30);
+            }
             if(['receipt','old receipt','wrong receipt','user link receipt','duplicate receipt'].includes(mode)){
               const status=staleReceipt || document.createElement('div'); status.hidden=false; status.setAttribute('role','status');
               status.setAttribute('aria-details',mode==='wrong receipt'?'another-row':row.id);
@@ -133,13 +165,12 @@ def wire_delete(page, case, message=OWN, context_menu=False):
           };
         };
       };
-      if(contextMenu) row.addEventListener('contextmenu',event=>{
-        if(event.target!==row.firstElementChild || event.button!==2) return;
-        event.preventDefault();
-        openMenu();
+      row.addEventListener('mouseover', event => {
+        if (event.target === row) row.firstElementChild.classList.add('revealed');
       });
-      else more.onclick=openMenu;
-    }""",[case, message, context_menu])
+      more.onclick=openMenu;
+    }""",[case, message])
+
 
 def live_checks(browser):
     passed = []
@@ -167,7 +198,7 @@ def live_checks(browser):
             window.sent = []; window.gestures = []; window.receiver = null;
             document.addEventListener('click', e => gestures.push(e.target.getAttribute('aria-label') || e.target.textContent));
         }""")
-        for name in ("filters", "dom", "session"):
+        for name in ("filters", "dom", "trace", "session"):
             page.add_script_tag(content=(ROOT / "extension/live" / (name + ".js")).read_text(encoding="utf-8"))
         reconnect()
 
@@ -544,43 +575,81 @@ def live_checks(browser):
 
     diagnostics = (ROOT / "extension/live/diagnostics.js").read_text(encoding="utf-8")
     for dm in (True, False):
-        for reveal, mode in (("focus-within", "receipt"), ("hover", "receipt"), ("hover", "unlinked"),
-                             ("hover", "wrong row"), ("hover", "wrong dialog"), ("hover", "row vanished"),
-                             ("hover", "moderator delete only"), ("hover", "old menu"), ("hover", "competing owner"),
+        for reveal, mode in (("focus-within", "receipt"), ("mouseover", "receipt"), ("mouseover", "unlinked"),
+                             ("mouseover", "wrong row"), ("mouseover", "wrong dialog"), ("mouseover", "row vanished"),
+                             ("mouseover", "moderator delete only"), ("mouseover", "old menu"), ("mouseover", "competing owner"),
                              ("hover", "unsupported")):
             scene(dm, reveal)
-            if mode != "unsupported":
-                wire_delete(page, mode, context_menu=reveal == "hover")
-            page.evaluate("""mid=>{window.contextRequests=[];
-                document.addEventListener('contextmenu', e=>contextRequests.push(e.target.closest('li')?.id));
-                if (mid) {
-                    document.querySelectorAll('li')[1].setAttribute('aria-controls','actions-'+mid);
-                }}""", OWN if mode == "competing owner" else None)
-            scan()
+            wire_delete(page, mode)
+            page.evaluate("""mid=>{window.requests=[];
+                for (const type of ['mouseover','contextmenu']) document.addEventListener(type,e=>requests.push(type));
+                if (mid) document.querySelectorAll('li')[1].setAttribute('aria-controls','actions-'+mid);
+            }""", OWN if mode == "competing owner" else None)
+            scan(recordExecution=True)
             start([OWN])
             page.clock.run_for(7000)
             last = page.evaluate("sent.at(-1)")
-            requests = page.evaluate("contextRequests")
+            assert page.evaluate("requests") == ["mouseover"]
             clicks = page.evaluate("gestures")
-            if reveal == "hover":
-                assert requests == ["chat-messages-" + CHANNEL + "-" + OWN] and "More" not in clicks
-            else:
-                assert not requests and clicks[0] == "More"
             if mode == "receipt":
                 outcome = "Confirmed"
-                assert clicks[-2:] == ["Delete Message", "Delete"]
+                assert clicks == ["More","Delete Message","Delete"]
             elif mode in ("wrong dialog", "row vanished"):
                 outcome = "Unknown"
                 assert len(last["unresolved"]) == 1
             else:
                 outcome = "Failed"
-                assert not clicks
+                assert clicks == ([] if reveal == "hover" else ["More"])
             check(f"{'DM' if dm else 'server'} {reveal} / {mode}: automatic action is row-bound",
                   last["results"] == [{"key": OWN, "outcome": outcome}])
+            events = page.evaluate(diagnostics)["report"]["executionDiagnostics"]["events"]
+            assert events[0]["type"] == "scan" and events[-1]["type"] == "ended"
+            assert [e["ms"] for e in events] == sorted(e["ms"] for e in events)
+            assert any(e["type"] == "More candidates" and e["counts"]["hidden"] for e in events)
             if mode == "unsupported":
-                trace = page.evaluate(diagnostics)["report"]["lastExecutionFailure"]
-                assert trace["contextTarget"] == "available" and trace["controls"]["hidden"] == 1 and trace["phase"] == "menu"
+                assert any(e["type"] == "timeout" and e["phase"] == "controls" for e in events)
 
+    for record in (False, True):
+        scene(toolbar="mouseover")
+        wire_delete(page, "receipt")
+        page.evaluate("""window.actions=[]; for (const type of ['focusin','mouseover','click','contextmenu'])
+            document.addEventListener(type,e=>actions.push([type,e.target.tagName]))""")
+        scan(recordExecution=record)
+        start([OWN])
+        page.clock.run_for(7000)
+        outcome = page.evaluate("sent.at(-1).results")
+        if not record:
+            baseline = (page.evaluate("actions"), outcome)
+            assert page.evaluate("discordWiperExecutionReport() == null")
+        else:
+            check("recording preserves gestures and decisions", (page.evaluate("actions"), outcome) == baseline)
+    scene()
+    scan(recordExecution=True)
+    start([OWN])
+    page.evaluate("window.dispatchEvent(new Event('blur'))")
+    page.clock.run_for(7000)
+    check("focus loss cancels pending work and retains its reason",
+          page.evaluate("!gestures.length && discordWiperExecutionReport().events.at(-1).reason.includes('lost focus')"))
+    scene()
+    page.evaluate("""() => { window.domGetRects = Element.prototype.getClientRects;
+        Element.prototype.getClientRects = () => {throw new Error('PrivateDiagnosticException')}; }""")
+    failed_scan = scan(recordExecution=True)
+    page.evaluate("() => { Element.prototype.getClientRects = window.domGetRects }")
+    check("failed scan retains a sanitized exportable terminal trace",
+          failed_scan["state"] == "ended" and page.evaluate("""() => {
+              const r = discordWiperExecutionReport();
+              return r.events[0].type === 'scan' && r.events.at(-1).type === 'ended'
+                && r.events.at(-1).reason === 'An execution check failed.'
+                && !JSON.stringify(r).includes('PrivateDiagnosticException');
+          }"""))
+    bounded = page.evaluate("""() => {
+        const trace = createDiscordWiperTrace();
+        for(let i=0;i<1000;i++) trace.event('sample',()=>({i}));
+        return trace.report;
+    }""")
+    check("bounded trace preserves beginning, tail and omission count",
+          len(bounded["events"]) == bounded["eventLimit"] and bounded["events"][0]["i"] == 0
+          and bounded["events"][-1]["i"] == 999 and bounded["omitted"] == 1000-bounded["eventLimit"])
     for case in ("duplicate", "quoted", "overlay", "disabled", "hidden ancestor"):
         scene(toolbar="focus-within")
         more = page.locator("ol > li").first.locator("[aria-label=More]")
@@ -631,6 +700,49 @@ def live_checks(browser):
         if case == "row vanished":
             check("retained receipt check explains unconfirmed disappearance", trace["confirmation"]["deleteButtons"] == 1
                   and trace["receipt"] == {"matches": 0, "rowDetached": True, "bound": False})
+    for case, phase, selector_role, gestures, outcome in (
+        ("unlinked", "menu", "menu", 1, "Failed"),
+        ("undetected menu", "menu", "listbox", 1, "Failed"),
+        ("unmarked menu", "menu", None, 1, "Failed"),
+        ("wrong dialog", "confirmation", "dialog", 2, "Unknown"),
+        ("undetected dialog", "confirmation", "alertdialog", 2, "Unknown"),
+        ("undetected feedback", "feedback", None, 3, "Unknown"),
+    ):
+        scene()
+        wire_delete(page, case)
+        scan(recordExecution=True)
+        start([OWN])
+        page.clock.run_for(7000)
+        page.evaluate("disconnect()")
+        report = page.evaluate(diagnostics)["report"]["executionDiagnostics"]
+        serialized = str(report)
+        samples = [sample for event in report["events"]
+                   if event["type"] == "action surfaces" and event["phase"] == phase
+                   for sample in event["samples"] if sample["source"] != "removed"]
+        if phase == "feedback":
+            sample = next(s for s in samples if s["node"]["attributes"].get("aria-live") == "polite")
+            link = sample["node"]["relationships"]["aria-details"]["links"][0]
+            assert link == {"shape":"chat-messages","matches":0,"targets":[],"reviewedRow":True}
+            assert any(n.get("textLabel") == "Message was deleted." for n in sample["nodes"])
+        else:
+            sample = next(s for s in samples if s["node"]["role"] == selector_role and
+                          any(n.get("textLabel") == ("Delete Message" if phase == "menu" else "Delete") for n in s["nodes"]))
+            label = "Delete Message" if phase == "menu" else "Delete"
+            assert any(n.get("textLabel") == label for n in sample["nodes"])
+            if case == "undetected menu":
+                link = sample["node"]["relationships"]["aria-labelledby"]["links"][0]
+                assert link["matches"] == 2 and len(set(link["targets"])) == 2
+                assert sample["node"]["attributes"]["aria-label"] == "redacted"
+            if case == "undetected dialog":
+                link = sample["node"]["relationships"]["aria-describedby"]["links"][0]
+                assert link["matches"] == 1 and link["targets"][0] in [n["ref"] for n in sample["nodes"]]
+        assert not any(secret in serialized for secret in (
+            OWN, CHANNEL, "PrivateMessageBody", "PrivateConversation", "SecretSelector", "SecretAttribute",
+            "SecretUrl", "synthetic-menu-heading", "synthetic-private-preview", "secret-status-id", "https://",
+        ))
+        check(case + " keeps sanitized surface structure without accepting weaker evidence",
+              page.evaluate("window.gestures.length") == gestures and
+              page.evaluate("sent.at(-1).results[0].outcome") == outcome)
     scene()
     wire_delete(page, "receipt")
     scan()

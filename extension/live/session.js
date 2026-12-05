@@ -5,11 +5,12 @@
   // Keep unresolved actions for this tab document, across in-page reviews.
   const unresolved = new Map();
   let attemptId = 0;
-  let active, lastFailure;
+  let active, lastFailure, retainedReport;
+  globalThis.discordWiperExecutionReport = () => retainedReport;
   globalThis.discordWiperLastFailure = () => lastFailure;
   globalThis.discordWiperActionInProgress = () => active?.isActing() === true;
   // Called only inside the extension's isolated world. The page has no message or event command bridge.
-  globalThis.createDiscordWiperSession = (render, unmount) => {
+  globalThis.createDiscordWiperSession = (render, unmount, panelHost, uncover) => {
     if (active) return null;
     const signal = new AbortController();
     let bound, filter, plan = [], queue = [], index = 0, revision = 0;
@@ -17,9 +18,28 @@
     let results = [], existingSurfaces, previousReceipts, unselectedSince, dialogId;
     // One bounded record per target. Only fixed vocabulary, counts and booleans
     // enter the retained report. Never keep elements, target keys or exceptions.
-    let evidence, contextTarget;
+    let evidence, trace, revealAfter, traceFinished;
+    function log(type, collect) { if (!traceFinished) trace?.event(type,collect); }
+    function clearPanel(el) {
+      if (!uncover || !el) return false;
+      const r = el.getBoundingClientRect();
+      const x = r.left + r.width/2, y = r.top + r.height/2;
+      if (document.elementFromPoint(x,y) !== panelHost) return false;
+      log('panel covers point', () => trace.position(el));
+      uncover(x,y);
+      log('panel reposition checked', () => trace.position(el));
+      return true;
+    }
+    function moreState(host) {
+      const result = d.inspectMore(host);
+      log('More candidates', () => ({counts:result.counts, candidates:result.matches.slice(0,6).map(el => ({
+        owned:result.owned.includes(el), state:d.clickability(el), ...trace.position(el)
+      }))}));
+      return result;
+    }
     function retainFailure(reason) {
       if (!evidence) return;
+      log('execution failure', () => ({phase, reason, outcome:outstanding ? 'Unknown' : 'Failed', evidence}));
       lastFailure = {...evidence, phase, reason, outcome:outstanding ? 'Unknown' : 'Failed'};
       evidence = null;
     }
@@ -37,6 +57,7 @@
     }
     function markUnknown() {
       if (!outstanding) return;
+      log('unresolved action', () => ({outcome:'Unknown', row:trace.ref(queue[index].row)}));
       unresolved.set(outstanding.rowId,outstanding);
       proven.delete(queue[index].capability);
       results.push({key:outstanding.key, outcome:'Unknown'});
@@ -44,8 +65,11 @@
     }
     function end(note) {
       clearTimeout(timer);
+      trace?.finishAction();
       markUnknown();
       state = 'ended';
+      log('ended', () => ({reason:note, settled:results.length, remaining:queue.length-results.length}));
+      traceFinished = true;
       update(note);
     }
     function expire(note) {
@@ -58,8 +82,12 @@
     function close() {
       if (signal.signal.aborted) return;
       clearTimeout(timer);
+      const previousState = state;
+      trace?.finishAction();
       if (outstanding) retainFailure('Review closed during an outstanding action.');
       markUnknown();
+      log('review closed', () => ({state:previousState,phase,settled:results.length}));
+      traceFinished = true;
       state = 'ended';
       observer.disconnect();
       signal.abort();
@@ -88,6 +116,9 @@
     function navigation() { if (bound) expire('Conversation or tab changed. Scan again.'); }
     window.navigation?.addEventListener('navigate', navigation, {signal:signal.signal});
     window.addEventListener('popstate', navigation, {signal:signal.signal});
+    window.addEventListener('blur', () => {
+      if (state === 'running' || state === 'paused') expire('The Discord tab lost focus. Review the conversation again.');
+    }, {signal:signal.signal});
     window.addEventListener('pagehide', close, {signal:signal.signal});
     document.addEventListener('visibilitychange', navigation, {signal:signal.signal});
 
@@ -97,12 +128,17 @@
           (ReviewFilters.boundary(filter.fromDate,false) !== filter.from || ReviewFilters.boundary(filter.toDate,true) !== filter.to))) d.reject('Local date rules changed. Scan again.');
     }
     function scan(settings) {
+      traceFinished = false;
+      trace = settings?.recordExecution === true ? createDiscordWiperTrace(panelHost) : null;
+      if (trace) retainedReport = trace.report;
+      log('scan', () => ({everything:settings.everything === true, messages:settings.messages === true, reactions:settings.reactions === true}));
       clearTimeout(timer);
       if (!['one-to-one','server-text'].includes(settings?.kind)) d.reject('Choose an available conversation type before scanning.');
       const next = d.scope(settings.kind);
       if (!bound || !d.sameScope(bound,next)) proven.clear();
       bound = next;
       filter = settings;
+      log('scope verified', () => ({kind:bound.peer ? 'one-to-one' : 'server-text', history:trace.ref(bound.list), accountControl:trace.ref(bound.self)}));
       if (typeof filter.everything !== 'boolean' || !filter.messages && !filter.reactions ||
           (!filter.everything && !(Number.isFinite(filter.from) && Number.isFinite(filter.to) && filter.from <= filter.to))) d.reject('Select valid dates or everything currently loaded.');
       if (filter.messages && (typeof filter.displayName !== 'string' || !filter.displayName.trim())) d.reject('Enter the exact Display Name for message deletion.');
@@ -120,22 +156,34 @@
       for (const row of nodes) {
         if (ids.has(row.id)) d.reject('Two loaded rows have the same identity. Scan stopped.');
         ids.add(row.id);
-        if (unresolved.has(row.id)) continue;
-        const host = d.rowInfo(row,bound,exclude);
+        if (unresolved.has(row.id)) {
+          log('row held', () => ({row:trace.ref(row)}));
+          continue;
+        }
+        const host = d.rowInfo(row,bound,reason => {
+          log('row excluded', () => ({row:trace.ref(row),reason}));
+          return exclude(reason);
+        });
         if (!host) { excluded++; continue; }
-        if (!filter.everything && !ReviewFilters.inDateRange(host.time,filter)) continue;
+        const inRange = filter.everything || ReviewFilters.inDateRange(host.time,filter);
+        log('eligibility', () => ({row:trace.ref(row), authorRow:trace.ref(host.authorRow), inRange,
+          own:host.author === bound.operator, nameMatch:host.name === filter.displayName}));
+        if (!inRange) continue;
         if (filter.messages && host.author === bound.operator && host.name === filter.displayName) {
+          log('message eligible', () => ({row:trace.ref(row)}));
           plan.push({...host, kind:'message', capability:'message', rowId:row.id, key:host.id});
         } else if (filter.reactions) {
           const chips = d.reactions(host, () => { incompleteReactionRows++; });
           for (const chip of chips.filter(c => c.enabled && c.pressed === 'true')) {
             if (chips.filter(c => c.emoji === chip.emoji && c.variant === chip.variant).length !== 1) d.reject('A selected reaction has ambiguous identity.');
+            log('reaction eligible', () => ({row:trace.ref(row), chip:trace.ref(chip.control), variant:chip.variant}));
             plan.push({...host, kind:'reaction', key:host.id + '/' + chip.emoji + '/' + chip.variant, rowId:row.id,
               capability:'reaction/' + chip.variant, emoji:chip.emoji, variant:chip.variant,
               control:chip.control, emojiName:chip.name});
           }
         }
       }
+      log('scan complete', () => ({loaded:nodes.length, excluded, eligible:plan.length, incompleteReactionRows}));
       revision++;
       state = 'review';
       results = [];
@@ -159,7 +207,9 @@
       return chip;
     }
     function click(el, target) {
+      clearPanel(el);
       const state = d.clickability(el);
+      log('click check', () => ({phase,state, ...trace.position(el)}));
       evidence.clicks[phase] = state;
       if (state === 'obstructed') d.reject('The required Discord control is covered or outside the viewport.');
       if (state !== 'available') d.reject('The required Discord control is unavailable.');
@@ -167,10 +217,15 @@
         outstanding = {attempt:++attemptId, rowId:target.rowId, key:target.key, operator:bound.operator,
           path:'/channels/' + bound.guild + '/' + bound.channel};
       }
-      el.click();
+      log('dispatch', () => ({phase, outstanding:!!outstanding}));
+      const selected = queue[index];
+      if (selected.kind === 'message') trace?.watchAction(phase,el,selected);
+      try { el.click(); }
+      finally { trace?.afterDispatch(); }
     }
     function nextPhase(name) {
       phase = name;
+      log('phase', () => ({phase, row:trace.ref(queue[index].row), operation:queue[index].kind}));
       deadline = performance.now() + 3500;
       if (name !== 'ready') update({
         controls:'Checking the row controls.', menu:'Checking the message menu.',
@@ -179,12 +234,15 @@
     }
     function ready() {
       evidence = {kind:queue[index].kind, clicks:{}};
-      contextTarget = opener = menu = dialog = null;
+      opener = menu = dialog = null;
+      revealAfter = 0;
       unselectedSince = null;
       nextPhase('ready');
       timer = setTimeout(tick,1000);
     }
     function settle(t,outcome) {
+      trace?.finishAction();
+      log('target settled', () => ({outcome, row:trace.ref(t.row), evidence}));
       evidence = null;
       results.push({key:t.key,outcome});
       outstanding = null;
@@ -211,6 +269,10 @@
             /^message deleted[.!]?$/i.test(el.getAttribute('aria-label') || ''));
           evidence.receipt = {matches:receipts.length, rowDetached:!t.row.isConnected,
             bound:receipts.length === 1 && d.boundToRow(receipts[0],t,false)};
+          log('receipt check', () => ({...evidence.receipt, previous:previousReceipts.size,
+            detailsPresent:receipts.some(el => el.hasAttribute('aria-details')),
+            detailsMatch:receipts.length === 1 && receipts[0].getAttribute('aria-details') === t.rowId,
+            remainingRowIds:d.all(document,'#' + CSS.escape(t.rowId)).length}));
           if (receipts.length > 1) d.reject('Discord displayed ambiguous deletion feedback.');
           if (!receipts.length) return;
           if (receipts[0].getAttribute('aria-details') !== t.rowId) d.reject('The deletion feedback does not identify the reviewed message.');
@@ -223,18 +285,25 @@
       const chip = t.kind === 'reaction' && chipFor(t,host);
       if (chip && chip.pressed !== 'true') d.reject('The reviewed reaction is no longer selected.');
       if (phase === 'ready') {
+        log('target revalidated', () => ({row:trace.ref(host.row), authorRow:trace.ref(host.authorRow), stamp:trace.ref(host.stamp), own:host.author === bound.operator}));
         if (layers.length) d.reject('Close the unexpected menu or dialog and scan again.');
+        log('before scroll', () => trace.position(chip ? chip.control : host.row));
         (chip ? chip.control : host.row).scrollIntoView({block:'center',behavior:'instant'});
+        log('after scroll', () => trace.position(chip ? chip.control : host.row));
         nextPhase('controls');
         if (!chip) {
-          const before = d.inspectMore(host);
+          const before = moreState(host);
           evidence.beforeReveal = before.counts;
           if (before.counts.owned > 1) d.reject('The reviewed row has competing More controls.');
-          if (!before.opener) {
-            const focusTarget = [host.wrapper,host.row].find(el => el?.hasAttribute('tabindex') && d.clickability(el) === 'available');
-            evidence.focusTarget = !focusTarget ? 'none' : focusTarget === host.row ? 'row' : 'wrapper';
-            focusTarget?.focus({preventScroll:true});
-            evidence.focusLanded = !!focusTarget && document.activeElement === focusTarget;
+          if (!before.counts.owned || before.counts.hidden) {
+            clearPanel(host.row);
+            if (d.clickability(host.row) === 'available') {
+              host.row.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));
+              revealAfter = performance.now() + 350;
+              log('row mouseover', () => trace.position(host.row));
+            } else {
+              log('row reveal obstructed', () => trace.position(host.row));
+            }
           }
         }
       } else if (phase === 'controls') {
@@ -243,37 +312,32 @@
           click(chip.control,t);
           nextPhase('outcome');
         } else {
-          const inspected = d.inspectMore(host);
+          if (performance.now() < revealAfter) return;
+          let inspected = moreState(host);
+          if (inspected.counts.obstructed === 1 && clearPanel(inspected.control)) {
+            inspected = moreState(host);
+          }
           evidence.controls = inspected.counts;
           if (inspected.counts.owned > 1) d.reject('The reviewed row has competing More controls.');
           opener = inspected.opener;
-          existingSurfaces = new Set(d.all(document,d.surfaces));
-          if (opener) {
-            click(opener);
-          } else {
-            // Hover-only toolbar. Request the app's context menu once on the reviewed
-            // wrapper. Never interact with the hidden control or change its styling.
-            if (inspected.counts.hidden !== 1 || !inspected.control ||
-                inspected.control.closest('[hidden],[aria-hidden="true"],:disabled,[aria-disabled="true"],[inert]')) return;
-            contextTarget = host.wrapper || host.row;
-            evidence.contextTarget = d.clickability(contextTarget);
-            if (evidence.contextTarget !== 'available') d.reject('The reviewed message is unavailable for its context menu.');
-            const rect = contextTarget.getBoundingClientRect();
-            const clientX = rect.left + rect.width / 2, clientY = rect.top + rect.height / 2;
-            const hit = document.elementFromPoint(clientX, clientY);
-            if (!hit || !contextTarget.contains(hit) || hit.closest(d.rows) !== host.row ||
-                hit.closest('a,button,input,select,textarea,[role="button"],[role="link"],[contenteditable="true"],' + d.surfaces)) {
-              d.reject('The context-menu point is on another control.');
-            }
-            contextTarget.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, cancelable:true, view:window, button:2, clientX, clientY}));
+          if (!opener && !evidence.focusTarget && (!inspected.counts.owned || inspected.counts.hidden)) {
+            const focusTarget = [host.wrapper,host.row].find(el => el?.hasAttribute('tabindex') && d.clickability(el) === 'available');
+            evidence.focusTarget = !focusTarget ? 'none' : focusTarget === host.row ? 'row' : 'wrapper';
+            focusTarget?.focus({preventScroll:true});
+            evidence.focusLanded = !!focusTarget && document.activeElement === focusTarget;
+            log('focus checked', () => ({target:evidence.focusTarget, landed:evidence.focusLanded}));
+            return;
           }
+          if (!opener) return;
+          existingSurfaces = new Set(d.all(document,d.surfaces));
+          click(opener);
           nextPhase('menu');
         }
       } else if (phase === 'menu') {
         if (!layers.length) return;
         menu = d.single(layers);
         evidence.menu = {menuRole:!!menu?.matches('[role="menu"]'), fresh:!!menu && !existingSurfaces.has(menu)};
-        if (evidence.menu.menuRole) Object.assign(evidence.menu,d.menuEvidence(menu,contextTarget || opener,t,!!contextTarget));
+        if (evidence.menu.menuRole) Object.assign(evidence.menu,d.menuEvidence(menu,opener,t));
         if (!evidence.menu.fresh || !evidence.menu.linked) d.reject('Discord did not bind the open menu to the reviewed row.');
         const items = d.surfaceControls(menu,'[role="menuitem"]').filter(d.enabled);
         const edits = items.filter(el => /^Edit Message$/i.test(d.label(el)));
@@ -294,6 +358,7 @@
         if (!layers.length || (layers.length === 1 && layers[0] === menu)) return;
         dialog = d.single(layers);
         const confirmation = evidence.confirmation = {
+          detailsPresent:!!dialog?.hasAttribute('aria-details'),
           dialogRole:!!dialog?.matches('[role="dialog"],[aria-modal="true"]'),
           fresh:!!dialog && !existingSurfaces.has(dialog),
           rowBound:!!dialog && d.boundToRow(dialog,t,true),
@@ -322,9 +387,12 @@
       try {
         checkScope();
         if (!document.hasFocus()) d.reject('The Discord tab lost focus. Review the conversation again.');
-        step(queue[index]);
+        const checkedPhase = phase;
+        try { step(queue[index]); }
+        finally { log('execution check', () => ({phase:checkedPhase, scopeVerified:true, tabFocused:document.hasFocus(), evidence})); }
         if (state !== 'running' || index !== current) return;
         if (performance.now() >= deadline) {
+          log('timeout', () => ({phase}));
           if (phase === 'controls' && evidence.controls) {
             const {owned, hidden, disabled, obstructed} = evidence.controls;
             if (!owned) d.reject('No More control matched the reviewed row and its action toolbar.');
@@ -360,6 +428,7 @@
     }
     function command(msg) {
       if (signal.signal.aborted) return;
+      if (['start','pause','resume','skip','stop'].includes(msg.cmd)) log('command', () => ({command:msg.cmd,state}));
       try {
         if (msg.cmd === 'scan' && !['running','paused'].includes(state)) return scan(msg.filter);
         if (msg.cmd === 'reconcile' && !['running','paused'].includes(state)) return reconcile(msg);
@@ -399,6 +468,6 @@
         }
       } catch (error) { expire(safeReason(error)); }
     }
-    return {command, close};
+    return {command, close, report:() => trace?.report};
   };
 })();
