@@ -7,14 +7,14 @@
   function filter() {
     const everything = $('all').checked, fromDate = $('from').value, toDate = $('to').value;
     const {from,to} = ReviewFilters.dateBounds({rangeMode:'date', fromDate, toDate});
-    return {displayName:$('display-name').value, everything, fromDate, toDate, from, to,
+    return {kind:$('kind').value, displayName:$('display-name').value, everything, fromDate, toDate, from, to,
       messages:$('messages').checked, reactions:$('reactions').checked, zone:Intl.DateTimeFormat().resolvedOptions().timeZone};
   }
   function refresh() {
     const f = filter();
     $('from').disabled = f.everything;
     $('to').disabled = f.everything;
-    const valid = (!f.messages || f.displayName.trim()) && (f.everything || f.from <= f.to) && (f.messages || f.reactions);
+    const valid = ['one-to-one','server-text'].includes(f.kind) && (!f.messages || f.displayName.trim()) && (f.everything || f.from <= f.to) && (f.messages || f.reactions);
     $('scan').disabled = pending || !valid;
     const choice = selected();
     const needsTrial = choice.some(t => !proven.includes(t.capability));
@@ -82,6 +82,11 @@
       $('counts').textContent = messages + (messages === 1 ? ' message · ' : ' messages · ') +
         reactions + (reactions === 1 ? ' standalone reaction. ' : ' standalone reactions. ') +
         msg.loaded + ' loaded rows inspected. ' + msg.excluded + ' rows lacked usable evidence.';
+      const reasons = Object.entries(msg.exclusions).map(([reason,count]) => reason + ' (' + count + ')');
+      if (reasons.length) $('counts').textContent += ' Missing or unsupported evidence included ' + reasons.join(', ') + '.';
+      if (msg.incompleteReactionRows) $('counts').textContent += ' Some reaction controls had no verifiable selection on ' +
+        msg.incompleteReactionRows + ' row(s).';
+      if (!msg.loaded) $('counts').textContent += ' No recognizable message rows are loaded. Scroll the conversation and scan again.';
       const choices = targets.map((t,i) => {
         const label = document.createElement('label');
         const input = document.createElement('input');

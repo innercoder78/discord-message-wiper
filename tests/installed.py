@@ -8,7 +8,7 @@ from time import monotonic
 
 from playwright.sync_api import sync_playwright
 
-from live import scene_markup
+from live import ACCOUNT, PEER, account_strip_markup, scene_markup
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.package import build
@@ -33,7 +33,11 @@ def run():
             def local(route):
                 if route.request.url == url and route.request.is_navigation_request():
                     route.fulfill(body=html, content_type="text/html; charset=utf-8")
-                elif route.request.url == "https://discord.com/assets/emoji.svg":
+                elif route.request.url in (
+                    "https://discord.com/assets/emoji.svg",
+                    f"https://cdn.discordapp.com/avatars/{ACCOUNT}/abcd.png",
+                    f"https://cdn.discordapp.com/avatars/{PEER}/abcd.png",
+                ):
                     route.fulfill(body='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"/>', content_type="image/svg+xml")
                 else:
                     unexpected.append(route.request.url)
@@ -41,9 +45,19 @@ def run():
 
             ctx.route("https://**/*", local)
             page.goto(url)
+            page.locator("aside").evaluate("(el,html)=>el.outerHTML=html", account_strip_markup())
             chip = page.locator("[aria-pressed]").last
             chip.evaluate("e=>{ window.clicks=0; e.onclick=()=>{window.clicks++} }")
             [tab] = browser.send("Target.getTargets", {"filter": [{"type": "tab"}]})["targetInfos"]
+            def close_popup(target):
+                browser.send("Target.closeTarget", {"targetId": target})
+                limit = monotonic() + 5
+                while monotonic() < limit:
+                    if all(t["targetId"] != target for t in browser.send("Target.getTargets")["targetInfos"]):
+                        return
+                    page.wait_for_timeout(50)
+                raise AssertionError("Previous toolbar popup stayed open")
+
             def open_popup():
                 browser.send("Extensions.triggerAction", {"id": ext, "targetId": tab["targetId"]})
                 # Toolbar popups are outside Playwright's page list.
@@ -111,7 +125,7 @@ def run():
                         const rect = e => e.getBoundingClientRect();
                         const title = document.createRange();
                         title.selectNodeContents(document.querySelector('h1'));
-                        const controls = [...document.querySelectorAll('input:not([type=checkbox]), button, progress')]
+                        const controls = [...document.querySelectorAll('select, input:not([type=checkbox]), button, progress')]
                             .filter(e => e.checkVisibility());
                         const from = rect(field('from')), to = rect(field('to'));
                         const commands = [...document.querySelectorAll('.commands button')].filter(e => e.checkVisibility()).map(rect);
@@ -149,12 +163,19 @@ def run():
             wait_for("document.readyState==='complete'")
             bind_fields()
             check_layout("#scan")
+            assert evaluate("[...field('kind').options].map(o => [o.value, o.disabled])") == [
+                ["one-to-one", False], ["group-dm", True], ["server-text", False], ["server-announcement", True],
+                ["public-thread", True], ["private-thread", True], ["forum-post", True], ["voice-chat", True],
+            ]
             assert evaluate("field('scan').disabled && !field('all').checked && field('from').checkVisibility() && field('to').checkVisibility()")
             evaluate("fill('from','2026-11-09'); fill('to','2026-11-11'); field('all').click()")
             assert evaluate("field('from').disabled && field('to').disabled && field('scan').disabled && field('from').checkVisibility() && field('to').checkVisibility()")
             evaluate("field('all').click()")
             assert evaluate("!field('from').disabled && !field('to').disabled && field('from').value==='2026-11-09' && field('to').value==='2026-11-11'")
             evaluate("fill('display-name','same name'); field('scan').click()")
+            wait_for("field('status').textContent.includes('Conversation type mismatch')")
+            assert evaluate("field('plan').hidden && field('start').disabled")
+            evaluate("fill('kind','server-text'); field('scan').click()")
             wait_for("!field('plan').hidden")
             assert evaluate("field('counts').textContent.startsWith('0 messages · 2 standalone reactions')")
             evaluate("fill('display-name','Same name')")
@@ -177,11 +198,11 @@ def run():
 
             start_reaction()
             page.wait_for_function("window.clicks===1")
-            browser.send("Target.closeTarget", {"targetId": popup})
+            close_popup(popup)
             popup, session = open_popup()
             wait_for("document.readyState==='complete'")
             bind_fields()
-            evaluate("fill('display-name','Same name'); field('all').click(); field('scan').click()")
+            evaluate("fill('kind','server-text'); fill('display-name','Same name'); field('all').click(); field('scan').click()")
             wait_for("!field('plan').hidden && !field('reconciliation').hidden")
             assert evaluate("field('counts').textContent.startsWith('1 message · 0 standalone reactions')")
             assert evaluate("field('unknown-actions').querySelector('button').disabled")
@@ -204,8 +225,21 @@ def run():
             assert evaluate("field('meter').value === 1 && field('done').textContent.startsWith('1 of 1 settled')")
             check_layout("#outcomes li:last-child")
             assert chip.get_attribute("aria-pressed") == "false" and page.evaluate("window.clicks") == 2
+            close_popup(popup)
+            path, html = scene_markup(True)
+            url = "https://discord.com" + path
+            page.goto(url)
+            page.locator("aside").evaluate("(el,html)=>el.outerHTML=html", account_strip_markup())
+            popup, session = open_popup()
+            wait_for("document.readyState==='complete'")
+            bind_fields()
+            evaluate("fill('display-name','Same name'); field('all').click(); field('scan').click()")
+            wait_for("!field('plan').hidden")
+            assert evaluate("field('scope').textContent.startsWith('One-on-one DM') && field('counts').textContent.startsWith('1 message')")
+            evaluate("fill('kind','server-text')")
+            assert evaluate("field('plan').hidden && field('start').disabled")
             assert not unexpected, unexpected
-            print("PASS  installed 480 CSS px toolbar popup in light and dark themes, configuration, confirmation, progress, closure, manual reconciliation and confirmed fixture reaction")
+            print("PASS  installed 480 CSS px toolbar popup in both themes, DM and server fixture scans, type mismatch, date controls, confirmation, progress, closure, manual reconciliation and confirmed fixture reaction")
 
 
 if __name__ == "__main__":

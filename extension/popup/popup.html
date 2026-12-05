@@ -13,6 +13,16 @@
   <h1>Discord Message Wiper</h1>
   <p>Scan the messages currently loaded in your active Discord conversation.</p>
   <fieldset id="settings"><legend>Scope</legend>
+    <label>Conversation type<select id="kind">
+      <option value="one-to-one">Direct Messages</option>
+      <option value="group-dm" disabled>Group Direct Messages (unavailable)</option>
+      <option value="server-text">Server Text Channels</option>
+      <option value="server-announcement" disabled>Announcement Channels (unavailable)</option>
+      <option value="public-thread" disabled>Public Threads (unavailable)</option>
+      <option value="private-thread" disabled>Private Threads (unavailable)</option>
+      <option value="forum-post" disabled>Forum Posts (unavailable)</option>
+      <option value="voice-chat" disabled>Voice Channel Text Chat (unavailable)</option>
+    </select></label>
     <label>Exact Display Name for message deletion<input id="display-name" type="text" autocomplete="off" spellcheck="false"></label>
     <div class="dates"><label>From<input id="from" type="date"></label><label>To<input id="to" type="date"></label></div>
     <label><input id="all" type="checkbox"> Everything currently loaded</label>
