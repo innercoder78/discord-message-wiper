@@ -81,8 +81,14 @@ def diagnostic_checks(browser):
         page.locator("aside").evaluate("(el,html) => el.outerHTML = html", masked_account_markup())
         late = str(int(OTHER) + 50)
         page.locator("ol").evaluate("""(list,html) => {
+            const head = list.firstElementChild;
+            const wrapper = document.createElement('div');
+            wrapper.className = 'message_fixture groupStart_fixture';
+            wrapper.append(...head.childNodes);
+            head.append(wrapper);
             for (let i = 0; i < 30; i++) list.append(document.createElement('li'));
-            list.insertAdjacentHTML('beforeend',html);
+            list.append(head);
+            head.insertAdjacentHTML('afterend',html);
         }""", grouped_markup(late, OWN, selected_chip=False))
         report = run()
         panel = report["account"]["panels"][0]
@@ -95,12 +101,14 @@ def diagnostic_checks(browser):
             path.append(ref)
             ref = by_ref[ref]["parent"]
         assert panel["matchedStrips"]["nodes"][0] in path and panel["node"] in path and by_ref[path[-1]]["tag"] == "body"
-        origin, *_, continuation = report["messages"]["rows"]
-        assert origin["verifiedAuthorRow"] == continuation["verifiedAuthorRow"] == origin["node"]
-        assert origin["verifiedAuthorRef"] == continuation["verifiedAuthorRef"] == by_ref[avatar_ref]["accountRef"]
+        continuation = report["messages"]["rows"][-1]
+        origin = by_ref[continuation["verifiedAuthorRow"]]
+        assert origin["messageRef"] == by_ref[continuation["verifiedAuthorHeader"]]["messageRef"]
+
+        assert continuation["verifiedAuthorRef"] == by_ref[avatar_ref]["accountRef"]
         wrapper = by_ref[continuation["labelOwners"]["nodes"][0]]
         links = wrapper["attributes"]["aria-labelledby"]["links"]
-        assert links[0]["targetCount"] == 1 and links[0]["node"] == origin["verifiedAuthorHeader"]
+        assert links[0]["targetCount"] == 1 and links[0]["node"] == continuation["verifiedAuthorHeader"]
         assert by_ref[links[2]["node"]]["visible"] is False
         assert by_ref[links[2]["node"]]["messageRef"] == by_ref[continuation["node"]]["messageRef"]
         assert by_ref[links[0]["node"]]["messageRef"] != by_ref[links[2]["node"]]["messageRef"]
@@ -108,7 +116,7 @@ def diagnostic_checks(browser):
         assert reactions["matchedGroups"]["count"] == reactions["addControls"]["count"] == 1
         assert reactions["matchedControls"]["count"] == 0 and not reactions["incomplete"]
         assert reactions["groupContents"][0]["stateAndArtwork"]["count"] >= 2
-        page.locator("li h3").first.evaluate("h => h.after(h.cloneNode(true))")
+        page.locator("li h3").last.evaluate("h => h.after(h.cloneNode(true))")
         ambiguous = run()
         row = ambiguous["messages"]["rows"][-1]
         wrapper = ambiguous["nodes"][row["labelOwners"]["nodes"][0] - 1]

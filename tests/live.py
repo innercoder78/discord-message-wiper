@@ -134,20 +134,35 @@ def live_checks(browser):
         check(label + " blocks masked account identification", scan()["state"] == "ended")
         page.locator("section").evaluate("(el,html) => el.outerHTML = html", masked_account_markup())
 
-    def grouped(source=OWN):
-        scene()
-        page.locator("ol").evaluate("(list,html) => list.insertAdjacentHTML('beforeend',html)", grouped_markup(continuation, source))
+    middle_id = str(int(OTHER) + 10)
 
+    def grouped(source=OWN, middle=False):
+        scene()
+        head = page.locator("#chat-messages-" + CHANNEL + "-" + source)
+        head.evaluate("""(row,html) => {
+            const wrapper = document.createElement('div');
+            wrapper.className = 'message_fixture groupStart_fixture';
+            wrapper.append(...row.childNodes);
+            row.append(wrapper);
+            row.insertAdjacentHTML('afterend',html);
+        }""", (grouped_markup(middle_id, source) if middle else '') + grouped_markup(continuation, source))
+
+    target = page.locator("#chat-messages-" + CHANNEL + "-" + continuation)
     grouped()
+    target.evaluate("row => row.parentNode.append(row)")
+    check("an intervening peer with the same display name breaks the declared group",
+          not any(t["id"] == continuation for t in scan()["targets"]))
+    grouped(middle=True)
     plan = scan()
-    check("explicit reference to a nonadjacent author verifies the continuation", plan["targets"][-1]["key"] == continuation)
+    check("consecutive wrappers independently bound to the same group head qualify",
+          [t["id"] for t in plan["targets"] if t["kind"] == "message"] == [OWN, middle_id, continuation])
     check("continuation date comes from its hidden local timestamp",
           [t["key"] for t in scan(everything=False, fromDate="2026-11-11", toDate="2026-11-11",
-                                   **{"from":1794355200000, "to":1794441599999})["targets"]] == [continuation])
+                                   **{"from":1794355200000, "to":1794441599999})["targets"]] == [middle_id, continuation])
     grouped(OTHER)
     grouped_reaction = continuation + "/👍/normal"
     check("peer continuation exposes only its selected accessory reaction", scan()["targets"][-1]["key"] == grouped_reaction)
-    wrapper = page.locator(".message_fixture")
+    wrapper = target.locator(":scope > .message_fixture")
     for label, mutation in (
         ("absent author relationship", "w.removeAttribute('aria-labelledby')"),
         ("competing author references", "w.setAttribute('aria-labelledby',w.getAttribute('aria-labelledby')+' message-username-" + OWN + "')"),
@@ -161,6 +176,37 @@ def live_checks(browser):
         wrapper.evaluate("w => {" + mutation + "}")
         check(label + " excludes the continuation", not any(t["id"] == continuation for t in scan()["targets"]))
         grouped(OTHER)
+    for label, mutation in (
+        ("new group marker on the target", "row.firstElementChild.classList.add('groupStart_test')"),
+        ("intervening new same-author group", "mid.firstElementChild.classList.add('groupStart_test')"),
+        ("intervening unidentified sibling", "mid.before(document.createElement('li'))"),
+        ("intervening system message", "mid.classList.add('systemMessage_test')"),
+        ("intervening separator", "mid.insertAdjacentHTML('beforebegin','<div role=separator></div>')"),
+        ("intervening conflicting local author", "mid.firstElementChild.insertAdjacentHTML('afterbegin','<a href=/users/" + PEER + ">Same name</a>')"),
+        ("intervening ambiguous header", "mid.firstElementChild.insertAdjacentHTML('afterbegin','<h3>Same name</h3>')"),
+        ("intervening missing relationship", "mid.firstElementChild.removeAttribute('aria-labelledby')"),
+        ("intervening reference to another author", "const w=mid.firstElementChild; w.setAttribute('aria-labelledby',w.getAttribute('aria-labelledby').replace('" + OWN + "','" + OTHER + "'))"),
+        ("competing header on the group head", "mid.previousElementSibling.firstElementChild.insertAdjacentHTML('beforeend','<span id=message-username-extra>Other</span>')"),
+        ("conflicting identity on the group head", "mid.previousElementSibling.dataset.authorId='" + PEER + "'"),
+        ("unmarked reference origin", "mid.previousElementSibling.firstElementChild.classList.remove('groupStart_fixture')"),
+    ):
+        grouped(middle=True)
+        target.evaluate("row => { const mid = row.previousElementSibling; " + mutation + "}")
+        result = scan()
+        check(label + " excludes the target from both operations",
+              result["state"] == "review" and not any(t["id"] == continuation for t in result["targets"]))
+
+    for source, key in ((OWN, continuation), (OTHER, grouped_reaction)):
+        grouped(source, middle=True)
+        scan()
+        start([key])
+        page.clock.run_for(1010)
+        target.evaluate("row => row.previousElementSibling.firstElementChild.classList.add('groupStart_test')")
+        page.clock.run_for(500)
+        check("group boundary inserted before dispatch stops " + ("deletion" if source == OWN else "reaction removal"),
+              page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
+
+    grouped(OTHER)
     for label, mutation in (
         ("incorrect accessories ID", "w.querySelector('[id^=message-accessories]').id += '0'"),
         ("incorrect strip ID", "w.querySelector('[role=group]').id += '0'"),
@@ -417,9 +463,9 @@ def live_checks(browser):
           page.evaluate("gestures.length===1 && sent.at(-1).results[0].outcome==='Unknown'") and
           bool(scan()["unresolved"]))
 
-    def wire_delete(case):
+    def wire_delete(case, message=OWN):
         page.evaluate("""([mode,mid]) => {
-          const row=document.querySelector('li'), more=row.querySelector('[aria-label="More"]');
+          const row=document.querySelector('li[id$="-'+mid+'"]'), more=row.querySelector('[aria-label="More"]');
           const hidden=(role)=>{
             const el=document.createElement('div'); el.hidden=true; el.setAttribute('role',role); document.body.append(el); return el;
           };
@@ -473,7 +519,18 @@ def live_checks(browser):
               };
             };
           };
-        }""",[case, OWN])
+        }""",[case, message])
+
+    grouped(middle=True)
+    wire_delete("receipt", continuation)
+    scan()
+    start([continuation])
+    page.clock.run_for(1200)
+    check("grouped message opens its own menu", page.evaluate("gestures.length===1 && !!document.querySelector('[role=menu]')"))
+    target.evaluate("row => row.before(document.querySelector('ol').lastElementChild)")
+    page.clock.run_for(500)
+    check("intervening peer after More blocks the Delete Message choice",
+          page.evaluate("sent.at(-1).state==='ended' && gestures.length===1 && !document.querySelector('[role=dialog]')"))
     for case, clicks, outcome in (("unrelated menu",1,"Failed"),("shared menu id",1,"Failed"),
                                   ("moderator delete only",1,"Failed"),("wrong dialog",2,"Unknown"),
                                   ("conflicting menu owner",1,"Failed"),("old menu",1,"Failed"),("conflicting menu",1,"Failed"),("user link menu",1,"Failed"),

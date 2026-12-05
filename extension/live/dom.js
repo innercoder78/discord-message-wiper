@@ -153,9 +153,15 @@
   function sameScope(a, b) {
     return ['list','nav','main','panel','self','composer','operator','peer','guild','channel','url'].every(k => a[k] === b[k]);
   }
-  function rowInfo(row, s, exclude = () => null) {
+  const groupStart = '[class^="groupStart_"],[class*=" groupStart_"]';
+  const groupBoundary = groupStart + ',[class^="divider_"],[class*=" divider_"],[role="separator"]';
+  const localAuthorMarkers = '[id^="message-username-"],[class^="username_"],[class*=" username_"],' +
+    avatarSelector + ',h2,h3,[role="heading"],[data-author-id],a[href^="/users/"]';
+
+  // Read only what this row declares. A headerless row supplies no author by itself.
+  function readRow(row, s, exclude) {
     const match = rowId.exec(row.id);
-    if (!match || match[1] !== s.channel || !shown(row) || row.closest('ol') !== s.list || !s.list.contains(row) ||
+    if (!row.matches(rows) || !match || match[1] !== s.channel || !shown(row) || row.closest('ol') !== s.list || !s.list.contains(row) ||
         row.parentElement.closest(rows + ',' + nested + ',' + surfaces) || !uniqueId(row)) return exclude('Row identity or history');
     if (row.matches('[class*="systemMessage_"]') || visible(row,'[class*="botTag_"],[class*="threadStarterMessage_"],[class*="systemMessage_"]').length) return exclude('Special message type');
     const id = match[2];
@@ -171,20 +177,16 @@
     const time = Date.parse(stamp?.dateTime);
     if (!stamp || !Number.isFinite(time) || !/(?:Z|[+-]\d\d:\d\d)$/.test(stamp.dateTime)) return exclude('Original sent time');
     if (!header) {
-      const source = authors.length === 1 && document.getElementById(authors[0]);
-      const authorRow = source && source.closest(rows);
-      // A reference must terminate at the earlier row's own visible header.
-      // This also rules out chains and cycles before verifying that row.
-      if (!shown(wrapper) || !source || !uniqueId(source) || !authorRow || authorRow.parentElement !== row.parentElement ||
-          !(authorRow.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING) ||
-          source.id !== 'message-username-' + rowId.exec(authorRow.id)?.[2] || !shown(source) || source.closest(content + ',' + surfaces) ||
-          all(row,'[id^="message-username-"],' + avatarSelector).some(owned) || !wrapper.contains(stamp) ||
-          stamp.id !== 'message-timestamp-' + id || !uniqueId(stamp) || single(labels.filter(token => token.startsWith('message-timestamp-'))) !== stamp.id) {
+      const authorHeaderId = single(authors);
+      if (!authorHeaderId || !/^message-username-\d{15,22}$/.test(authorHeaderId) || !shown(wrapper) ||
+          row.parentElement !== s.list || row.matches(groupBoundary + ',[data-author-id]') ||
+          all(row, groupBoundary + ',' + localAuthorMarkers).some(owned) ||
+          all(row, 'a[href]').some(link => owned(link) && account(link)) || row.querySelector(rows) ||
+          !wrapper.contains(stamp) || stamp.id !== 'message-timestamp-' + id || !uniqueId(stamp) ||
+          single(labels.filter(token => token.startsWith('message-timestamp-'))) !== stamp.id) {
         return exclude('Grouped author relationship');
       }
-      const origin = rowInfo(authorRow,s);
-      if (origin?.header !== source) return exclude('Grouped author relationship');
-      return {row, id, wrapper, stamp, time, authorRow, authorRowId:authorRow.id, header:source, author:origin.author, name:origin.name};
+      return {row, id, wrapper, stamp, time, authorHeaderId};
     }
     if (!uniqueId(header) || (authors.length && single(authors) !== header.id)) return exclude('Row-local author header');
     if (!shown(stamp)) return exclude('Original sent time');
@@ -194,6 +196,35 @@
       ...(header.matches('a') ? [header] : [])]);
     if (!author || (s.peer && author !== s.peer && author !== s.operator)) return exclude('Row-local account ID');
     return {row, id, wrapper, stamp, time, authorRow:row, authorRowId:row.id, header, author, name:(names[0] || header).textContent};
+  }
+  function matchesGroupHead(head, headerId) {
+    if (head.header.id !== headerId || !head.wrapper?.matches(groupStart) || !head.wrapper.contains(head.header)) return false;
+    const authorMarkers = all(head.row, '[id^="message-username-"],a[href],[data-author-id]').filter(el =>
+      el.closest(rows) === head.row && !el.closest(content + ',' + surfaces));
+    return [head.row, ...authorMarkers].every(el => {
+      if (el.id.startsWith('message-username-') && el !== head.header) return false;
+      if (el.hasAttribute('data-author-id') && el.getAttribute('data-author-id') !== head.author) return false;
+      const linkedAccount = el.matches('a') && account(el);
+      return !linkedAccount || linkedAccount === head.author;
+    });
+  }
+  function rowInfo(row, s, exclude = () => null) {
+    const target = readRow(row, s, exclude);
+    if (!target || target.header) return target;
+
+    // Every intervening sibling must independently qualify as a continuation of
+    // this exact header. Stop at the first local author, divider or unknown row.
+    for (let sibling = row.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
+      const member = readRow(sibling, s, () => null);
+      if (!member) break;
+      if (member.header) {
+        if (!matchesGroupHead(member, target.authorHeaderId)) break;
+        return {...target, header:member.header, authorRow:sibling, authorRowId:sibling.id,
+          author:member.author, name:member.name};
+      }
+      if (member.authorHeaderId !== target.authorHeaderId) break;
+    }
+    return exclude('Group continuity');
   }
   function rowSelectors(row,id) {
     const owned = el => el.closest(rows) === row && !el.closest(content + ',' + surfaces);
