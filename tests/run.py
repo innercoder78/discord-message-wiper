@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from preview import preview_checks
 from live import live_checks
+from diagnostics import diagnostic_checks
 
 ORIGIN = "https://dm-fixture.invalid"
 FILES = {
@@ -514,10 +515,11 @@ def run():
         ctx.close()
         preview_count = preview_checks(browser, ORIGIN, page_host, ROOT)
         live_count = live_checks(browser)
+        diagnostic_count = diagnostic_checks(browser)
         browser.close()
     for error in errors:
         print("FAIL ", error)
-    print(f"{len(results) + 11 + guided_count + calendar_count + preview_count + live_count} checks, {failures + len(errors)} failures")
+    print(f"{len(results) + 11 + guided_count + calendar_count + preview_count + live_count + diagnostic_count} checks, {failures + len(errors)} failures")
     return 1 if failures or errors else 0
 
 

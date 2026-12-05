@@ -7,10 +7,11 @@
   const unresolved = new Map();
   let attemptId = 0;
   let active;
+  globalThis.discordWiperActionInProgress = () => active?.isActing() === true;
   chrome.runtime.onConnect.addListener(port => {
     if (port.name !== 'discord-wiper' || port.sender?.id !== chrome.runtime.id ||
         port.sender.url !== chrome.runtime.getURL('popup/popup.html')) return;
-    active?.();
+    active?.close();
     const signal = new AbortController();
     let bound, filter, plan = [], queue = [], index = 0, revision = 0;
     let state = 'settings', phase, timer, deadline, remaining, opener, menu, dialog, outstanding;
@@ -52,10 +53,10 @@
       state = 'ended';
       observer.disconnect();
       signal.abort();
-      if (active === close) active = null;
+      if (active?.close === close) active = null;
       port.disconnect();
     }
-    active = close;
+    active = {close, isActing: () => ['running','paused'].includes(state)};
     const observer = new MutationObserver(records => {
       if (!bound) return;
       const anchors = [bound.list,bound.main,bound.nav,bound.panel,bound.self,bound.composer];
@@ -216,7 +217,7 @@
           click(chip.control,t);
           nextPhase('outcome');
         } else {
-          opener = d.single(d.controls(host).filter(el => /^(More|More Options|More message actions)$/i.test(d.label(el))));
+          opener = d.single(d.moreControls(host));
           if (!opener) return;
           existingSurfaces = new Set(d.all(document,d.surfaces));
           click(opener);

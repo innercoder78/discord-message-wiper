@@ -230,7 +230,12 @@ def live_checks(browser):
     check("wrong typed confirmation cannot dispatch", page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
     scan()
     start([OWN])
+    diagnostic = (ROOT / "extension/live/diagnostics.js").read_text(encoding="utf-8")
+    check("diagnostics reject a running action without producing a report or sending a gesture",
+          page.evaluate(diagnostic) == {"status": "busy"} and page.evaluate("!gestures.length"))
     page.evaluate("receiver({cmd:'pause'})")
+    check("diagnostics reject a paused action and preserve the queue",
+          page.evaluate(diagnostic) == {"status": "busy"} and page.evaluate("sent.at(-1).state === 'paused' && !gestures.length"))
     page.clock.run_for(1400)
     page.evaluate("receiver({cmd:'skip'})")
     check("paused skip settles exactly one target", page.evaluate("sent.at(-1).results[0].outcome==='Skipped' && !gestures.length"))

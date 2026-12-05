@@ -8,6 +8,7 @@ from time import monotonic
 
 from playwright.sync_api import sync_playwright
 
+from diagnostics import SECRETS
 from live import ACCOUNT, PEER, account_strip_markup, scene_markup
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -28,9 +29,10 @@ def run():
             ext = browser.send("Extensions.loadUnpacked", {"path": str(package)})["id"]
             path, html = scene_markup(False)
             url = "https://discord.com" + path
-            unexpected = []
+            unexpected, requests = [], []
 
             def local(route):
+                requests.append(route.request.url)
                 if route.request.url == url and route.request.is_navigation_request():
                     route.fulfill(body=html, content_type="text/html; charset=utf-8")
                 elif route.request.url in (
@@ -162,6 +164,47 @@ def run():
 
             wait_for("document.readyState==='complete'")
             bind_fields()
+            assert evaluate("!field('debug-mode').checked && field('diagnostics').hidden")
+            page.locator(".container_test").evaluate("""el => {
+                const wrapper = document.createElement('div');
+                el.replaceWith(wrapper);
+                wrapper.append(el);
+                document.addEventListener('click', () => window.diagnosticClicks++, true);
+                document.addEventListener('mouseover', () => window.diagnosticClicks++, true);
+                window.diagnosticClicks = 0;
+            }""")
+            page.wait_for_load_state("networkidle")
+            before_requests = len(requests)
+            before_debug = page.evaluate("document.body.outerHTML")
+            evaluate("field('debug-mode').click()")
+            assert evaluate("""!field('diagnostics').hidden && field('operation').hidden &&
+                field('scan').disabled && field('start').disabled && field('export-diagnostics').disabled""")
+            evaluate("field('run-diagnostics').click()")
+            wait_for("!field('export-diagnostics').disabled")
+            assert evaluate("field('status').textContent.includes('Diagnostics complete')")
+            assert page.evaluate("window.clicks === 0 && window.diagnosticClicks === 0")
+            assert page.evaluate("document.body.outerHTML") == before_debug
+            downloads = Path(tmp) / "downloads"
+            browser.send("Browser.setDownloadBehavior", {"behavior": "allow", "downloadPath": str(downloads)})
+            evaluate("field('export-diagnostics').click()")
+            report_file = downloads / "discord-wiper-diagnostics.json"
+            deadline = monotonic() + 8
+            while monotonic() < deadline and not report_file.exists():
+                page.wait_for_timeout(50)
+            report_text = report_file.read_text(encoding="utf-8")
+            assert not any(secret in report_text for secret in SECRETS + ("Same name",)), report_text
+            report = json.loads(report_text)
+            assert report["schemaVersion"] == 1 and report["extensionVersion"] == "1.2.0"
+            assert "profile control could not be identified" in report["account"]["check"]["reason"]
+            assert report["messages"]["selectorMatches"] == 2
+            assert report["messages"]["rows"][0]["actions"]["matchedMore"]["count"] == 1
+            assert page.evaluate("window.clicks === 0 && window.diagnosticClicks === 0")
+            assert page.evaluate("document.body.outerHTML") == before_debug
+            assert len(requests) == before_requests
+            evaluate("field('debug-mode').click()")
+            assert evaluate("field('diagnostics').hidden && !field('operation').hidden && field('export-diagnostics').disabled")
+            page.locator(".container_test").evaluate("el => el.parentElement.replaceWith(el)")
+            print("PASS  installed Debug Mode and local JSON download after account detection failure, zero fixture actions")
             check_layout("#scan")
             assert evaluate("[...field('kind').options].map(o => [o.value, o.disabled])") == [
                 ["one-to-one", False], ["group-dm", True], ["server-text", False], ["server-announcement", True],
@@ -185,6 +228,10 @@ def run():
             assert evaluate("field('counts').textContent.startsWith('1 message · 1 standalone reaction')"), evaluate("field('counts').textContent")
             assert evaluate("field('targets').textContent.includes('Remove normal reaction 👍')")
             check_layout("#start")
+            evaluate("field('ack').click(); fill('typed','DELETE'); field('debug-mode').click()")
+            assert evaluate("field('plan').hidden && !field('ack').checked && field('typed').value === '' && field('start').disabled")
+            evaluate("field('debug-mode').click(); field('scan').click()")
+            wait_for("!field('plan').hidden")
 
             def start_reaction():
                 evaluate("""field('targets').querySelectorAll('input')[1].click();
@@ -218,6 +265,9 @@ def run():
             wait_for("!field('progress').hidden && !field('pause').disabled")
             evaluate("field('pause').click()")
             wait_for("!field('resume').disabled")
+            assert evaluate("field('debug-mode').disabled && !field('debug-mode').checked")
+            evaluate("field('debug-mode').click()")
+            assert evaluate("field('diagnostics').hidden")
             assert evaluate("field('meter').value === 0 && field('meter').max === 1")
             check_layout("#stop")
             evaluate("field('resume').click()")

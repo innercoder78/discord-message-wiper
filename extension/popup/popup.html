@@ -12,6 +12,16 @@
 <body><main>
   <h1>Discord Message Wiper</h1>
   <p>Scan the messages currently loaded in your active Discord conversation.</p>
+  <label><input id="debug-mode" type="checkbox"> Debug Mode</label>
+  <section id="diagnostics" aria-label="Debug Mode" hidden>
+    <p>Inspect the open Discord view and export a sanitized report. Discord controls stay untouched.</p>
+    <div class="diagnostic-buttons">
+      <button id="run-diagnostics" disabled>Run Diagnostics</button>
+      <button id="export-diagnostics" disabled>Export Diagnostic Report</button>
+    </div>
+    <a id="diagnostic-download" download="discord-wiper-diagnostics.json" hidden></a>
+  </section>
+  <div id="operation">
   <fieldset id="settings"><legend>Scope</legend>
     <label>Conversation type<select id="kind">
       <option value="one-to-one">Direct Messages</option>
@@ -49,6 +59,7 @@
     <div class="commands"><button id="pause">Pause</button><button id="resume">Resume</button><button id="skip">Skip</button><button id="stop">Stop</button></div>
     <ul id="outcomes"></ul>
   </section>
+  </div>
   <p id="status" role="status">Choose dates or select everything currently loaded.</p>
-  <small>Keep this popup open during the run. Closing it stops further actions.</small>
+  <small id="run-note">Keep this popup open during the run. Closing it stops further actions.</small>
 </main></body></html>

@@ -1,0 +1,183 @@
+"""Check the diagnostic snapshot on intercepted, local Discord Web markup."""
+import json
+
+from live import ACCOUNT, PEER, CHANNEL, GUILD, OWN, OTHER, ROOT, account_strip_markup, scene_markup
+
+
+DIAGNOSTICS = (ROOT / "extension/live/diagnostics.js").read_text(encoding="utf-8")
+SECRETS = (
+    "PrivateDisplayName", "PrivateMessageBody", "PrivateConversation", "SecretSelector",
+    "SecretAttribute", "SecretUrl", "PrivateAvatar", "PrivateEmoji", "abcdefab1234",
+    "2026-11-10", "08:20", "🥷", ACCOUNT, PEER, CHANNEL, GUILD, OWN, OTHER,
+)
+
+
+def diagnostic_checks(browser):
+    checked = 0
+    with browser.new_context(offline=True, service_workers="block") as ctx:
+        page = ctx.new_page()
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        context_requests = []
+        ctx.on("request", lambda request: context_requests.append(request.url))
+
+        def route(request):
+            if request.request.is_navigation_request():
+                request.fulfill(body="<html><body></body></html>", content_type="text/html")
+            else:
+                request.fulfill(body='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"/>',
+                                content_type="image/svg+xml")
+
+        ctx.route("**/*", route)
+
+        def scene(dm=False, path_suffix=""):
+            path, html = scene_markup(dm)
+            page.goto("https://discord.com" + path + path_suffix)
+            page.set_content(html)
+            page.add_script_tag(content=(ROOT / "extension/live/dom.js").read_text(encoding="utf-8"))
+            page.evaluate("""() => {
+                window.discordActions = [];
+                for (const event of ['click','mousedown','mouseover','keydown','focusin','scroll','submit','input']) {
+                    document.addEventListener(event, () => discordActions.push(event), true);
+                }
+                window.diagnosticMutations = 0;
+                new MutationObserver(records => { diagnosticMutations += records.length; }).observe(document,
+                  {subtree:true, attributes:true, childList:true, characterData:true});
+            }""")
+
+        def run():
+            page.wait_for_load_state("networkidle")
+            page.evaluate("diagnosticMutations = 0")
+            before = page.evaluate("() => [location.href, document.documentElement.outerHTML, document.activeElement.tagName]")
+            requested = len(context_requests)
+            result = page.evaluate(DIAGNOSTICS)
+            after = page.evaluate("() => [location.href, document.documentElement.outerHTML, document.activeElement.tagName]")
+            assert before == after
+            assert page.evaluate("() => diagnosticMutations === 0 && discordActions.length === 0")
+            assert len(context_requests) == requested and not errors, errors
+            assert result["status"] == "complete", result
+            report = result["report"]
+            serialized = json.dumps(report, ensure_ascii=False)
+            assert not any(secret in serialized for secret in SECRETS), serialized
+            return report
+
+        def record(label):
+            nonlocal checked
+            checked += 1
+            print("PASS  debug diagnostics · " + label)
+
+        scene()
+        good = run()
+        assert good["account"]["check"]["result"] == "matched"
+        assert good["conversation"]["check"]["result"] == "matched"
+        assert good["conversation"]["route"] == "/channels/<id>/<id>"
+        assert good["messages"]["selectorMatches"] == 2
+        assert all(row["check"]["result"] == "matched" for row in good["messages"]["rows"])
+        assert all(row["actions"]["matchedMore"]["count"] == 1 for row in good["messages"]["rows"])
+        assert all(row["reactions"]["chips"][0]["variant"] == "normal" for row in good["messages"]["rows"])
+        record("existing account, scope, row, reaction and action selectors agree on supported markup")
+
+        scene(path_suffix="?token=SecretUrl#PrivateConversation")
+        page.locator("aside").evaluate("(el,html) => el.outerHTML = html", account_strip_markup())
+        page.locator(".container_test").evaluate("""strip => {
+            const wrap = document.createElement('div');
+            wrap.className = 'accountPanel_SecretSelector unknown_SecretSelector avatar_abcdefab1234';
+            wrap.setAttribute('data-SecretAttribute', 'PrivateDisplayName');
+            strip.replaceWith(wrap);
+            wrap.append(strip);
+            strip.querySelector('img').src += '?token=SecretUrl';
+            strip.querySelector('img').alt = 'PrivateAvatar';
+            const control = strip.querySelector('.avatarWrapper_test');
+            control.setAttribute('role', 'button');
+            control.setAttribute('aria-label', 'PrivateDisplayName');
+        }""")
+        page.locator("nav a").evaluate("""el => {
+            el.setAttribute('aria-label','PrivateConversation');
+            const title = document.createElementNS('http://www.w3.org/2000/svg','title');
+            title.textContent = 'Announcement Channel';
+            el.querySelector('svg').append(title);
+        }""")
+        page.locator("li").first.evaluate("""row => {
+            row.querySelector('a').textContent = 'PrivateDisplayName';
+            row.querySelector('time').dateTime = '2026-11-10T08:20:00';
+            row.querySelector('button').id = 'SecretSelector';
+            const chip = row.querySelector('[aria-pressed]');
+            chip.setAttribute('aria-label','PrivateEmoji, normal reaction');
+            chip.querySelector('img').alt = '🥷';
+            row.insertAdjacentHTML('beforeend', '<div class="markup_SecretSelector">PrivateMessageBody' +
+                '<a href="https://SecretUrl.invalid/PrivateConversation">PrivateDisplayName</a></div>');
+            document.body.insertAdjacentHTML('beforeend', '<div role="menu" id="' +
+                row.querySelector('button').getAttribute('aria-controls') + '" aria-details="' + row.id +
+                '" aria-labelledby="SecretSelector"><button role="menuitem" aria-label="Edit Message">Edit</button></div>');
+        }""")
+        page.locator("li [aria-pressed]").last.evaluate("el => el.removeAttribute('aria-pressed')")
+        report = run()
+        account, nav, messages, actions, nodes = (report[field] for field in
+            ("account", "conversation", "messages", "actions", "nodes"))
+        assert account["matchedPanels"]["count"] == 1
+        assert "profile control could not be identified" in account["check"]["reason"]
+        panel = account["panels"][0]
+        assert panel["panelSelector"] == "matched"
+        assert panel["matchedWrappers"]["count"] == 0 and panel["wrapperCandidates"]["count"] == 2
+        by_ref = {node["ref"]: node for node in nodes}
+        avatar = by_ref[panel["wrapperCandidates"]["nodes"][-1]]
+        strip = by_ref[avatar["parent"]]
+        assert "avatarWrapper_*" in avatar["classes"] and "container_*" in strip["classes"]
+        parent = by_ref[strip["parent"]]
+        assert "accountPanel_*" in parent["classes"] and parent["otherAttributeCount"] == 1
+        assert sum(by_ref[ref]["suppliesAccountId"] for ref in panel["identityCandidates"]["nodes"]) == 2
+        assert nav["selectedLinks"]["count"] == 1 and nav["matchedComposers"]["count"] == 1
+        assert nav["routeLinkEvidence"][0]["channelTypes"] == ["Text Channel", "Announcement Channel"]
+        first, second = messages["rows"]
+        assert messages["excludedInSample"] == {"Original sent time": 1}
+        assert first["matchedHeaders"]["count"] == first["matchedTimestamps"]["count"] == 1
+        assert second["check"]["result"] == "row evidence only"
+        assert first["reactions"]["check"]["result"] == "failed" and second["reactions"]["incomplete"]
+        assert first["actions"]["matchedMore"]["count"] == actions["surfaces"]["count"] == 1
+        opener = by_ref[first["actions"]["matchedMore"]["nodes"][0]]
+        surface = by_ref[actions["surfaces"]["nodes"][0]]
+        assert opener["attributes"]["aria-controls"]["links"][0]["node"] == surface["ref"]
+        assert surface["attributes"]["aria-details"]["links"][0]["node"] == first["node"]
+        record("account failure still returns navigation, exclusions, malformed reactions, relationships and redacted evidence")
+
+        scene(dm=True)
+        page.locator("aside").evaluate("el => el.remove()")
+        page.locator("main ol").evaluate("""list => {
+            const row = list.querySelector('li');
+            const first = row.cloneNode(true);
+            list.append(first);
+            for (let i = 0; i < 28; i++) {
+                const other = document.createElement('li');
+                other.className = 'messageListItem_SecretSelector';
+                other.textContent = 'PrivateMessageBody';
+                list.append(other);
+            }
+        }""")
+        report = run()
+        assert report["conversation"]["routeFamily"] == "DM route"
+        assert report["conversation"]["matchedDmProfileControls"]["count"] == 1
+        assert report["account"]["matchedPanels"]["count"] == 0
+        assert len(report["messages"]["rows"]) == report["limits"]["rows"]
+        assert report["messages"]["excludedInSample"]["Duplicate row identity"] == 2
+        assert report["messages"]["candidates"] == 31
+        record("missing panel, DM profile control, duplicate rows and report sampling limit")
+
+        scene()
+        page.locator("nav svg").evaluate("el => el.setAttribute('aria-label','Voice Channel')")
+        page.evaluate("(id) => history.replaceState(null, '', location.pathname + '/' + id)", OWN)
+        report = run()
+        assert report["account"]["check"]["result"] == "matched"
+        assert report["conversation"]["route"] == "/channels/<id>/<id>/<id>"
+        assert report["conversation"]["routeLinkEvidence"][0]["channelTypes"] == ["Voice Channel"]
+        assert "does not identify an ordinary text channel" in report["conversation"]["check"]["reason"]
+        assert report["messages"]["rows"][0]["check"]["result"] == "row evidence only"
+        record("unsupported channel type and route suffix are reported without enabling an adapter")
+
+        scene()
+        page.evaluate("history.replaceState(null, '', '/channels/@me')")
+        report = run()
+        assert report["conversation"]["route"] == "/channels/@me"
+        assert report["conversation"]["selectedLinks"]["count"] == 0
+        assert report["messages"]["excludedInSample"] == {"Row identity or history": 2}
+        record("channels home reports missing route evidence while retaining structural samples")
+    return checked

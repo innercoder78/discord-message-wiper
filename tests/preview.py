@@ -50,7 +50,7 @@ def audit(package):
             assert resource.is_relative_to(package) and resource.is_file()
             if tag == "script":
                 scripts.add(resource)
-    scripts.update(package / "live" / name for name in ("dom.js", "session.js"))
+    scripts.update(package / "live" / name for name in ("dom.js", "session.js", "diagnostics.js"))
     assert scripts == set(package.rglob("*.js"))
     forbidden = re.compile(r"\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|"
                            r"sendBeacon|localStorage|sessionStorage|indexedDB|cookie|caches|postMessage|"
@@ -60,6 +60,9 @@ def audit(package):
     for script in scripts:
         code = re.sub(r"\bport\??\.postMessage\(", "(", script.read_text())
         assert not forbidden.search(code), script.name
+    diagnostic = (package / "live/diagnostics.js").read_text()
+    assert not re.search(r"\b(?:dispatchEvent|MouseEvent|PointerEvent|scrollIntoView|click|focus|setAttribute|"
+                         r"removeAttribute|MutationObserver|chrome|browser)\s*[(.]", diagnostic)
     archived = Path(__file__).parent / "preview"
     gesture = re.compile(r"\b(?:chrome|browser)\s*\.|\b(?:dispatchEvent|MouseEvent|PointerEvent)\b|\.click\s*\(")
     for script in archived.glob("*.js"):
@@ -81,7 +84,7 @@ def preview_checks(browser, origin, host_origin, root):
         package = Path(temp) / "unpacked"
         build(package)
         audit(package)
-        assert len(FILES) == 13
+        assert len(FILES) == 14
         assert (package / "LICENSE").read_bytes() == (root / "LICENSE").read_bytes()
         record("package contains the complete, unchanged MIT license")
         record("allowlisted package, manifest entry points and complete local resource graph")
