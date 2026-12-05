@@ -297,31 +297,69 @@
     })) missingState();
     return found;
   }
-  function controls(host) {
-    return visible(host.row, 'button[aria-label],[role="button"][aria-label]').filter(el =>
-      enabled(el) && el.closest(rows) === host.row && !el.closest(nested));
-  }
-  const moreControls = host => controls(host).filter(el => /^(More|More Options|More message actions)$/i.test(label(el)));
   const feedback = '[role="alert"],[role="status"]';
   const content = nested + ',[contenteditable="true"],[class*="markup_"],[class*="embed_"],[class*="forwardedMessage_"]';
+  const labeledButton = 'button[aria-label],[role="button"][aria-label]';
+  function ownsControl(host, el) {
+    return el.closest(rows) === host.row && !el.closest(content + ',' + surfaces + ',' + reactionSelector);
+  }
+  function controls(host) {
+    return visible(host.row, labeledButton).filter(el => ownsControl(host,el) && enabled(el));
+  }
+  function clickability(el) {
+    if (!shown(el) || el.closest('[aria-hidden="true"],[hidden]')) return 'hidden';
+    if (!enabled(el)) return 'disabled';
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) return 'hidden';
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return hit && el.contains(hit) ? 'available' : 'obstructed';
+  }
+  function inspectMore(host) {
+    const buttons = all(host.row,labeledButton);
+    const matches = buttons.filter(el => /^(More|More Options|More message actions)$/i.test(el.getAttribute('aria-label').trim()));
+    const wrapper = single(all(host.row,messageWrapper));
+    const owned = matches.filter(el => {
+      if (!ownsControl(host,el)) return false;
+      if (el.parentElement === host.row || el.parentElement === wrapper) return true;
+      const group = el.closest('[role="group"],[role="toolbar"]');
+      if (!group) return false;
+      const container = group.parentElement;
+      return (group.matches('[role="toolbar"]') && [host.row,wrapper].includes(container)) ||
+        (container.matches('[class^="buttonContainer_"],[class*=" buttonContainer_"]') && container.parentElement === wrapper);
+    });
+    const counts = {labeledButtons:buttons.length, moreLabels:matches.length, owned:owned.length, hidden:0, disabled:0, obstructed:0, available:0};
+    let candidate;
+    for (const el of owned) {
+      const state = clickability(el);
+      counts[state]++;
+      if (state === 'available') candidate = el;
+    }
+    return {control:single(owned), opener:owned.length === 1 ? candidate : null, counts};
+  }
   function uniqueId(el) {
     return !!el.id && single(all(document, '#' + CSS.escape(el.id))) === el;
   }
-  function linkedMenu(menu, opener, target) {
-    if (menu.closest(content) || !controls(target).includes(opener)) return false;
+  function menuEvidence(menu, opener, target) {
     const row = menu.closest(rows);
-    if (row && row !== target.row) return false;
     const controlsId = opener.getAttribute('aria-controls');
     const labelId = menu.getAttribute('aria-labelledby');
-    if (menu.id) {
-      if (!uniqueId(menu)) return false;
-      const owners = all(document, '[aria-controls~="' + CSS.escape(menu.id) + '"]');
-      if (owners.length && single(owners) !== opener) return false;
-    }
-    if (controlsId !== null && (!menu.id || controlsId !== menu.id)) return false;
-    if (labelId !== null && (!uniqueId(opener) || labelId !== opener.id)) return false;
-    if (menu.hasAttribute('aria-details') && !boundToRow(menu,target,true)) return false;
-    return controlsId !== null || labelId !== null;
+    const owners = menu.id ? all(document, '[aria-controls~="' + CSS.escape(menu.id) + '"]') : [];
+    const evidence = {
+      // Opening a menu may cover its opener. Verify the original visible control
+      // and its identity here; only click targets must pass the center hit test.
+      rowOwnedOpener:inspectMore(target).control === opener && enabled(opener) && !opener.closest('[aria-hidden="true"],[hidden]'),
+      menuRegion:!menu.closest(content) && (!row || row === target.row),
+      menuId:!menu.id ? 'absent' : uniqueId(menu) ? 'unique' : 'duplicate',
+      controlsOwners:owners.length,
+      ownerMatches:!owners.length || single(owners) === opener,
+      controlsLink:controlsId === null ? 'absent' : menu.id && controlsId === menu.id ? 'matched' : 'conflict',
+      labelLink:labelId === null ? 'absent' : uniqueId(opener) && labelId === opener.id ? 'matched' : 'conflict',
+      detailsLink:!menu.hasAttribute('aria-details') ? 'absent' : boundToRow(menu,target,true) ? 'matched' : 'conflict'
+    };
+    evidence.linked = evidence.rowOwnedOpener && evidence.menuRegion && evidence.menuId !== 'duplicate' && evidence.ownerMatches &&
+      evidence.controlsLink !== 'conflict' && evidence.labelLink !== 'conflict' && evidence.detailsLink !== 'conflict' &&
+      (evidence.controlsLink === 'matched' || evidence.labelLink === 'matched');
+    return evidence;
   }
   function boundToRow(surface, target, present) {
     // Only a relationship declared by the application surface itself is proof.
@@ -334,7 +372,7 @@
     return visible(surface, selector).filter(el => !el.closest(content + ',' + rows) && el.closest(surfaces) === surface);
   }
   globalThis.DiscordWiperDOM = Object.freeze({rows, surfaces, all, single, shown, enabled, visible, label, reject,
-    scope, sameScope, rowInfo, reactions, moreControls, uniqueId, linkedMenu, boundToRow, surfaceControls, feedback,
+    scope, sameScope, rowInfo, reactions, inspectMore, clickability, uniqueId, menuEvidence, boundToRow, surfaceControls, feedback,
     EvidenceError, account, currentAccount, accountPanels, profileControls, activeRoute, selectedLinks, writableComposers,
     accountSources, rowSelectors,
     dmProfileControls, channelIconNames, reactionControls, reactionGroups, reactionIdentity, controls,

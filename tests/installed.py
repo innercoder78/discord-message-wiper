@@ -9,7 +9,7 @@ from time import monotonic
 from playwright.sync_api import sync_playwright
 
 from diagnostics import SECRETS
-from live import ACCOUNT, PEER, account_strip_markup, masked_account_markup, scene_markup
+from live import ACCOUNT, PEER, account_strip_markup, hidden_toolbar, masked_account_markup, scene_markup, wire_delete
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.package import build
@@ -288,6 +288,61 @@ def run():
             assert evaluate("field('scope').textContent.startsWith('One-on-one DM') && field('counts').textContent.startsWith('1 message')")
             evaluate("fill('kind','server-text')")
             assert evaluate("field('plan').hidden && field('start').disabled")
+            def start_message():
+                evaluate("field('scan').click()")
+                wait_for("!field('plan').hidden")
+                evaluate("""field('targets').querySelector('input').click(); field('trial').click();
+                    field('ack').click(); fill('typed','DELETE'); field('start').click()""")
+
+            evaluate("fill('kind','one-to-one')")
+            hidden_toolbar(page, "hover")
+            wire_delete(page, "unlinked")
+            page.evaluate("""window.actionLog = [];
+                document.addEventListener('click', e => actionLog.push(e.target.getAttribute('aria-label') || e.target.textContent))""")
+            start_message()
+            wait_for("field('status').textContent.includes('hover over')")
+            page.locator("ol > li").last.hover()
+            page.wait_for_timeout(350)
+            assert page.evaluate("actionLog.length") == 0
+            groups = page.locator("ol > li .buttons_fixture")
+            assert groups.evaluate_all("els => els.map(el => getComputedStyle(el).opacity)") == ["0", "1"]
+            page.locator("ol > li").first.hover()
+            wait_for("field('outcomes').textContent.includes('Failed')")
+            assert page.evaluate("actionLog") == ["More"]
+            close_popup(popup)
+            page.locator('[role=menu]').evaluate("el => el.remove()")
+            popup, session = open_popup()
+            wait_for("document.readyState==='complete'")
+            bind_fields()
+            evaluate("field('debug-mode').click(); field('run-diagnostics').click()")
+            wait_for("!field('export-diagnostics').disabled")
+            report_file.unlink()
+            evaluate("field('export-diagnostics').click()")
+            deadline = monotonic() + 8
+            while monotonic() < deadline and not report_file.exists():
+                page.wait_for_timeout(50)
+            report_text = report_file.read_text(encoding="utf-8")
+            assert not any(secret in report_text for secret in SECRETS + ("Same name",))
+            trace = json.loads(report_text)["lastExecutionFailure"]
+            assert trace["beforeReveal"]["hidden"] == 1 and trace["controls"]["available"] == 1
+            assert trace["phase"] == "menu" and trace["menu"]["fresh"], trace
+            assert trace["menu"]["controlsLink"] == trace["menu"]["labelLink"] == "absent"
+            assert trace["outcome"] == "Failed" and page.evaluate("actionLog") == ["More"]
+            print("PASS  installed pointer hover on reviewed row and sanitized failed menu evidence after popup reopen")
+
+            # Fresh view, same focusable wrapper, now supported by :focus-within.
+            close_popup(popup)
+            page.goto(url)
+            popup, session = open_popup()
+            wait_for("document.readyState==='complete'")
+            bind_fields()
+            hidden_toolbar(page, "focus-within")
+            wire_delete(page, "receipt")
+            evaluate("fill('display-name','Same name'); field('all').click()")
+            start_message()
+            wait_for("field('outcomes').textContent.includes('Confirmed')")
+            assert page.locator("ol > li").count() == 1
+            print("PASS  installed native message focus, confirmation and target-specific fixture receipt")
             assert not unexpected, unexpected
             print("PASS  installed 480 CSS px toolbar popup in both themes, DM and server fixture scans, type mismatch, date controls, confirmation, progress, closure, manual reconciliation and confirmed fixture reaction")
 

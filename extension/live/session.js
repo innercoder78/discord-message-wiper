@@ -6,7 +6,8 @@
   // Keep unresolved actions for this tab document, even when its popup reconnects.
   const unresolved = new Map();
   let attemptId = 0;
-  let active;
+  let active, lastFailure;
+  globalThis.discordWiperLastFailure = () => lastFailure;
   globalThis.discordWiperActionInProgress = () => active?.isActing() === true;
   chrome.runtime.onConnect.addListener(port => {
     if (port.name !== 'discord-wiper' || port.sender?.id !== chrome.runtime.id ||
@@ -16,6 +17,15 @@
     let bound, filter, plan = [], queue = [], index = 0, revision = 0;
     let state = 'settings', phase, timer, deadline, remaining, opener, menu, dialog, outstanding;
     let results = [], existingSurfaces, previousReceipts, unselectedSince, dialogId;
+    // One bounded record per target. Only fixed vocabulary, counts and booleans
+    // enter the retained report. Never keep elements, target keys or exceptions.
+    let evidence;
+    function retainFailure(reason) {
+      if (!evidence) return;
+      lastFailure = {...evidence, phase, reason, outcome:outstanding ? 'Unknown' : 'Failed'};
+      evidence = null;
+    }
+    const safeReason = error => error instanceof d.EvidenceError ? error.message : 'An execution check failed.';
     const proven = new Set();
     function post(message) {
       if (signal.signal.aborted) return;
@@ -41,6 +51,7 @@
       update(note);
     }
     function expire(note) {
+      retainFailure(note);
       proven.clear();
       bound = null;
       plan = [];
@@ -49,6 +60,7 @@
     function close() {
       if (signal.signal.aborted) return;
       clearTimeout(timer);
+      if (outstanding) retainFailure('Popup disconnected during an outstanding action.');
       markUnknown();
       state = 'ended';
       observer.disconnect();
@@ -71,7 +83,7 @@
         expire('A reviewed row or reaction was replaced. Scan again.');
         return;
       }
-      try { checkScope(); } catch (error) { expire(error.message); }
+      try { checkScope(); } catch (error) { expire(safeReason(error)); }
     });
     observer.observe(document.documentElement, {subtree:true, childList:true, attributes:true,
       attributeFilter:['id','aria-selected','aria-current','aria-disabled','class','src','href','contenteditable','aria-label','hidden']});
@@ -150,9 +162,10 @@
       return chip;
     }
     function click(el, target) {
-      if (!d.enabled(el)) d.reject('The required Discord control is unavailable.');
-      const r = el.getBoundingClientRect();
-      if (!el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))) d.reject('The required Discord control is covered or outside the viewport.');
+      const state = d.clickability(el);
+      evidence.clicks[phase] = state;
+      if (state === 'obstructed') d.reject('The required Discord control is covered or outside the viewport.');
+      if (state !== 'available') d.reject('The required Discord control is unavailable.');
       if (target) {
         outstanding = {attempt:++attemptId, rowId:target.rowId, key:target.key, operator:bound.operator,
           path:'/channels/' + bound.guild + '/' + bound.channel};
@@ -168,12 +181,14 @@
       }[name]);
     }
     function ready() {
+      evidence = {kind:queue[index].kind, clicks:{}};
       opener = menu = dialog = null;
       unselectedSince = null;
       nextPhase('ready');
       timer = setTimeout(tick,1000);
     }
     function settle(t,outcome) {
+      evidence = null;
       results.push({key:t.key,outcome});
       outstanding = null;
       index++;
@@ -183,10 +198,12 @@
     }
     function step(t) {
       const layers = d.visible(document,d.surfaces);
+      evidence.visibleSurfaces = layers.length;
       if (phase === 'outcome') {
         if (t.kind === 'reaction') {
           if (layers.length) d.reject('An unexpected Discord surface opened.');
           const pressed = chipFor(t,hostFor(t)).pressed;
+          evidence.reactionPressed = pressed === 'true';
           if (pressed === 'true' && unselectedSince === null) return;
           if (pressed !== 'false') d.reject('Discord did not retain the unselected reaction state.');
           if (unselectedSince === null) unselectedSince = performance.now();
@@ -195,10 +212,12 @@
           if (layers.length && (layers.length !== 1 || layers[0] !== dialog)) d.reject('An unexpected Discord surface opened.');
           const receipts = d.visible(document,d.feedback).filter(el => !previousReceipts.has(el) &&
             /^message deleted[.!]?$/i.test(el.getAttribute('aria-label') || ''));
+          evidence.receipt = {matches:receipts.length, rowDetached:!t.row.isConnected,
+            bound:receipts.length === 1 && d.boundToRow(receipts[0],t,false)};
           if (receipts.length > 1) d.reject('Discord displayed ambiguous deletion feedback.');
           if (!receipts.length) return;
           if (receipts[0].getAttribute('aria-details') !== t.rowId) d.reject('The deletion feedback does not identify the reviewed message.');
-          if (layers.length || !d.boundToRow(receipts[0],t,false)) return;
+          if (layers.length || !evidence.receipt.bound) return;
         }
         proven.add(t.capability);
         return settle(t,'Confirmed');
@@ -209,15 +228,32 @@
       if (phase === 'ready') {
         if (layers.length) d.reject('Close the unexpected menu or dialog and scan again.');
         (chip ? chip.control : host.row).scrollIntoView({block:'center',behavior:'instant'});
-        host.row.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));
         nextPhase('controls');
+        if (!chip) {
+          const before = d.inspectMore(host);
+          evidence.beforeReveal = before.counts;
+          if (before.counts.owned > 1) d.reject('The reviewed row has competing More controls.');
+          if (!before.opener) {
+            // dispatchEvent cannot set CSS :hover. Use Discord's own focusable
+            // message wrapper (or row), then allow a real pointer hover.
+            const focusTarget = [host.wrapper,host.row].find(el => el?.hasAttribute('tabindex') && d.enabled(el) && !el.closest('[hidden],[aria-hidden="true"]'));
+            evidence.focusTarget = !focusTarget ? 'none' : focusTarget === host.row ? 'row' : 'wrapper';
+            focusTarget?.focus({preventScroll:true});
+            evidence.focusLanded = !!focusTarget && document.activeElement === focusTarget;
+            deadline = performance.now() + 15000;
+            update('If the toolbar stays hidden, hover over the reviewed message without clicking. Keep this popup open.');
+          }
+        }
       } else if (phase === 'controls') {
         if (layers.length) d.reject('An unexpected menu or dialog opened.');
         if (chip) {
           click(chip.control,t);
           nextPhase('outcome');
         } else {
-          opener = d.single(d.moreControls(host));
+          const inspected = d.inspectMore(host);
+          evidence.controls = inspected.counts;
+          if (inspected.counts.owned > 1) d.reject('The reviewed row has competing More controls.');
+          opener = inspected.opener;
           if (!opener) return;
           existingSurfaces = new Set(d.all(document,d.surfaces));
           click(opener);
@@ -226,13 +262,18 @@
       } else if (phase === 'menu') {
         if (!layers.length) return;
         menu = d.single(layers);
-        if (!menu?.matches('[role="menu"]') || existingSurfaces.has(menu) ||
-            !d.linkedMenu(menu,opener,t)) d.reject('Discord did not bind the open menu to the reviewed row.');
+        evidence.menu = {menuRole:!!menu?.matches('[role="menu"]'), fresh:!!menu && !existingSurfaces.has(menu)};
+        if (evidence.menu.menuRole) Object.assign(evidence.menu,d.menuEvidence(menu,opener,t));
+        if (!evidence.menu.fresh || !evidence.menu.linked) d.reject('Discord did not bind the open menu to the reviewed row.');
         const items = d.surfaceControls(menu,'[role="menuitem"]').filter(d.enabled);
-        if (!d.single(items.filter(el => /^Edit Message$/i.test(d.label(el))))) {
+        const edits = items.filter(el => /^Edit Message$/i.test(d.label(el)));
+        const deletes = items.filter(el => /^Delete Message$/i.test(d.label(el)));
+        evidence.menu.editMatches = edits.length;
+        evidence.menu.deleteMatches = deletes.length;
+        if (!d.single(edits)) {
           d.reject('Discord does not offer author editing on this exact message.');
         }
-        const item = d.single(items.filter(el => /^Delete Message$/i.test(d.label(el))));
+        const item = d.single(deletes);
         if (!item) d.reject('This message has no unique Delete Message control.');
         existingSurfaces = new Set(d.all(document,d.surfaces));
         dialogId = item.getAttribute('aria-controls');
@@ -242,13 +283,24 @@
       } else if (phase === 'dialog') {
         if (!layers.length || (layers.length === 1 && layers[0] === menu)) return;
         dialog = d.single(layers);
-        if (!dialog?.matches('[role="dialog"],[aria-modal="true"]') || existingSurfaces.has(dialog) ||
-            !d.boundToRow(dialog,t,true) || (dialogId !== null && (dialog.id !== dialogId || !d.uniqueId(dialog)))) {
+        const confirmation = evidence.confirmation = {
+          dialogRole:!!dialog?.matches('[role="dialog"],[aria-modal="true"]'),
+          fresh:!!dialog && !existingSurfaces.has(dialog),
+          rowBound:!!dialog && d.boundToRow(dialog,t,true),
+          controlsLink:dialogId === null ? 'absent' : dialog?.id === dialogId && d.uniqueId(dialog) ? 'matched' : 'conflict'
+        };
+        if (!confirmation.dialogRole || !confirmation.fresh || !confirmation.rowBound || confirmation.controlsLink === 'conflict') {
           d.reject('The confirmation does not independently identify this message. Check Discord before proceeding.');
         }
-        const heading = d.single(d.surfaceControls(dialog,'h1,h2,h3,[role="heading"]'));
-        if (!heading || !/^Delete Message$/i.test(heading.textContent.trim())) d.reject('The confirmation has no unique Delete Message heading.');
-        const button = d.single(d.surfaceControls(dialog,'button,[role="button"]').filter(el => /^Delete$/i.test(d.label(el))));
+        const headings = d.surfaceControls(dialog,'h1,h2,h3,[role="heading"]');
+        const heading = d.single(headings);
+        confirmation.headings = headings.length;
+        confirmation.deleteHeading = !!heading && /^Delete Message$/i.test(heading.textContent.trim());
+        if (!confirmation.deleteHeading) d.reject('The confirmation has no unique Delete Message heading.');
+        const buttons = d.surfaceControls(dialog,'button,[role="button"]').filter(el => /^Delete$/i.test(d.label(el)));
+        confirmation.deleteButtons = buttons.length;
+        const button = d.single(buttons);
+        if (!button) d.reject('The confirmation has no unique Delete button.');
         previousReceipts = new Set(d.all(document,d.feedback));
         click(button);
         nextPhase('outcome');
@@ -262,8 +314,14 @@
         step(queue[index]);
         if (state !== 'running' || index !== current) return;
         if (performance.now() >= deadline) {
+          if (phase === 'controls' && evidence.controls) {
+            const {owned, hidden, disabled, obstructed} = evidence.controls;
+            if (!owned) d.reject('No More control matched the reviewed row and its action toolbar.');
+            if (hidden) d.reject('The reviewed message’s More control stayed hidden after waiting for focus or hover.');
+            if (disabled) d.reject('The reviewed message’s More control is disabled.');
+            if (obstructed) d.reject('The reviewed message’s More control is covered or outside the viewport.');
+          }
           const reason = {
-            controls:'The reviewed row did not expose a unique More control.',
             menu:'The message menu did not appear.',
             dialog:'A confirmation for the reviewed message did not appear. Check the message in Discord.',
             outcome:'Discord did not confirm this exact action. Check the message or reaction before reconciling.'
@@ -274,7 +332,8 @@
       } catch (error) {
         proven.delete(queue[index].capability);
         if (!outstanding) results.push({key:queue[index].key,outcome:'Failed'});
-        end(error.message);
+        retainFailure(safeReason(error));
+        end(safeReason(error));
       }
     }
     function reconcile({rowId,attempt,checked}) {
@@ -322,8 +381,12 @@
           settle(queue[index],'Skipped');
           clearTimeout(timer);
           remaining = 3500;
-        } else if (msg.cmd === 'stop' && ['running','paused'].includes(state)) end('Stopped. Remaining targets were left untouched.');
-      } catch (error) { expire(error.message); }
+        } else if (msg.cmd === 'stop' && ['running','paused'].includes(state)) {
+          if (outstanding) retainFailure('Stopped during an outstanding action.');
+          evidence = null;
+          end('Stopped. Remaining targets were left untouched.');
+        }
+      } catch (error) { expire(safeReason(error)); }
     });
   });
 })();
