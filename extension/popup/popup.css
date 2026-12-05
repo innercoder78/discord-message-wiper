@@ -13,6 +13,11 @@
   --primary: light-dark(#3549ba, #384bb4);
 }
 
+/* Keep the requested startup width while fitting Chrome's rounded popup viewport. */
+@media (min-width: 478px) {
+  :root { max-width: 100vw; }
+}
+
 * { box-sizing: border-box; }
 
 body {
@@ -61,19 +66,17 @@ small {
   color: var(--muted);
 }
 
-.dates, .commands, .diagnostic-buttons {
+.dates, .diagnostic-buttons {
   display: grid;
   gap: 8px;
 }
 
-.dates { grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); }
+.dates {
+  width: round(down, 100%, 2px);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+}
 
 .diagnostic-buttons { grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
-
-.commands {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 5.25rem), 1fr));
-  margin-top: 10px;
-}
 
 select, input[type=date], input[type=text], progress {
   display: block;
@@ -110,15 +113,7 @@ button:disabled { cursor: default; }
   outline-offset: 2px;
 }
 
-#scan, #start { width: 100%; margin-top: 10px; }
+#scan { width: 100%; margin-top: 10px; }
 #scan:enabled { background: var(--primary); color: white; }
-#start:enabled { background: #9f243b; color: white; }
-
-details { margin: 0 0 12px; }
-summary { cursor: pointer; }
-#targets, #outcomes { max-height: 160px; overflow: auto; }
-#targets { padding: 6px 4px 0; }
-#outcomes { margin: 10px 0 0; padding-left: 22px; }
-#unknown-actions > div + div { margin-top: 12px; }
 #status { margin-bottom: 6px; font-weight: 600; }
 [hidden] { display: none !important; }

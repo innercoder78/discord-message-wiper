@@ -17,7 +17,9 @@ The runner exits nonzero on an assertion, unexpected browser request or page err
 
 The full suite now runs the shipped DOM adapter and action controller on intercepted local markup. It checks selection and date defaults, own and peer rows with the same name, unsupported types, competing histories, stale rows, changed access, cancellation and ambiguous outcomes. The archived preview under `tests/preview` keeps its simulation and host-isolation regressions. Only the shared calendar logic ships with the extension.
 
-For the separate installed check, set `CHROMIUM` to a Chrome executable that supports the extension test interface, such as Chrome for Testing, and run `python -X utf8 tests/installed.py`. It builds the package in a temporary folder, installs it in a fresh offline profile, invokes the actual toolbar action, scans local intercepted markup and confirms one fixture reaction through the popup. It exercises native focus and real pointer hover on initially hidden message toolbars, checks a bound confirmation and receipt, and exports evidence of an unlinked menu after reopening the popup. It also enables Debug Mode, downloads the JSON when the account control cannot be identified, checks the saved file for redactions, and verifies zero Discord-side actions during collection and export. The installed check covers both enabled conversation choices, each disabled option, a type mismatch, the 480 CSS pixel popup in both themes, inclusive date and Everything scans, consent, progress and manual reconciliation. The fixture account strip includes a voice participant avatar with a different account ID. The adapter regressions also cover default or unidentified artwork, competing account controls, missing timestamps and unverified reaction controls. Neither suite uses a signed-in Discord account.
+The in-page tests drive the packaged scripts in a separate Chromium execution world with real keyboard and pointer input on the review controls. The fixtures keep hover-only toolbars hidden throughout the context-menu action. DM and server cases cover the single-target gate, automatic inclusion after a confirmed trial, rejected menu bindings, unknown outcomes, duplicate launch, synthetic confirmation and panel removal.
+
+For the installed check, set `CHROMIUM` to a Chrome for Testing executable that permits unpacked extensions and run `python -X utf8 tests/installed.py` from an interactive desktop. Use Playwright 1.62 or later. The runner opens a headed, disposable browser profile and connects without Playwright’s default focus emulation. It checks that trusted toolbar input moves focus from the fixture to the popup, that Scan closes the popup, and that the fixture regains focus before any in-page input. The installed checks cover both conversation types, date and Everything scans, cancellation, reconciliation and sanitized Debug Mode export. All Discord URLs serve intercepted fixture bytes.
 
 ## Fixture contract
 
@@ -60,6 +62,10 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 - Moderator cases exercise exact names and date bounds, distinct author counts, single and multiple selections, unresolved authors, operator-specific permission and both typed confirmations. The race cases change mode, permission, author selection or author identity during review, item delay, hover, menu, dialog and outcome observation. The paused reaction cases revoke permission before and after dispatch.
 
 ## Recorded validation
+
+### In-page execution
+
+The pre-change suite at `8fa37f6` passed 754 checks. An independent browser run reproduced Test 6 on both fixture conversation types when the pointer stayed off the row. The revised suite passed 773 checks in Chromium 156.0.8078.79. The managed Chromium policy rejected `Extensions.loadUnpacked` before the installed toolbar test could open a popup. Native toolbar focus transfer, signed-in Discord menu bindings and live deletion remain unverified.
 
 ### Read-only preview
 

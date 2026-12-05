@@ -1,5 +1,5 @@
 // Shared value-only rules for loaded history and inclusive local dates.
-const ReviewFilters = (() => {
+globalThis.ReviewFilters ??= (() => {
   'use strict';
 
   const id = /^\d{15,25}$/;

@@ -43,51 +43,40 @@ def grouped_markup(mid, source, selected_chip=True):
       <button aria-label="More" aria-controls="actions-{mid}">More</button></div></li>'''
 
 
-def scene_markup(dm):
+def scene_markup(dm, toolbar=None):
     scope = "@me" if dm else GUILD
     path = f"/channels/{scope}/{CHANNEL}"
     img = f'<img width="16" height="16" src="https://cdn.discordapp.com/avatars/{PEER}/abcd.png">'
     icon = img if dm else '<svg width="12" height="12" aria-label="Text Channel"></svg>'
+    styles = ""
+    if toolbar:
+        assert toolbar in ("hover", "focus-within")
+        styles = f"""<style>.buttons_fixture {{opacity:0;pointer-events:none}}
+            .message_fixture:{toolbar} .buttons_fixture {{opacity:1;pointer-events:auto}}</style>"""
+
     def row(mid, author):
-        return f'''<li id="chat-messages-{CHANNEL}-{mid}">
-          <h3><a id="message-username-{mid}" href="/users/{author}">Same name</a></h3>
-          <span id="message-timestamp-{mid}"><time datetime="2026-11-10T12:00:00Z">12:00</time></span>
-          <button aria-label="More" aria-controls="actions-{mid}">More</button>
+        more = f'<button aria-label="More" aria-controls="actions-{mid}">More</button>'
+        if toolbar:
+            more = """<div class="buttonContainer_fixture"><div class="buttons_fixture" role="group">
+                <div class="wrapper_fixture"><span><div tabindex="0" role="button" aria-label="More"
+                aria-expanded="false">…</div></span></div></div></div>"""
+        body = f"""<h3><a id="message-username-{mid}" href="/users/{author}">Same name</a></h3>
+          <span id="message-timestamp-{mid}"><time datetime="2026-11-10T12:00:00Z">12:00</time></span>{more}
           <div class="reaction_test"><button aria-pressed="true" aria-label="👍, normal reaction"><img width=16 height=16 alt="👍"
-            src="/assets/emoji.svg"></button></div></li>'''
-    return path, f'''<nav><a href="{path}" aria-current="page">{icon}Test</a></nav>
+            src="/assets/emoji.svg"></button></div>"""
+        if toolbar:
+            body = f'<div class="message_fixture wrapper_fixture" tabindex="-1">{body}</div>'
+        return f'<li id="chat-messages-{CHANNEL}-{mid}">{body}</li>'
+
+    return path, f'''{styles}<nav><a href="{path}" aria-current="page">{icon}Test</a></nav>
         <aside aria-label="User area"><a aria-label="Your profile" href="/users/{ACCOUNT}">Current account</a></aside>
         <main><header><button aria-label="Show User Profile">Profile</button></header>
         <ol data-list-id="chat-messages">{row(OWN, ACCOUNT)}{row(OTHER, PEER)}</ol>
         <div role="textbox" contenteditable="true">Compose</div></main>'''
 
 
-def hidden_toolbar(page, reveal):
-    """Use the reported focusable message wrapper and CSS-hidden action group."""
-    page.locator('ol > li').evaluate_all("""rows => {
-        for (const row of rows) {
-            const wrapper = document.createElement('div');
-            wrapper.className = 'message_fixture wrapper_fixture';
-            wrapper.tabIndex = -1;
-            wrapper.append(...row.childNodes);
-            row.append(wrapper);
-            const button = wrapper.querySelector('[aria-label=More]');
-            const container = document.createElement('div');
-            container.className = 'buttonContainer_fixture';
-            container.innerHTML = '<div class="buttons_fixture" role="group"><div class="wrapper_fixture"><span>' +
-                '<div tabindex="0" role="button" aria-label="More" aria-expanded="false">…</div></span></div></div>';
-            button.replaceWith(container);
-        }
-    }""")
-    css = '.buttons_fixture {opacity:0; pointer-events:none}'
-    if reveal:
-        css += f'.message_fixture:{reveal} .buttons_fixture {{opacity:1; pointer-events:auto}}'
-    page.add_style_tag(content=css)
-    page.mouse.move(0, 0)
-
-
-def wire_delete(page, case, message=OWN):
-    page.evaluate("""([mode,mid]) => {
+def wire_delete(page, case, message=OWN, context_menu=False):
+    page.evaluate("""([mode,mid,contextMenu]) => {
       const row=document.querySelector('li[id$="-'+mid+'"]'), more=row.querySelector('[aria-label="More"]');
       const hidden=(role)=>{
         const el=document.createElement('div'); el.hidden=true; el.setAttribute('role',role); document.body.append(el); return el;
@@ -95,11 +84,12 @@ def wire_delete(page, case, message=OWN):
       const staleMenu=mode==='old menu'?hidden('menu'):null;
       const staleDialog=mode==='old dialog'?hidden('dialog'):null;
       const staleReceipt=mode==='old receipt'?hidden('status'):null;
-      more.onclick=()=>{
-        if (mode !== 'unlinked') more.setAttribute('aria-controls','actions-'+mid);
+      const openMenu=()=>{
+        if (!contextMenu && mode !== 'unlinked') more.setAttribute('aria-controls','actions-'+mid);
         const menu=staleMenu || document.createElement('div'); menu.hidden=false;
         menu.id=mode==='unrelated menu'?'alien':'actions-'+mid;
         menu.setAttribute('role','menu');
+        if(contextMenu && mode !== 'unlinked') menu.setAttribute('aria-details',mode==='wrong row' ? row.nextElementSibling.id : row.id);
         const item=document.createElement('button'); item.setAttribute('role','menuitem'); item.textContent='Delete Message';
         document.body.append(menu); menu.append(item);
         if(mode!=='moderator delete only'){
@@ -143,7 +133,13 @@ def wire_delete(page, case, message=OWN):
           };
         };
       };
-    }""",[case, message])
+      if(contextMenu) row.addEventListener('contextmenu',event=>{
+        if(event.target!==row.firstElementChild || event.button!==2) return;
+        event.preventDefault();
+        openMenu();
+      });
+      else more.onclick=openMenu;
+    }""",[case, message, context_menu])
 
 def live_checks(browser):
     passed = []
@@ -163,14 +159,12 @@ def live_checks(browser):
             r.abort()
     ctx.route("**/*", route)
 
-    def scene(dm=False):
-        path, html = scene_markup(dm)
+    def scene(dm=False, toolbar=None):
+        path, html = scene_markup(dm, toolbar)
         page.goto("https://discord.com" + path)
         page.set_content(html)
         page.evaluate("""() => {
             window.sent = []; window.gestures = []; window.receiver = null;
-            window.chrome = {runtime:{id:'test',getURL:p=>'chrome-extension://test/'+p,
-              onConnect:{addListener:fn=>window.connectHost=fn}}};
             document.addEventListener('click', e => gestures.push(e.target.getAttribute('aria-label') || e.target.textContent));
         }""")
         for name in ("filters", "dom", "session"):
@@ -178,9 +172,11 @@ def live_checks(browser):
         reconnect()
 
     def reconnect():
-        page.evaluate("""() => connectHost({name:'discord-wiper',sender:{id:'test',url:chrome.runtime.getURL('popup/popup.html')},
-            postMessage:m=>sent.push(m),disconnect(){},onDisconnect:{addListener:fn=>window.disconnect=fn},
-            onMessage:{addListener:fn=>window.receiver=fn}})""")
+        page.evaluate("""() => {
+            const session = createDiscordWiperSession(m=>sent.push(m),()=>{});
+            window.disconnect=session.close;
+            window.receiver=session.command;
+        }""")
 
     def scan(**changes):
         f = dict(kind="one-to-one" if "/@me/" in page.url else "server-text", displayName="Same name", everything=True, messages=True, reactions=True, zone="UTC")
@@ -547,38 +543,46 @@ def live_checks(browser):
           bool(scan()["unresolved"]))
 
     diagnostics = (ROOT / "extension/live/diagnostics.js").read_text(encoding="utf-8")
-    for reveal in ("focus-within", "hover", None):
-        scene()
-        hidden_toolbar(page, reveal)
-        wire_delete(page, "receipt")
-        row = page.locator("ol > li").first
-        row.dispatch_event("mouseover")
-        check(f"synthetic mouseover leaves {reveal} toolbar hidden",
-              row.locator("[aria-label=More]").evaluate("el => !DiscordWiperDOM.shown(el)"))
-        scan()
-        start([OWN])
-        page.clock.run_for(1400)
-        if reveal == "hover":
-            page.locator("ol > li").last.hover()
-            page.clock.run_for(550)
-            check("hover on peer row leaves both More controls untouched", page.evaluate("!gestures.length"))
-            row.hover()
-        page.clock.run_for(16500 if reveal is None else 2000)
-        last = page.evaluate("sent.at(-1)")
-        if reveal:
-            check(f"{reveal} reveals only the reviewed control and requires a bound receipt",
-                  last["results"] == [{"key": OWN, "outcome": "Confirmed"}] and
-                  page.evaluate("gestures.join('|')==='More|Delete Message|Delete'"))
-        else:
-            reconnect()
-            trace = page.evaluate(diagnostics)["report"]["lastExecutionFailure"]
-            check("persistently hidden More times out without dispatch and retains visibility evidence",
-                  page.evaluate("!gestures.length") and last["results"][0]["outcome"] == "Failed" and
-                  trace["controls"]["hidden"] == 1 and trace["focusLanded"] and trace["phase"] == "controls")
+    for dm in (True, False):
+        for reveal, mode in (("focus-within", "receipt"), ("hover", "receipt"), ("hover", "unlinked"),
+                             ("hover", "wrong row"), ("hover", "wrong dialog"), ("hover", "row vanished"),
+                             ("hover", "moderator delete only"), ("hover", "old menu"), ("hover", "competing owner"),
+                             ("hover", "unsupported")):
+            scene(dm, reveal)
+            if mode != "unsupported":
+                wire_delete(page, mode, context_menu=reveal == "hover")
+            page.evaluate("""mid=>{window.contextRequests=[];
+                document.addEventListener('contextmenu', e=>contextRequests.push(e.target.closest('li')?.id));
+                if (mid) {
+                    document.querySelectorAll('li')[1].setAttribute('aria-controls','actions-'+mid);
+                }}""", OWN if mode == "competing owner" else None)
+            scan()
+            start([OWN])
+            page.clock.run_for(7000)
+            last = page.evaluate("sent.at(-1)")
+            requests = page.evaluate("contextRequests")
+            clicks = page.evaluate("gestures")
+            if reveal == "hover":
+                assert requests == ["chat-messages-" + CHANNEL + "-" + OWN] and "More" not in clicks
+            else:
+                assert not requests and clicks[0] == "More"
+            if mode == "receipt":
+                outcome = "Confirmed"
+                assert clicks[-2:] == ["Delete Message", "Delete"]
+            elif mode in ("wrong dialog", "row vanished"):
+                outcome = "Unknown"
+                assert len(last["unresolved"]) == 1
+            else:
+                outcome = "Failed"
+                assert not clicks
+            check(f"{'DM' if dm else 'server'} {reveal} / {mode}: automatic action is row-bound",
+                  last["results"] == [{"key": OWN, "outcome": outcome}])
+            if mode == "unsupported":
+                trace = page.evaluate(diagnostics)["report"]["lastExecutionFailure"]
+                assert trace["contextTarget"] == "available" and trace["controls"]["hidden"] == 1 and trace["phase"] == "menu"
 
     for case in ("duplicate", "quoted", "overlay", "disabled", "hidden ancestor"):
-        scene()
-        hidden_toolbar(page, "focus-within")
+        scene(toolbar="focus-within")
         more = page.locator("ol > li").first.locator("[aria-label=More]")
         mutation = {
             "duplicate": "el.after(el.cloneNode(true))",
@@ -636,7 +640,7 @@ def live_checks(browser):
     page.clock.run_for(5500)
     reconnect()
     blocked = scan()["unresolved"][0]
-    check("popup close after the Delete Message choice holds the action and cancels the final click",
+    check("panel close after the Delete Message choice holds the action and cancels the final click",
           blocked["key"] == OWN and page.evaluate("gestures.length===2 && !!document.querySelector('[role=dialog]')"))
     reconcile(blocked)
     check("open confirmation blocks manual reconciliation",
