@@ -73,13 +73,13 @@ small {
   margin-top: 10px;
 }
 
-input[type=date], input[type=text], progress {
+select, input[type=date], input[type=text], progress {
   display: block;
   width: 100%;
   min-width: 0;
 }
 
-input[type=date], input[type=text], button {
+select, input[type=date], input[type=text], button {
   min-height: 40px;
   padding: 7px 10px;
   border: 1px solid var(--border);
@@ -87,7 +87,7 @@ input[type=date], input[type=text], button {
   font: inherit;
 }
 
-input[type=date], input[type=text] {
+select, input[type=date], input[type=text] {
   margin-top: 4px;
   background: Field;
   color: FieldText;

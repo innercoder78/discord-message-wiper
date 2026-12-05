@@ -5,6 +5,17 @@ ROOT = Path(__file__).resolve().parents[1]
 ACCOUNT, PEER, GUILD, CHANNEL, OWN, OTHER = [str(100000000000000 + i) for i in range(6)]
 
 
+def account_strip_markup():
+    # Sanitized structural case for the account wrapper beside User Settings.
+    # The voice/avatar decoy deliberately has the same name and another account.
+    def avatar(uid):
+        return f'<img class="avatar_test" width="16" height="16" src="https://cdn.discordapp.com/avatars/{uid}/abcd.png">'
+    return f"""<section class="panels_test">
+        <div class="voice_test"><div class="avatarWrapper_test">{avatar(PEER)}</div></div>
+        <div class="container_test"><div class="avatarWrapper_test">{avatar(ACCOUNT)}Same name</div>
+        <button aria-label="User Settings">Settings</button></div></section>"""
+
+
 def scene_markup(dm):
     scope = "@me" if dm else GUILD
     path = f"/channels/{scope}/{CHANNEL}"
@@ -62,7 +73,7 @@ def live_checks(browser):
             onMessage:{addListener:fn=>window.receiver=fn}})""")
 
     def scan(**changes):
-        f = dict(displayName="Same name", everything=True, messages=True, reactions=True, zone="UTC")
+        f = dict(kind="one-to-one" if "/@me/" in page.url else "server-text", displayName="Same name", everything=True, messages=True, reactions=True, zone="UTC")
         page.evaluate("filter => receiver({cmd:'scan',filter})", {**f, **changes})
         return page.evaluate("sent.at(-1)")
 
@@ -84,6 +95,55 @@ def live_checks(browser):
         plan = scan()
         check(("DM" if dm else "text") + " own-only targets and standalone reaction",
               [t["key"] for t in plan["targets"]] == [OWN, reaction])
+    for dm in (True, False):
+        scene(dm)
+        page.locator("aside").evaluate("(el,html)=>el.outerHTML=html", account_strip_markup())
+        plan = scan()
+        check("settings strip verifies only its own avatar in " + plan["kind"],
+              [t["key"] for t in plan["targets"]] == [OWN, reaction])
+        check("mismatched conversation selection rejects scan",
+              scan(kind="server-text" if dm else "one-to-one")["state"] == "ended")
+    check("unavailable mode cannot be forced", scan(kind="public-thread")["state"] == "ended")
+    panel_avatar = page.locator(".container_test img")
+    panel_avatar.evaluate("el=>el.removeAttribute('src')")
+    failure = scan()
+    check("unidentified own artwork cannot borrow the voice participant or display name",
+          "no account ID" in failure["note"] and not any(x in failure["note"] for x in (ACCOUNT, PEER, "Same name")))
+    scene()
+    page.locator("aside").evaluate("(el,html)=>el.outerHTML=html", account_strip_markup())
+    page.locator(".container_test").evaluate("e=>e.append(e.firstElementChild.cloneNode(true))")
+    check("duplicate account wrappers block review", "multiple profile controls" in scan()["note"])
+    scene()
+    page.locator("nav svg").evaluate("""svg=>{
+        svg.removeAttribute('aria-label');
+        const title=document.createElementNS(svg.namespaceURI,'title'); title.textContent='Text icon'; svg.append(title);
+    }""")
+    page.locator("li").first.evaluate("""(row,uid)=>{
+        const header = row.querySelector('h3');
+        const name = header.querySelector('a');
+        const author = document.createElement('span');
+        author.id = name.id;
+        author.innerHTML = '<span class="username_test" role="button">Same name</span><span>Badge</span>';
+        name.replaceWith(author);
+        const stamp = row.querySelector('time');
+        stamp.id = stamp.parentElement.id;
+        stamp.parentElement.removeAttribute('id');
+        header.append(stamp);
+        const img = document.createElement('img');
+        img.className = 'avatar_test'; img.width = img.height = 16;
+        img.src = 'https://cdn.discordapp.com/avatars/'+uid+'/abcd.png'; header.before(img);
+    }""", ACCOUNT)
+    check("icon title and decorated author with independent row avatar", scan()["targets"][0]["key"] == OWN)
+    page.locator("li img.avatar_test").evaluate("""img=>{
+        const quote = document.createElement('blockquote'); img.after(quote); quote.append(img);
+    }""")
+    check("a quoted avatar cannot identify the displayed author", scan()["exclusions"] == {"Row-local account ID": 1})
+    page.locator("li time").first.evaluate("e=>e.remove()")
+    check("popup report distinguishes missing original time", scan()["exclusions"] == {"Original sent time": 1})
+    scene()
+    page.locator("li [aria-pressed]").last.evaluate("e=>e.removeAttribute('aria-pressed')")
+    check("unreadable reaction selection is counted and omitted",
+          scan()["incompleteReactionRows"] == 1 and [t["key"] for t in scan()["targets"]] == [OWN])
     for wanted in ("same name", "Same name ", " Same name"):
         scene()
         keys = [t["key"] for t in scan(displayName=wanted)["targets"]]

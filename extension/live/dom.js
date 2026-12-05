@@ -15,7 +15,9 @@
   // Only account-bearing avatar paths and profile links count. Default avatars,
   // group icons, nicknames, arbitrary image URLs and avatar pixels convey no ID.
   function account(el) {
-    const url = new URL(el.tagName === 'A' ? el.href : el.currentSrc || el.src, location.href);
+    const src = el.tagName === 'A' ? el.href : el.currentSrc || el.src;
+    if (!src || !URL.canParse(src, location.href)) return;
+    const url = new URL(src, location.href);
     if (url.origin === location.origin && el.tagName === 'A') return /^\/users\/(\d{15,22})\/?$/.exec(url.pathname)?.[1];
     if (el.tagName === 'IMG' && ['https://cdn.discordapp.com','https://media.discordapp.net'].includes(url.origin)) {
       return /^\/(?:avatars\/|guilds\/\d{15,22}\/users\/)(\d{15,22})\/(?:avatars\/)?(?:a_)?[a-f\d]+\.(?:webp|png|gif|jpe?g)$/i.exec(url.pathname)?.[1];
@@ -26,58 +28,101 @@
     if (ids.size > 1) reject('Conflicting account identities in the visible UI. Scan stopped.');
     return Array.from(ids)[0];
   }
-  function scope() {
+  function currentAccount() {
+    const panels = visible(document, '[aria-label="User area" i],section[class*="panels_"]').filter(el =>
+      !el.closest('main,[role="main"],nav,[role="navigation"],' + surfaces + ',' + rows + ',' + nested));
+    const panel = single(panels);
+    if (!panel) reject((panels.length ? 'Multiple account panels are visible.' : 'The account panel was not found.') +
+      ' Open the desktop layout with your lower-left account controls visible.');
+    const explicit = visible(panel, '[aria-label="Set Status" i],[aria-label="Your profile" i],[aria-label="Your account" i]');
+    // The panels section can also contain voice participants and activity artwork.
+    // Only the account strip containing User Settings can supply an avatar wrapper.
+    const settings = 'button[aria-label="User Settings" i],[role="button"][aria-label="User Settings" i]';
+    const wrappers = visible(panel, ':scope > div[class^="container_"],:scope > div[class*=" container_"]').filter(strip => visible(strip, settings).length === 1)
+      .flatMap(strip => visible(strip, '[class^="avatarWrapper_"],[class*=" avatarWrapper_"]'));
+    if (explicit.length > 1 || wrappers.length > 1 ||
+        (explicit.length && wrappers.length && !explicit[0].contains(wrappers[0]) && !wrappers[0].contains(explicit[0]))) {
+      reject('The account panel has multiple profile controls. Close extra profile or voice panels and scan again.');
+    }
+    const self = wrappers[0] || explicit[0];
+    if (!self) reject('Account panel found. Its profile control could not be identified in this layout. Check that your avatar and User Settings are visible.');
+    const profile = explicit[0] || self;
+    const controls = [...new Set([self, profile])];
+    const links = controls.flatMap(el => [...(el.matches('a') ? [el] : []), ...visible(el,'a[href^="/users/"]')]);
+    const images = explicit.length ? visible(profile, 'img') : [];
+    if (wrappers.length) images.push(...visible(self, 'img[class^="avatar_"],img[class*=" avatar_"]'));
+    const operator = identity([...links, ...images, ...controls.filter(el => el.matches('img'))]);
+    if (!operator) reject('Account profile found. ' + (images.length ? 'Its visible artwork supplies no account ID (default avatars can cause this).' :
+      'It has no recognized profile link or visible avatar image.') + ' Ownership could not be verified.');
+    return {panel, self, operator};
+  }
+  function scope(expectedKind) {
     const route = /^\/channels\/(@me|\d{15,22})\/(\d{15,22})(?:\/\d{15,22})?\/?$/.exec(location.pathname);
     if (location.origin !== 'https://discord.com' || !route || document.hidden) reject('Open a conversation in the active Discord Web tab.');
     const [, guild, channel] = route;
+    const kind = guild === '@me' ? 'one-to-one' : 'server-text';
+    if (expectedKind !== undefined && expectedKind !== kind) reject('Conversation type mismatch. Select the type of the open Discord conversation and scan again.');
     const list = single(visible(document, 'ol[data-list-id="chat-messages"]'));
     const main = list?.closest('main,[role="main"]');
     if (!main || list.closest('[role="dialog"],aside')) reject('Cannot identify one primary message history. Close extra panes and scan again.');
     const nav = single(visible(document, 'a[href="/channels/' + guild + '/' + channel + '"]').filter(a =>
-      !main.contains(a) && !!a.closest('[aria-current="page"],[aria-selected="true"],[class*="modeSelected_"],[class*="selected_"]')));
-    if (!nav) reject('The selected navigation item does not identify this conversation.');
-    const panel = single(visible(document, '[aria-label="User area"],[aria-label="User Area"]'));
-    const self = panel && single(visible(panel, '[aria-label="Set Status" i],[aria-label="Your profile" i],[aria-label="Your account" i]'));
-    const operator = self && identity([...(self.matches('a,img') ? [self] : []), ...visible(self, 'img,a[href^="/users/"]')]);
-    if (!operator) reject('Cannot verify your account from the visible user panel.');
+      !main.contains(a) && !a.closest(surfaces + ',' + nested) && a.closest('nav,[role="navigation"]') && !!a.closest('[aria-current="page"],[aria-selected="true"],[class*="modeSelected_"],[class*="selected_"]')));
+    if (!nav) reject('The sidebar has no unique selected link for this conversation. Open the sidebar and select the conversation directly.');
+    const {panel, self, operator} = currentAccount();
     const composer = single(visible(main, '[role="textbox"][contenteditable="true"]').filter(el => !el.closest(rows) && enabled(el)));
     if (!composer) reject('Conversation access changed or its writable message box is unavailable.');
     let peer = null;
     if (guild === '@me') {
       peer = identity(visible(nav, 'img,a[href^="/users/"]'));
-      const toolbar = visible(main.parentElement, 'header,[role="toolbar"],section[aria-label="Channel header"]');
-      const profile = toolbar.some(bar => !list.contains(bar) && !bar.closest('aside,[role="dialog"]') &&
+      const toolbar = visible(main.parentElement, 'header,[role="toolbar"],section[aria-label="Channel header"],div[class^="toolbar_"]');
+      const profile = toolbar.some(bar => !list.contains(bar) && !bar.closest('aside,nav,' + surfaces + ',' + nested) &&
+        (!bar.closest('main,[role="main"]') || main.contains(bar)) &&
         visible(bar, '[role="button"][aria-label],button[aria-label]').some(el => /^(Show|Hide) User Profile$/i.test(label(el))));
-      if (!peer || peer === operator || !profile) reject('Cannot verify a one-on-one DM from its peer and profile toolbar.');
+      if (!peer || peer === operator) reject('The selected DM sidebar entry has no distinct peer account ID. Open a one-on-one DM with its sidebar visible.');
+      if (!profile) reject('The DM header has no recognizable one-on-one profile control. Close other panes and scan again.');
     } else {
-      const icons = visible(nav, 'svg[aria-label],svg title').map(el => el.getAttribute('aria-label') || el.textContent);
-      if (!icons.some(name => /^(?:Text|Text Channel|Text icon|Text Channel icon)$/i.test(name))) reject('Cannot verify the selected channel as an ordinary text channel.');
+      const icons = visible(nav, 'svg').filter(svg => !svg.closest('button,[role="button"]'));
+      // An SVG title describes the visible icon but has no layout box of its own.
+      const names = icons.flatMap(svg => {
+        const graphic = svg.parentElement.closest('[role="img"]');
+        return [svg.getAttribute('aria-label'), svg.querySelector(':scope > title')?.textContent,
+          graphic && nav.contains(graphic) && graphic !== nav ? graphic.getAttribute('aria-label') : ''];
+      }).filter(Boolean).map(name => name.trim());
+      if (!names.length || !names.every(name => /^(?:Text|Text Channel|Text icon|Text Channel icon)$/i.test(name))) {
+        reject((names.length ? 'The sidebar icon does not identify an ordinary text channel.' :
+          'The selected sidebar entry has no readable channel-type icon.') + ' Open the channel directly with its sidebar visible.');
+      }
     }
-    return { list, nav, main, panel, composer, operator, peer, guild, channel, url: location.href,
+    return { list, nav, main, panel, self, composer, operator, peer, guild, channel, url: location.href,
       title: nav.getAttribute('aria-label') || nav.textContent.trim() || channel };
   }
   function sameScope(a, b) {
-    return ['list','nav','main','panel','composer','operator','peer','guild','channel','url'].every(k => a[k] === b[k]);
+    return ['list','nav','main','panel','self','composer','operator','peer','guild','channel','url'].every(k => a[k] === b[k]);
   }
-  function rowInfo(row, s) {
+  function rowInfo(row, s, exclude = () => null) {
     const match = /^chat-messages-(\d{15,22})-(\d{15,22})$/.exec(row.id);
     if (!match || match[1] !== s.channel || !shown(row) || row.closest('ol') !== s.list ||
-        row.parentElement.closest(rows) || !s.list.contains(row)) return null;
-    if (row.matches('[class*="systemMessage_"]') || visible(row,'[class*="botTag_"],[class*="threadStarterMessage_"],[class*="systemMessage_"]').length) return null;
+        row.parentElement.closest(rows) || !s.list.contains(row)) return exclude('Row identity or history');
+    if (row.matches('[class*="systemMessage_"]') || visible(row,'[class*="botTag_"],[class*="threadStarterMessage_"],[class*="systemMessage_"]').length) return exclude('Special message type');
     const id = match[2];
     const owned = el => el.closest(rows) === row && !el.closest(nested);
     const header = single(visible(row, '[id="message-username-' + id + '"]').filter(owned));
     const stamp = single(visible(row, '[id="message-timestamp-' + id + '"] time[datetime],time[id="message-timestamp-' + id + '"][datetime]').filter(owned));
-    if (!header || !stamp || !/(?:Z|[+-]\d\d:\d\d)$/.test(stamp.dateTime)) return null;
+    if (!header) return exclude('Row-local author header');
+    const names = visible(header, '[class^="username_"],[class*=" username_"]').filter(owned);
+    if (names.length > 1) return exclude('Ambiguous displayed author');
+    if (!stamp || !/(?:Z|[+-]\d\d:\d\d)$/.test(stamp.dateTime)) return exclude('Original sent time');
     const author = identity([...visible(row,'img[class*="avatar_"]').filter(owned),
       ...visible(header, 'a[href^="/users/"]'), ...(header.matches('a') ? [header] : [])]);
     const time = Date.parse(stamp.dateTime);
-    if (!author || !Number.isFinite(time) || (s.peer && author !== s.peer && author !== s.operator)) return null;
-    return { row, id, author, time, name: header.textContent };
+    if (!Number.isFinite(time)) return exclude('Original sent time');
+    if (!author || (s.peer && author !== s.peer && author !== s.operator)) return exclude('Row-local account ID');
+    return { row, id, author, time, name: (names[0] || header).textContent };
   }
   function reactionIdentity(control) {
     const img = single(visible(control, 'img'));
     if (!img || control.hasAttribute('aria-labelledby')) return null;
+    if (!URL.canParse(img.currentSrc || img.src, location.href)) return null;
     const url = new URL(img.currentSrc || img.src, location.href);
     const custom = url.origin === 'https://cdn.discordapp.com' && /^\/emojis\/(\d{15,22})\.(?:webp|png|gif)$/.exec(url.pathname);
     const unicode = url.origin === location.origin && url.pathname.startsWith('/assets/') && /^\p{RGI_Emoji}$/v.test(img.alt);
@@ -93,7 +138,7 @@
     if (!variant) return null;
     return {emoji:custom ? 'custom/' + custom[1] : name, variant, name};
   }
-  function reactions(host) {
+  function reactions(host, missingState) {
     const found = [];
     for (const control of visible(host.row, 'button[aria-pressed],[role="button"][aria-pressed]')) {
       const group = control.closest('[class*="reaction_"],[id^="message-reactions-"]');
@@ -102,8 +147,13 @@
           (strip && strip.id !== 'message-reactions-' + host.id)) continue;
       const identity = reactionIdentity(control);
       const pressed = control.getAttribute('aria-pressed');
-      if (!identity || !['true','false'].includes(pressed)) reject('Cannot identify the emoji, variant or selection of a loaded reaction.');
+      if (!identity || !['true','false'].includes(pressed)) reject('The reaction control has an unclear emoji, variant or selected state. Turn off reaction removal to scan messages alone.');
       found.push({...identity, control, pressed, enabled:enabled(control)});
+    }
+    if (missingState) {
+      const groups = visible(host.row, '[class*="reaction_"],[id^="message-reactions-"]').filter(el =>
+        el.closest(rows) === host.row && !el.closest(nested));
+      if (groups.some(group => !found.some(chip => group.contains(chip.control)))) missingState();
     }
     return found;
   }

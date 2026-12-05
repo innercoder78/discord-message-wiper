@@ -58,7 +58,7 @@
     active = close;
     const observer = new MutationObserver(records => {
       if (!bound) return;
-      const anchors = [bound.list,bound.main,bound.nav,bound.panel,bound.composer];
+      const anchors = [bound.list,bound.main,bound.nav,bound.panel,bound.self,bound.composer];
       if (records.some(r => Array.from(r.removedNodes).some(n => anchors.some(a => n.contains(a))))) {
         expire('Conversation controls were replaced. Scan again.');
         return;
@@ -82,13 +82,14 @@
     port.onDisconnect.addListener(close);
 
     function checkScope() {
-      if (!bound || !d.sameScope(bound, d.scope())) d.reject('Conversation, account or access changed. Scan again.');
+      if (!bound || !d.sameScope(bound, d.scope(filter.kind))) d.reject('Conversation, account or access changed. Scan again.');
       if (Intl.DateTimeFormat().resolvedOptions().timeZone !== filter.zone || (!filter.everything &&
           (ReviewFilters.boundary(filter.fromDate,false) !== filter.from || ReviewFilters.boundary(filter.toDate,true) !== filter.to))) d.reject('Local date rules changed. Scan again.');
     }
     function scan(settings) {
       clearTimeout(timer);
-      const next = d.scope();
+      if (!['one-to-one','server-text'].includes(settings?.kind)) d.reject('Choose an available conversation type before scanning.');
+      const next = d.scope(settings.kind);
       if (!bound || !d.sameScope(bound,next)) proven.clear();
       bound = next;
       filter = settings;
@@ -99,19 +100,24 @@
       if (d.visible(document,d.surfaces).length) d.reject('Close the open menu or dialog before scanning.');
       const nodes = d.all(bound.list,d.rows);
       const ids = new Set();
-      let excluded = 0;
+      let excluded = 0, incompleteReactionRows = 0;
+      const exclusions = {};
+      function exclude(reason) {
+        exclusions[reason] = (exclusions[reason] || 0) + 1;
+        return null;
+      }
       plan = [];
       for (const row of nodes) {
         if (ids.has(row.id)) d.reject('Two loaded rows have the same identity. Scan stopped.');
         ids.add(row.id);
         if (unresolved.has(row.id)) continue;
-        const host = d.rowInfo(row,bound);
+        const host = d.rowInfo(row,bound,exclude);
         if (!host) { excluded++; continue; }
         if (!filter.everything && !ReviewFilters.inDateRange(host.time,filter)) continue;
         if (filter.messages && host.author === bound.operator && host.name === filter.displayName) {
           plan.push({...host, kind:'message', capability:'message', rowId:row.id, key:host.id});
         } else if (filter.reactions) {
-          const chips = d.reactions(host);
+          const chips = d.reactions(host, () => { incompleteReactionRows++; });
           for (const chip of chips.filter(c => c.enabled && c.pressed === 'true')) {
             if (chips.filter(c => c.emoji === chip.emoji && c.variant === chip.variant).length !== 1) d.reject('A selected reaction has ambiguous identity.');
             plan.push({...host, kind:'reaction', key:host.id + '/' + chip.emoji + '/' + chip.variant, rowId:row.id,
@@ -126,7 +132,7 @@
       queue = [];
       index = 0;
       post({state, revision, title:bound.title, channel:bound.channel, kind:bound.peer ? 'One-on-one DM' : 'Server text channel',
-        excluded, loaded:nodes.length, proven:[...proven],
+        excluded, exclusions, incompleteReactionRows, loaded:nodes.length, proven:[...proven],
         targets:plan.map(({key,kind,capability,id,author,time,name,emoji,emojiName,variant}) => ({key,kind,capability,id,author,time,name,emoji,emojiName,variant}))});
     }
     function hostFor(t) {
@@ -254,7 +260,15 @@
         checkScope();
         step(queue[index]);
         if (state !== 'running' || index !== current) return;
-        if (performance.now() >= deadline) d.reject(phase === 'outcome' ? 'Discord did not confirm this exact action. The queue stopped.' : 'A required Discord control did not appear. The queue stopped.');
+        if (performance.now() >= deadline) {
+          const reason = {
+            controls:'The reviewed row did not expose a unique More control.',
+            menu:'The message menu did not appear.',
+            dialog:'A confirmation for the reviewed message did not appear. Check the message in Discord.',
+            outcome:'Discord did not confirm this exact action. Check the message or reaction before reconciling.'
+          };
+          d.reject(reason[phase] || 'The action timed out.');
+        }
         timer = setTimeout(tick,150);
       } catch (error) {
         proven.delete(queue[index].capability);
