@@ -286,6 +286,7 @@
     let incomplete = false;
     const reactions = check(() => d.reactions(host, () => { incomplete = true; }));
     const buttons = select(row, controls + ',[role="menuitem"]');
+    const more = d.inspectMore(host);
     const reactionCandidates = d.reactionSelector + ',[class*="reactions_"],[class*="reactionInner_"]';
     const reactionButtons = buttons.filter(el => el.hasAttribute('aria-pressed') || el.closest(reactionCandidates));
     return {
@@ -326,7 +327,8 @@
       actions:{
         candidates:sample(buttons),
         rowOwnedEnabled:sample(d.controls(host)),
-        matchedMore:sample(d.moreControls(host))
+        matchedMore:sample(more.opener ? [more.opener] : []),
+        moreVisibility:more.counts
       }
     };
   });
@@ -373,7 +375,7 @@
     report:{
       schemaVersion:1, limits:{nodesPerSample:sampleLimit, rows:rowLimit},
       account, conversation, messages:{candidates:rowCandidates.length, selectorMatches:exactRows.length,
-        excludedInSample:exclusions, rows}, actions, nodes:graph
+        excludedInSample:exclusions, rows}, actions, lastExecutionFailure:globalThis.discordWiperLastFailure?.() || null, nodes:graph
     }
   };
 })();

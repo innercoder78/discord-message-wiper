@@ -62,6 +62,89 @@ def scene_markup(dm):
         <div role="textbox" contenteditable="true">Compose</div></main>'''
 
 
+def hidden_toolbar(page, reveal):
+    """Use the reported focusable message wrapper and CSS-hidden action group."""
+    page.locator('ol > li').evaluate_all("""rows => {
+        for (const row of rows) {
+            const wrapper = document.createElement('div');
+            wrapper.className = 'message_fixture wrapper_fixture';
+            wrapper.tabIndex = -1;
+            wrapper.append(...row.childNodes);
+            row.append(wrapper);
+            const button = wrapper.querySelector('[aria-label=More]');
+            const container = document.createElement('div');
+            container.className = 'buttonContainer_fixture';
+            container.innerHTML = '<div class="buttons_fixture" role="group"><div class="wrapper_fixture"><span>' +
+                '<div tabindex="0" role="button" aria-label="More" aria-expanded="false">…</div></span></div></div>';
+            button.replaceWith(container);
+        }
+    }""")
+    css = '.buttons_fixture {opacity:0; pointer-events:none}'
+    if reveal:
+        css += f'.message_fixture:{reveal} .buttons_fixture {{opacity:1; pointer-events:auto}}'
+    page.add_style_tag(content=css)
+    page.mouse.move(0, 0)
+
+
+def wire_delete(page, case, message=OWN):
+    page.evaluate("""([mode,mid]) => {
+      const row=document.querySelector('li[id$="-'+mid+'"]'), more=row.querySelector('[aria-label="More"]');
+      const hidden=(role)=>{
+        const el=document.createElement('div'); el.hidden=true; el.setAttribute('role',role); document.body.append(el); return el;
+      };
+      const staleMenu=mode==='old menu'?hidden('menu'):null;
+      const staleDialog=mode==='old dialog'?hidden('dialog'):null;
+      const staleReceipt=mode==='old receipt'?hidden('status'):null;
+      more.onclick=()=>{
+        if (mode !== 'unlinked') more.setAttribute('aria-controls','actions-'+mid);
+        const menu=staleMenu || document.createElement('div'); menu.hidden=false;
+        menu.id=mode==='unrelated menu'?'alien':'actions-'+mid;
+        menu.setAttribute('role','menu');
+        const item=document.createElement('button'); item.setAttribute('role','menuitem'); item.textContent='Delete Message';
+        document.body.append(menu); menu.append(item);
+        if(mode!=='moderator delete only'){
+          const edit=document.createElement('button'); edit.setAttribute('role','menuitem'); edit.textContent='Edit Message'; menu.append(edit);
+        }
+        if(mode==='shared menu id') document.querySelectorAll('[aria-label="More"]')[1].setAttribute('aria-controls',menu.id);
+        if(mode==='conflicting menu') menu.setAttribute('aria-labelledby','another-opener');
+        if(mode==='conflicting menu owner'){
+          more.removeAttribute('aria-controls'); more.id='my-opener';
+          menu.setAttribute('aria-labelledby',more.id);
+          document.querySelectorAll('[aria-label="More"]')[1].setAttribute('aria-controls',menu.id);
+        }
+        if(mode==='user link menu'){
+          more.removeAttribute('aria-controls');
+          const link=document.createElement('a'); link.href=location.pathname+'/'+mid; link.textContent='link'; menu.append(link);
+        }
+        item.onclick=()=>{
+          menu.remove();
+          const dialog=staleDialog || document.createElement('div'); dialog.hidden=false; dialog.setAttribute('role','dialog');
+          dialog.setAttribute('aria-details',mode==='wrong dialog'?'another-row':row.id);
+          if(mode==='multiple references') dialog.setAttribute('aria-details',row.id+' '+row.id);
+          dialog.innerHTML='<h2>Delete Message</h2><span id="message-timestamp-'+(mode==='wrong dialog'?'other':mid)+'">Time</span><button>Delete</button>';
+          if(mode==='user link dialog' || mode==='copied timestamp'){
+            dialog.removeAttribute('aria-details');
+            if(mode==='user link dialog') dialog.insertAdjacentHTML('afterbegin','<a href="'+location.pathname+'/'+mid+'">link</a>');
+          }
+          document.body.append(dialog);
+          dialog.querySelector('button').onclick=()=>{
+            dialog.remove(); row.remove();
+            if(['receipt','old receipt','wrong receipt','user link receipt','duplicate receipt'].includes(mode)){
+              const status=staleReceipt || document.createElement('div'); status.hidden=false; status.setAttribute('role','status');
+              status.setAttribute('aria-details',mode==='wrong receipt'?'another-row':row.id);
+              status.setAttribute('aria-label','Message deleted'); status.innerHTML='<span id="message-timestamp-'+mid+'">Time</span>';
+              if(mode==='user link receipt'){
+                status.removeAttribute('aria-details');
+                status.insertAdjacentHTML('beforeend','<a href="'+location.pathname+'/'+mid+'">link</a>');
+              }
+              document.body.append(status);
+              if(mode==='duplicate receipt') status.after(status.cloneNode(true));
+            }
+          };
+        };
+      };
+    }""",[case, message])
+
 def live_checks(browser):
     passed = []
     ctx = browser.new_context(offline=True, service_workers="block", timezone_id="UTC")
@@ -463,66 +546,55 @@ def live_checks(browser):
           page.evaluate("gestures.length===1 && sent.at(-1).results[0].outcome==='Unknown'") and
           bool(scan()["unresolved"]))
 
-    def wire_delete(case, message=OWN):
-        page.evaluate("""([mode,mid]) => {
-          const row=document.querySelector('li[id$="-'+mid+'"]'), more=row.querySelector('[aria-label="More"]');
-          const hidden=(role)=>{
-            const el=document.createElement('div'); el.hidden=true; el.setAttribute('role',role); document.body.append(el); return el;
-          };
-          const staleMenu=mode==='old menu'?hidden('menu'):null;
-          const staleDialog=mode==='old dialog'?hidden('dialog'):null;
-          const staleReceipt=mode==='old receipt'?hidden('status'):null;
-          more.onclick=()=>{
-            const menu=staleMenu || document.createElement('div'); menu.hidden=false;
-            menu.id=mode==='unrelated menu'?'alien':'actions-'+mid;
-            menu.setAttribute('role','menu');
-            const item=document.createElement('button'); item.setAttribute('role','menuitem'); item.textContent='Delete Message';
-            document.body.append(menu); menu.append(item);
-            if(mode!=='moderator delete only'){
-              const edit=document.createElement('button'); edit.setAttribute('role','menuitem'); edit.textContent='Edit Message'; menu.append(edit);
-            }
-            if(mode==='shared menu id') document.querySelectorAll('[aria-label="More"]')[1].setAttribute('aria-controls',menu.id);
-            if(mode==='conflicting menu') menu.setAttribute('aria-labelledby','another-opener');
-            if(mode==='conflicting menu owner'){
-              more.removeAttribute('aria-controls'); more.id='my-opener';
-              menu.setAttribute('aria-labelledby',more.id);
-              document.querySelectorAll('[aria-label="More"]')[1].setAttribute('aria-controls',menu.id);
-            }
-            if(mode==='user link menu'){
-              more.removeAttribute('aria-controls');
-              const link=document.createElement('a'); link.href=location.pathname+'/'+mid; link.textContent='link'; menu.append(link);
-            }
-            item.onclick=()=>{
-              menu.remove();
-              const dialog=staleDialog || document.createElement('div'); dialog.hidden=false; dialog.setAttribute('role','dialog');
-              dialog.setAttribute('aria-details',mode==='wrong dialog'?'another-row':row.id);
-              if(mode==='multiple references') dialog.setAttribute('aria-details',row.id+' '+row.id);
-              dialog.innerHTML='<h2>Delete Message</h2><span id="message-timestamp-'+(mode==='wrong dialog'?'other':mid)+'">Time</span><button>Delete</button>';
-              if(mode==='user link dialog' || mode==='copied timestamp'){
-                dialog.removeAttribute('aria-details');
-                if(mode==='user link dialog') dialog.insertAdjacentHTML('afterbegin','<a href="'+location.pathname+'/'+mid+'">link</a>');
-              }
-              document.body.append(dialog);
-              dialog.querySelector('button').onclick=()=>{
-                dialog.remove(); row.remove();
-                if(['receipt','old receipt','wrong receipt','user link receipt','duplicate receipt'].includes(mode)){
-                  const status=staleReceipt || document.createElement('div'); status.hidden=false; status.setAttribute('role','status');
-                  status.setAttribute('aria-details',mode==='wrong receipt'?'another-row':row.id);
-                  status.setAttribute('aria-label','Message deleted'); status.innerHTML='<span id="message-timestamp-'+mid+'">Time</span>';
-                  if(mode==='user link receipt'){
-                    status.removeAttribute('aria-details');
-                    status.insertAdjacentHTML('beforeend','<a href="'+location.pathname+'/'+mid+'">link</a>');
-                  }
-                  document.body.append(status);
-                  if(mode==='duplicate receipt') status.after(status.cloneNode(true));
-                }
-              };
-            };
-          };
-        }""",[case, message])
+    diagnostics = (ROOT / "extension/live/diagnostics.js").read_text(encoding="utf-8")
+    for reveal in ("focus-within", "hover", None):
+        scene()
+        hidden_toolbar(page, reveal)
+        wire_delete(page, "receipt")
+        row = page.locator("ol > li").first
+        row.dispatch_event("mouseover")
+        check(f"synthetic mouseover leaves {reveal} toolbar hidden",
+              row.locator("[aria-label=More]").evaluate("el => !DiscordWiperDOM.shown(el)"))
+        scan()
+        start([OWN])
+        page.clock.run_for(1400)
+        if reveal == "hover":
+            page.locator("ol > li").last.hover()
+            page.clock.run_for(550)
+            check("hover on peer row leaves both More controls untouched", page.evaluate("!gestures.length"))
+            row.hover()
+        page.clock.run_for(16500 if reveal is None else 2000)
+        last = page.evaluate("sent.at(-1)")
+        if reveal:
+            check(f"{reveal} reveals only the reviewed control and requires a bound receipt",
+                  last["results"] == [{"key": OWN, "outcome": "Confirmed"}] and
+                  page.evaluate("gestures.join('|')==='More|Delete Message|Delete'"))
+        else:
+            reconnect()
+            trace = page.evaluate(diagnostics)["report"]["lastExecutionFailure"]
+            check("persistently hidden More times out without dispatch and retains visibility evidence",
+                  page.evaluate("!gestures.length") and last["results"][0]["outcome"] == "Failed" and
+                  trace["controls"]["hidden"] == 1 and trace["focusLanded"] and trace["phase"] == "controls")
 
+    for case in ("duplicate", "quoted", "overlay", "disabled", "hidden ancestor"):
+        scene()
+        hidden_toolbar(page, "focus-within")
+        more = page.locator("ol > li").first.locator("[aria-label=More]")
+        mutation = {
+            "duplicate": "el.after(el.cloneNode(true))",
+            "quoted": "const q=document.createElement('blockquote'); el.after(q); q.append(el)",
+            "overlay": "const cover=document.createElement('div'); cover.style='position:fixed;inset:0;z-index:9'; document.body.append(cover)",
+            "disabled": "el.setAttribute('aria-disabled','true')",
+            "hidden ancestor": "el.parentNode.setAttribute('aria-hidden','true')",
+        }[case]
+        more.evaluate("el => {" + mutation + "}")
+        scan()
+        start([OWN])
+        page.clock.run_for(17000)
+        trace = page.evaluate(diagnostics)["report"]["lastExecutionFailure"]
+        check(f"{case} More fails closed", page.evaluate("!gestures.length") and trace["outcome"] == "Failed")
     grouped(middle=True)
-    wire_delete("receipt", continuation)
+    wire_delete(page, "receipt", continuation)
     scan()
     start([continuation])
     page.clock.run_for(1200)
@@ -539,15 +611,24 @@ def live_checks(browser):
                                   ("user link receipt",3,"Unknown"),("duplicate receipt",3,"Unknown"),
                                   ("row vanished",3,"Unknown"),("receipt",3,"Confirmed")):
         scene()
-        wire_delete(case)
+        wire_delete(page, case)
         scan()
         start([OWN])
         page.clock.run_for(6500)
         last = page.evaluate("sent.at(-1)")
         check(case, last["state"] == "ended" and page.evaluate("gestures.length") == clicks and
               (last["results"][0]["outcome"] if last["results"] else None) == outcome)
+        trace = page.evaluate(diagnostics)["report"]["lastExecutionFailure"]
+        if case == "unrelated menu":
+            check("retained menu conflict identifies the failing relationship", trace["menu"]["controlsLink"] == "conflict")
+        if case == "wrong dialog":
+            check("retained confirmation identifies failed row binding", trace["menu"]["editMatches"] == 1 and
+                  trace["confirmation"]["rowBound"] is False and trace["outcome"] == "Unknown")
+        if case == "row vanished":
+            check("retained receipt check explains unconfirmed disappearance", trace["confirmation"]["deleteButtons"] == 1
+                  and trace["receipt"] == {"matches": 0, "rowDetached": True, "bound": False})
     scene()
-    wire_delete("receipt")
+    wire_delete(page, "receipt")
     scan()
     start([OWN])
     page.clock.run_for(1325)
