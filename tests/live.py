@@ -86,10 +86,24 @@ def wire_delete(page, case, message=OWN):
       const staleDialog=mode==='old dialog'?hidden('dialog'):null;
       const staleReceipt=mode==='old receipt'?hidden('status'):null;
       const openMenu=()=>{
-        if (mode !== 'unlinked') more.setAttribute('aria-controls','actions-'+mid);
+        if (mode === 'unlinked') more.removeAttribute('aria-controls');
+        else more.setAttribute('aria-controls','actions-'+mid);
         const menu=staleMenu || document.createElement('div'); menu.hidden=false;
         menu.id=mode==='unrelated menu'?'alien':'actions-'+mid;
         menu.setAttribute('role','menu');
+        if(mode==='undetected menu'){
+          menu.setAttribute('role','listbox');
+          menu.className='menu_SecretSelector';
+          menu.setAttribute('aria-label','PrivateConversation');
+          menu.setAttribute('data-testid','SecretAttribute');
+          menu.setAttribute('aria-labelledby','synthetic-menu-heading');
+          menu.innerHTML='<h3 id="synthetic-menu-heading">Message Actions</h3><h3 id="synthetic-menu-heading">PrivateMessageBody</h3>';
+        }
+        if(mode==='unmarked menu'){
+          menu.removeAttribute('role');
+          menu.removeAttribute('id');
+          more.removeAttribute('aria-controls');
+        }
         if(mode==='wrong row') menu.setAttribute('aria-details',row.nextElementSibling.id);
         const item=document.createElement('button'); item.setAttribute('role','menuitem'); item.textContent='Delete Message';
         document.body.append(menu); menu.append(item);
@@ -117,9 +131,26 @@ def wire_delete(page, case, message=OWN):
             dialog.removeAttribute('aria-details');
             if(mode==='user link dialog') dialog.insertAdjacentHTML('afterbegin','<a href="'+location.pathname+'/'+mid+'">link</a>');
           }
+          if(mode==='undetected dialog'){
+            dialog.setAttribute('role','alertdialog');
+            dialog.setAttribute('aria-describedby','synthetic-private-preview');
+            dialog.insertAdjacentHTML('afterbegin','<p id="synthetic-private-preview">PrivateMessageBody</p>');
+          }
           document.body.append(dialog);
           dialog.querySelector('button').onclick=()=>{
             dialog.remove(); row.remove();
+            if(mode==='undetected feedback'){
+              setTimeout(()=>{
+                const toast=document.createElement('section');
+                toast.id='secret-status-id';
+                toast.className='toast_SecretSelector';
+                toast.setAttribute('aria-live','polite');
+                toast.setAttribute('aria-details',row.id);
+                toast.innerHTML='<span>Message was deleted.</span><a href="https://example.invalid/SecretUrl">Dismiss</a>';
+                document.body.append(toast);
+                setTimeout(()=>toast.remove(),25);
+              },30);
+            }
             if(['receipt','old receipt','wrong receipt','user link receipt','duplicate receipt'].includes(mode)){
               const status=staleReceipt || document.createElement('div'); status.hidden=false; status.setAttribute('role','status');
               status.setAttribute('aria-details',mode==='wrong receipt'?'another-row':row.id);
@@ -669,6 +700,49 @@ def live_checks(browser):
         if case == "row vanished":
             check("retained receipt check explains unconfirmed disappearance", trace["confirmation"]["deleteButtons"] == 1
                   and trace["receipt"] == {"matches": 0, "rowDetached": True, "bound": False})
+    for case, phase, selector_role, gestures, outcome in (
+        ("unlinked", "menu", "menu", 1, "Failed"),
+        ("undetected menu", "menu", "listbox", 1, "Failed"),
+        ("unmarked menu", "menu", None, 1, "Failed"),
+        ("wrong dialog", "confirmation", "dialog", 2, "Unknown"),
+        ("undetected dialog", "confirmation", "alertdialog", 2, "Unknown"),
+        ("undetected feedback", "feedback", None, 3, "Unknown"),
+    ):
+        scene()
+        wire_delete(page, case)
+        scan(recordExecution=True)
+        start([OWN])
+        page.clock.run_for(7000)
+        page.evaluate("disconnect()")
+        report = page.evaluate(diagnostics)["report"]["executionDiagnostics"]
+        serialized = str(report)
+        samples = [sample for event in report["events"]
+                   if event["type"] == "action surfaces" and event["phase"] == phase
+                   for sample in event["samples"] if sample["source"] != "removed"]
+        if phase == "feedback":
+            sample = next(s for s in samples if s["node"]["attributes"].get("aria-live") == "polite")
+            link = sample["node"]["relationships"]["aria-details"]["links"][0]
+            assert link == {"shape":"chat-messages","matches":0,"targets":[],"reviewedRow":True}
+            assert any(n.get("textLabel") == "Message was deleted." for n in sample["nodes"])
+        else:
+            sample = next(s for s in samples if s["node"]["role"] == selector_role and
+                          any(n.get("textLabel") == ("Delete Message" if phase == "menu" else "Delete") for n in s["nodes"]))
+            label = "Delete Message" if phase == "menu" else "Delete"
+            assert any(n.get("textLabel") == label for n in sample["nodes"])
+            if case == "undetected menu":
+                link = sample["node"]["relationships"]["aria-labelledby"]["links"][0]
+                assert link["matches"] == 2 and len(set(link["targets"])) == 2
+                assert sample["node"]["attributes"]["aria-label"] == "redacted"
+            if case == "undetected dialog":
+                link = sample["node"]["relationships"]["aria-describedby"]["links"][0]
+                assert link["matches"] == 1 and link["targets"][0] in [n["ref"] for n in sample["nodes"]]
+        assert not any(secret in serialized for secret in (
+            OWN, CHANNEL, "PrivateMessageBody", "PrivateConversation", "SecretSelector", "SecretAttribute",
+            "SecretUrl", "synthetic-menu-heading", "synthetic-private-preview", "secret-status-id", "https://",
+        ))
+        check(case + " keeps sanitized surface structure without accepting weaker evidence",
+              page.evaluate("window.gestures.length") == gestures and
+              page.evaluate("sent.at(-1).results[0].outcome") == outcome)
     scene()
     wire_delete(page, "receipt")
     scan()

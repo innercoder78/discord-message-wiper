@@ -65,6 +65,7 @@
     }
     function end(note) {
       clearTimeout(timer);
+      trace?.finishAction();
       markUnknown();
       state = 'ended';
       log('ended', () => ({reason:note, settled:results.length, remaining:queue.length-results.length}));
@@ -82,6 +83,7 @@
       if (signal.signal.aborted) return;
       clearTimeout(timer);
       const previousState = state;
+      trace?.finishAction();
       if (outstanding) retainFailure('Review closed during an outstanding action.');
       markUnknown();
       log('review closed', () => ({state:previousState,phase,settled:results.length}));
@@ -216,7 +218,10 @@
           path:'/channels/' + bound.guild + '/' + bound.channel};
       }
       log('dispatch', () => ({phase, outstanding:!!outstanding}));
-      el.click();
+      const selected = queue[index];
+      if (selected.kind === 'message') trace?.watchAction(phase,el,selected);
+      try { el.click(); }
+      finally { trace?.afterDispatch(); }
     }
     function nextPhase(name) {
       phase = name;
@@ -236,6 +241,7 @@
       timer = setTimeout(tick,1000);
     }
     function settle(t,outcome) {
+      trace?.finishAction();
       log('target settled', () => ({outcome, row:trace.ref(t.row), evidence}));
       evidence = null;
       results.push({key:t.key,outcome});

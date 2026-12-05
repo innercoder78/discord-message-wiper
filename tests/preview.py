@@ -66,7 +66,10 @@ def audit(package):
             assert "link.download = 'discord-wiper-execution.json';" in source
             source = source.replace("const link = document.createElement('a');", "", 1)
         assert not forbidden.search(source), script.name
-    diagnostic = (package / "live/diagnostics.js").read_text() + (package / "live/trace.js").read_text()
+    diagnostic = (package / "live/diagnostics.js").read_text()
+    trace = (package / "live/trace.js").read_text()
+    assert "new MutationObserver(" in trace
+    diagnostic += trace.replace("new MutationObserver(", "", 1)
     assert not re.search(r"\b(?:dispatchEvent|MouseEvent|PointerEvent|scrollIntoView|click|focus|setAttribute|"
                          r"removeAttribute|MutationObserver|chrome|browser)\s*[(.]", diagnostic)
     archived = Path(__file__).parent / "preview"

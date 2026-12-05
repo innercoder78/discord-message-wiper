@@ -326,7 +326,12 @@ def run():
             ui.click("Close review")
             print("PASS  installed panel closure, unknown-action lock, reconciliation and confirmed reaction")
 
-            for dm, mode in ((True, "unlinked"), (True, "receipt"), (False, "receipt")):
+            for dm, mode, outcome, expected_actions in (
+                (True, "unlinked", "Failed", ["…"]),
+                (True, "receipt", "Confirmed", ["…","Delete Message","Delete"]),
+                (False, "receipt", "Confirmed", ["…","Delete Message","Delete"]),
+                (False, "undetected feedback", "Unknown", ["…","Delete Message","Delete"]),
+            ):
                 path, html = scene_markup(dm, "mouseover")
                 url = "https://discord.com" + path
                 page.goto(url)
@@ -341,9 +346,9 @@ def run():
                 launch("one-to-one" if dm else "server-text", dates=not dm, record=True)
                 ui.wait("1 message ·")
                 ui.confirm()
-                ui.wait("Failed" if mode == "unlinked" else "Confirmed")
+                ui.wait(outcome)
                 assert page.evaluate("contexts.length") == 0
-                assert page.evaluate("actions") == (["…"] if mode == "unlinked" else ["…","Delete Message","Delete"])
+                assert page.evaluate("actions") == expected_actions
                 execution_file = downloads / "discord-wiper-execution.json"
                 if execution_file.exists():
                     execution_file.unlink()
@@ -353,7 +358,19 @@ def run():
                     page.wait_for_timeout(50)
                 execution = execution_file.read_text(encoding="utf-8")
                 assert not any(s in execution for s in SECRETS + ("Same name","https://","<div"))
-                assert json.loads(execution)["events"][-1]["type"] == "ended"
+                events = json.loads(execution)["events"]
+                assert events[-1]["type"] == "ended"
+                assert any(e["type"] == "action surfaces" and e["phase"] == "menu" and
+                           any(s["node"]["role"] == "menu" and
+                               any(n.get("textLabel") == "Delete Message" for n in s["nodes"]) for s in e["samples"])
+                           for e in events)
+                if mode == "undetected feedback":
+                    assert "SecretUrl" not in execution and "secret-status-id" not in execution
+                    assert any(e["type"] == "action surfaces" and e["phase"] == "feedback" and
+                               any(s["node"]["attributes"].get("aria-live") == "polite" and
+                                   s["node"]["relationships"]["aria-details"]["links"][0]["reviewedRow"]
+                                   for s in e["samples"]) for e in events)
+                print(f"PASS  installed surface export · {'DM' if dm else 'server'} · {mode}")
                 ui.click("Close review")
                 if mode == "unlinked":
                     reopen()
@@ -413,7 +430,8 @@ def run():
                 print("PASS  installed pending-action cancellation via " + cancel)
 
             assert not unexpected, unexpected
-            print("PASS  installed popup focus handoff, automatic More in DM and server fixtures, panel downloads and retained failure export")
+            print("PASS  installed popup focus handoff and identical surface trace recovery in Debug Mode")
+            print("11 installed checks, 0 failures")
 
 
 if __name__ == "__main__":
