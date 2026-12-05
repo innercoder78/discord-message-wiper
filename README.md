@@ -13,6 +13,14 @@ This unpacked Chrome extension inspects messages loaded in the active Discord We
 
 **Unknown means the action may already have taken effect.** An uncertain result stops the queue. Closing or losing the in-page panel after dispatch also blocks that message and its reactions in the same tab document. Check the exact target in Discord and dismiss any leftover menu or confirmation. Once you know the outcome, use **Resolve unknown actions** in the review panel to acknowledge the target and record manual reconciliation. Acting again requires a fresh scan and confirmation. Reloading or closing the Discord tab clears its in-memory record.
 
+## Record an execution
+
+Check **Record Execution Diagnostics** in the toolbar before opening the review. It starts unchecked. When a run finishes or stops, or a scan fails, choose **Export Execution Diagnostics** in the panel to save `discord-wiper-execution.json`. Closing the panel early also retains the trace. Open **Debug Mode → Run Diagnostics → Export Diagnostic Report** in the same tab document to find it under `executionDiagnostics`.
+
+The trace follows eligibility, scrolling, focus, the More button, hit tests, panel overlap and the evidence for each menu, confirmation and outcome. A CSS-hover-only toolbar can remain hidden after the automatic reveal. A visible menu can also lack a target binding. In either case the trace records the last check the extension could make. An unconfirmed dispatch remains **Unknown**.
+
+Each recorded scan replaces the previous trace. Recording uses relative milliseconds, structural samples and report-local element numbers. It keeps up to 384 events, preserving the opening 32 and the most recent events with an omission count. Reloading or closing the Discord tab clears the trace. Export writes a local file.
+
 ## Collect a Debug Mode report
 
 1. Open the Discord Web view where you saw the problem. If the problem involves a message or reaction, bring it into the loaded conversation before opening the extension.

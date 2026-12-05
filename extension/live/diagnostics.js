@@ -375,7 +375,8 @@
     report:{
       schemaVersion:1, limits:{nodesPerSample:sampleLimit, rows:rowLimit},
       account, conversation, messages:{candidates:rowCandidates.length, selectorMatches:exactRows.length,
-        excludedInSample:exclusions, rows}, actions, lastExecutionFailure:globalThis.discordWiperLastFailure?.() || null, nodes:graph
+        excludedInSample:exclusions, rows}, actions, executionDiagnostics:globalThis.discordWiperExecutionReport?.() || null,
+      lastExecutionFailure:globalThis.discordWiperLastFailure?.() || null, nodes:graph
     }
   };
 })();

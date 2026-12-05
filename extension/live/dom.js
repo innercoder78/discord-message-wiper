@@ -334,12 +334,12 @@
       counts[state]++;
       if (state === 'available') candidate = el;
     }
-    return {control:single(owned), opener:owned.length === 1 ? candidate : null, counts};
+    return {matches, owned, control:single(owned), opener:owned.length === 1 ? candidate : null, counts};
   }
   function uniqueId(el) {
     return !!el.id && single(all(document, '#' + CSS.escape(el.id))) === el;
   }
-  function menuEvidence(menu, opener, target, contextMenu = false) {
+  function menuEvidence(menu, opener, target) {
     const row = menu.closest(rows);
     const controlsId = opener.getAttribute('aria-controls');
     const labelId = menu.getAttribute('aria-labelledby');
@@ -347,7 +347,7 @@
     const evidence = {
       // Opening a menu may cover its opener. Verify the original visible control
       // and its identity here; only click targets must pass the center hit test.
-      rowOwnedOpener:(contextMenu ? opener === (target.wrapper || target.row) : inspectMore(target).control === opener) && enabled(opener) && !opener.closest('[aria-hidden="true"],[hidden]'),
+      rowOwnedOpener:(inspectMore(target).control === opener) && enabled(opener) && !opener.closest('[aria-hidden="true"],[hidden]'),
       menuRegion:!menu.closest(content) && (!row || row === target.row),
       menuId:!menu.id ? 'absent' : uniqueId(menu) ? 'unique' : 'duplicate',
       controlsOwners:owners.length,
@@ -358,7 +358,7 @@
     };
     evidence.linked = evidence.rowOwnedOpener && evidence.menuRegion && evidence.menuId !== 'duplicate' && evidence.ownerMatches &&
       evidence.controlsLink !== 'conflict' && evidence.labelLink !== 'conflict' && evidence.detailsLink !== 'conflict' &&
-      (contextMenu ? evidence.detailsLink === 'matched' : evidence.controlsLink === 'matched' || evidence.labelLink === 'matched');
+      (evidence.controlsLink === 'matched' || evidence.labelLink === 'matched');
     return evidence;
   }
   function boundToRow(surface, target, present) {
