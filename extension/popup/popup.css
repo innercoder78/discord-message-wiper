@@ -13,6 +13,11 @@
   --primary: light-dark(#3549ba, #384bb4);
 }
 
+/* Keep the requested startup width while fitting Chrome's rounded popup viewport. */
+@media (min-width: 478px) {
+  :root { max-width: 100vw; }
+}
+
 * { box-sizing: border-box; }
 
 body {
@@ -66,7 +71,10 @@ small {
   gap: 8px;
 }
 
-.dates { grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); }
+.dates {
+  width: round(down, 100%, 2px);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+}
 
 .diagnostic-buttons { grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
 

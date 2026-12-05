@@ -1,10 +1,12 @@
 """Installed toolbar smoke test using Chrome for Testing's extension test interface."""
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from time import monotonic
+from time import monotonic, sleep
 
 from playwright.sync_api import sync_playwright
 
@@ -16,21 +18,47 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.package import build
 
 
+@contextmanager
+def launch_chrome(chromium, profile):
+    # These checks need a real toolbar and native document focus.
+    with subprocess.Popen([
+        chromium, f"--user-data-dir={profile}", "--remote-debugging-port=0",
+        "--enable-unsafe-extension-debugging", "--disable-background-networking",
+        "--no-first-run", "--no-default-browser-check", "about:blank",
+    ]) as process:
+        try:
+            endpoint = profile / "DevToolsActivePort"
+            deadline = monotonic() + 15
+            while monotonic() < deadline and process.poll() is None:
+                try:
+                    lines = endpoint.read_text(encoding="utf-8").splitlines()
+                except (FileNotFoundError, PermissionError):
+                    lines = []
+                if len(lines) == 2:
+                    yield f"ws://127.0.0.1:{lines[0]}{lines[1]}"
+                    return
+                sleep(0.05)
+            raise RuntimeError("Chrome for Testing did not open its local debugging endpoint.")
+        finally:
+            if process.poll() is None:
+                process.terminate()
+            process.wait(timeout=10)
+
+
 def run():
     with TemporaryDirectory() as tmp, sync_playwright() as pw:
         package = Path(tmp) / "unpacked"
         build(package)
-        with pw.chromium.launch_persistent_context(
-            Path(tmp) / "profile", executable_path=os.getenv("CHROMIUM"), channel="chromium", headless=not bool(os.getenv("DISPLAY")),
-            ignore_default_args=["--disable-extensions"], args=["--enable-unsafe-extension-debugging"],
-        ) as ctx:
+        chromium = os.getenv("CHROMIUM") or pw.chromium.executable_path
+        with launch_chrome(chromium, Path(tmp) / "profile") as endpoint:
+            # no_defaults keeps Playwright from enabling focus emulation on its
+            # own CDP session, where a later command on another session cannot undo it.
+            chrome = pw.chromium.connect_over_cdp(endpoint, no_defaults=True)
+            ctx = chrome.contexts[0]
             ctx.set_offline(True)
-            page = ctx.pages[0]
+            page = ctx.pages[0] if ctx.pages else ctx.wait_for_event("page")
             ui = Panel(page)
-            # Playwright normally emulates an always-focused document. Let Chrome
-            # transfer focus to and from the actual extension action popup.
-            ui.cdp.send("Emulation.setFocusEmulationEnabled", {"enabled": False})
-            browser = ctx.browser.new_browser_cdp_session()
+            browser = chrome.new_browser_cdp_session()
             ext = browser.send("Extensions.loadUnpacked", {"path": str(package)})["id"]
             path, html = scene_markup(False)
             url = "https://discord.com" + path
@@ -65,6 +93,9 @@ def run():
                 raise AssertionError("Previous toolbar popup stayed open")
 
             def open_popup():
+                # Restore the starting state before opening the toolbar, never after Scan.
+                page.bring_to_front()
+                page.wait_for_function("document.hasFocus()", timeout=5000)
                 browser.send("Extensions.triggerAction", {"id": ext, "targetId": tab["targetId"]})
                 # Toolbar popups are outside Playwright's page list.
                 popup_url = f"chrome-extension://{ext}/popup/popup.html"
@@ -140,17 +171,23 @@ def run():
                         body.scrollTop = 0;
                         return {
                             width: innerWidth,
+                            scale: devicePixelRatio,
+                            roundedWidth: Math.round(Math.floor(480 * devicePixelRatio) / devicePixelRatio),
                             height: innerHeight,
                             fits: root.scrollWidth === root.clientWidth && body.scrollWidth === body.clientWidth &&
                                 controls.every(e => rect(e).left >= 0 && rect(e).right <= body.clientWidth),
                             titleLines: title.getClientRects().length,
-                            datesAligned: from.top === to.top && from.right < to.left && from.width === to.width && from.width >= 150,
+                            // Compare exact rendered widths in device pixels.
+                            datesAligned: from.top === to.top && from.right < to.left &&
+                                Math.round(from.width * devicePixelRatio) === Math.round(to.width * devicePixelRatio) &&
+                                Math.min(from.width, to.width) >= 150,
                             controlHeights: controls.filter(e => !e.matches('progress')).every(e => rect(e).height >= 40),
                             reachable,
                             background: getComputedStyle(root).backgroundColor
                         };
                     })(""" + json.dumps(last_control) + ")")
-                    assert layout["width"] == 480, layout
+                    # Chrome can truncate the requested 480 CSS pixels to whole device pixels.
+                    assert layout["width"] in (480, layout["roundedWidth"]), layout
                     assert layout["height"] >= 400 and layout["titleLines"] == 1, layout
                     assert layout["fits"] and layout["datesAligned"] and layout["controlHeights"], layout
                     assert layout["reachable"], layout
@@ -217,8 +254,24 @@ def run():
             assert evaluate("field('from').disabled && field('to').disabled && field('scan').disabled && field('from').checkVisibility() && field('to').checkVisibility()")
             evaluate("field('all').click()")
             assert evaluate("!field('from').disabled && !field('to').disabled && field('from').value==='2026-11-09' && field('to').value==='2026-11-11'")
+            def click_popup(control):
+                x, y = evaluate("""(id => {
+                    const control = field(id);
+                    control.scrollIntoView({block: 'center'});
+                    const rect = control.getBoundingClientRect();
+                    return [rect.x + rect.width / 2, rect.y + rect.height / 2];
+                })(""" + json.dumps(control) + ")")
+                for event in ("mousePressed", "mouseReleased"):
+                    popup_command("Input.dispatchMouseEvent", {
+                        "type": event, "x": x, "y": y, "button": "left", "clickCount": 1,
+                    })
+
             def launch(kind, dates=False, reactions=False):
-                assert evaluate("document.hasFocus()") and not page.evaluate("document.hasFocus()")
+                # A real form click focuses the popup document if the toolbar opened
+                # with focus still in Chrome's UI.
+                click_popup("display-name")
+                wait_for("document.hasFocus()")
+                assert not page.evaluate("document.hasFocus()"), "The Discord fixture retained focus behind the toolbar popup."
                 evaluate("fill('kind'," + json.dumps(kind) + "); fill('display-name','Same name')")
                 if dates:
                     evaluate("fill('from','2026-11-10'); fill('to','2026-11-10')")
@@ -228,9 +281,9 @@ def run():
                     evaluate("field('messages').click()")
                 else:
                     evaluate("field('reactions').click()")
-                evaluate("field('scan').click()")
+                click_popup("scan")
                 wait_closed(popup)
-                page.wait_for_function("document.hasFocus()")
+                page.wait_for_function("document.hasFocus()", timeout=5000)
 
             def reopen():
                 nonlocal popup, session
@@ -306,6 +359,36 @@ def run():
                     assert trace["contextTarget"] == "available" and trace["menu"]["linked"] is False
                     browser.send("Target.closeTarget", {"targetId":popup})
                     wait_closed(popup)
+            for cancel in ("Stop", "Close review", "Remove panel"):
+                path, html = scene_markup(True, "hover")
+                url = "https://discord.com" + path
+                page.goto(url)
+                page.locator("aside").evaluate("(el,html)=>el.outerHTML=html", masked_account_markup())
+                wire_delete(page, "receipt", context_menu=True)
+                page.evaluate("""window.actionEvents = [];
+                    for (const type of ['contextmenu', 'click']) {
+                        document.addEventListener(type, event => {
+                            if (event.target.closest('li,[role=menu],[role=dialog]')) window.actionEvents.push(type);
+                        }, true);
+                    }""")
+                reopen()
+                launch("one-to-one")
+                ui.wait("1 message ·")
+                ui.confirm()
+                if cancel == "Remove panel":
+                    page.evaluate("document.documentElement.lastElementChild.remove()")
+                else:
+                    ui.click(cancel)
+                if cancel == "Stop":
+                    ui.wait("Stopped.")
+                else:
+                    assert not ui.root()
+                page.wait_for_timeout(1500)
+                assert page.evaluate("window.actionEvents") == []
+                assert page.locator("ol > li").count() == 2
+                assert not page.locator("[role=menu],[role=dialog]").count()
+                print("PASS  installed pending-action cancellation via " + cancel)
+
             assert not unexpected, unexpected
             print("PASS  installed popup focus handoff, automatic hidden-toolbar DM and server actions, and redacted failure export")
 
