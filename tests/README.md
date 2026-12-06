@@ -63,6 +63,34 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 
 ## Recorded validation
 
+### Test 8 keyboard and toolbar fixture
+
+`tests/keyboard-toolbar.html` is a static English conversation fragment with invented identities. The live-adapter runner loads it into its offline context. Browser input comes from Playwright's keyboard and pointer methods. The only event listeners added for these checks record observations. In particular, the peer's selected state and linked menu are present from the start. The fixture can distinguish a menu's owner but cannot establish how Discord opens it. [Test 8 findings](../docs/live-compatibility.md#test-8-and-keyboard-navigation)
+
+Validated on the PR #34 base `ac3a4e866e05939769d94041074d956954c35e3d` with Debian 13, Chromium 156.0.8078.79 (headless), Playwright 1.62.0, Python 3.12.14 and Node 24.22.3. These commands use the repository root and the installed system Chromium.
+
+```sh
+PYTHONPATH=tests python -X utf8 -c 'import shutil
+from playwright.sync_api import sync_playwright
+from live import live_checks
+with sync_playwright() as pw:
+    print(live_checks(pw.chromium.launch(executable_path=shutil.which("chromium"))), "live checks passed")'
+
+python -X utf8 tests/run.py
+git ls-files -z '*.js' | xargs -0 -n 1 node --check
+git ls-files -z '*.py' | xargs -0 python -m py_compile
+python -m json.tool extension/manifest.json > /dev/null
+pkg_tmp=$(mktemp -d)
+python tools/package.py "$pkg_tmp/unpacked"
+diff -qr extension "$pkg_tmp/unpacked"
+cmp LICENSE "$pkg_tmp/unpacked/LICENSE"
+git diff --check origin/main
+```
+
+The focused adapter run passed 169 checks, including all 11 new observations. The full offline suite, which includes that adapter run, the panel and the diagnostics privacy checks, passed 794 checks with zero failures. All 16 JavaScript files and seven Python files passed syntax checks. Manifest JSON and whitespace checks passed. The builder accepted the 16-file allowlist and the output matched the source tree and repository license byte for byte.
+
+The first fixture run caught a heading margin that put the hidden button's center in the list's gap. Removing that fixture margin put the adjacent row at the sampled point. The test requires the exact neighboring row on a hidden hit. No signed-in session, destructive live test, installed toolbar run, Google Chrome, Brave or assistive-technology run was part of this validation.
+
 ### In-page execution
 
 The pre-change suite at `8fa37f6` passed 754 checks. An independent browser run reproduced Test 6 on both fixture conversation types when the pointer stayed off the row. The revised suite passed 773 checks in Chromium 156.0.8078.79. The managed Chromium policy rejected `Extensions.loadUnpacked` before the installed toolbar test could open a popup. Native toolbar focus transfer, signed-in Discord menu bindings and live deletion remain unverified.

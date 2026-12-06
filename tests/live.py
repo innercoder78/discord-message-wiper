@@ -172,6 +172,89 @@ def wire_delete(page, case, message=OWN):
     }""",[case, message])
 
 
+def keyboard_toolbar_checks(page, check):
+    page.set_content((ROOT / "tests/keyboard-toolbar.html").read_text(encoding="utf-8"))
+    target = page.locator("li").nth(1)
+    wrapper = target.get_by_role("article")
+    more = target.get_by_role("button", name="More")
+    page.mouse.move(1, 1)
+    page.evaluate("""() => {
+        window.inputLog = [];
+        for (const type of ['keydown', 'mouseover', 'focusin', 'click', 'contextmenu']) {
+            document.addEventListener(type, event => inputLog.push([type, event.isTrusted]));
+        }
+    }""")
+
+    def state():
+        return more.evaluate("""button => {
+            const outer = button.closest('[role=group]');
+            const rect = button.getBoundingClientRect();
+            const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+            return [getComputedStyle(outer).opacity, getComputedStyle(outer).pointerEvents,
+                getComputedStyle(outer.firstElementChild).pointerEvents, DiscordWiperDOM.clickability(button),
+                hit?.closest('li')?.id];
+        }""")
+
+    group = target.evaluate("""row => {
+        const scope = {channel:'100000000000030', list:row.parentElement};
+        const host = DiscordWiperDOM.rowInfo(row, scope);
+        return [host?.author, host?.authorRow === row.previousElementSibling,
+            DiscordWiperDOM.inspectMore({row}).counts.owned];
+    }""")
+    check("the continuation resolves to its group author and one row-owned More",
+          group == ["100000000000036", True, 1])
+    peer = page.locator("li").last
+    hidden = ["0", "none", "none", "hidden", peer.get_attribute("id")]
+    check("inactive continuation toolbar hit-tests to the next row", state() == hidden)
+    target.dispatch_event("mouseover")
+    wrapper.focus()
+    check("synthetic mouseover and wrapper focus leave the continuation toolbar hidden",
+          state() == hidden and wrapper.evaluate("el => el === document.activeElement && !el.matches(':hover')") and
+          page.evaluate("inputLog.some(([t,v]) => t === 'mouseover' && !v)"))
+    wrapper.dispatch_event("keydown", {"key": "Tab", "code": "Tab"})
+    check("dispatched Tab reaches the listener and leaves focus on the wrapper",
+          wrapper.evaluate("el => el === document.activeElement") and page.evaluate("inputLog.at(-1)") == ["keydown", False])
+    page.keyboard.press("Tab")
+    check("browser Tab reaches the continuation's More while its toolbar is still invisible",
+          more.evaluate("el => el === document.activeElement") and state() == hidden and
+          page.evaluate("inputLog.filter(([t]) => t === 'keydown').at(-1)") == ["keydown", True])
+
+    wrapper.hover(position={"x": 4, "y": 4})
+    check("browser hover enables the inner controls and leaves the outer group pointer-transparent",
+          state() == ["1", "none", "auto", "available", target.get_attribute("id")] and
+          page.evaluate("inputLog.some(([t,v]) => t === 'mouseover' && v)"))
+    evidence = peer.evaluate("""row => {
+        const menu = document.querySelector('[role=menu]');
+        const button = row.querySelector('[aria-label=More]');
+        const other = row.previousElementSibling;
+        const targetButton = other.querySelector('[aria-label=More]');
+        const peerMenu = DiscordWiperDOM.menuEvidence(menu, button, {row});
+        const otherMenu = DiscordWiperDOM.menuEvidence(menu, targetButton, {row:other});
+        return [document.querySelectorAll('[aria-label=More]').length, row.firstElementChild.matches(':hover'),
+            DiscordWiperDOM.clickability(button), peerMenu.linked, otherMenu.rowOwnedOpener,
+            otherMenu.ownerMatches, otherMenu.linked];
+    }""")
+    check("only the statically selected peer owns its menu even with both More controls available",
+          evidence == [2, False, "available", True, True, False, False])
+    page.mouse.move(1, 1)
+    check("moving the pointer away hides the focused More again",
+          more.evaluate("el => el === document.activeElement") and state() == hidden)
+
+    wrapper.focus()
+    wrapper.dispatch_event("keydown", {"key": "F10", "code": "F10", "shiftKey": True})
+    check("dispatched Shift+F10 produces no browser contextmenu",
+          page.evaluate("!inputLog.some(([type]) => type === 'contextmenu')"))
+    wrapper.evaluate("""el => el.addEventListener('contextmenu', event => {
+        window.wrapperContext = event.isTrusted && event.target === el;
+    }, {once:true})""")
+    page.keyboard.press("Shift+F10")
+    check("browser Shift+F10 delivers a contextmenu to the wrapper without creating a message menu",
+          page.evaluate("window.wrapperContext === true && document.querySelectorAll('[role=menu]').length === 1"
+                        " && document.querySelector('[role=menu]').id === 'sample-menu'"))
+    check("keyboard and hit-test observations made zero clicks",
+          page.evaluate("!inputLog.some(([type]) => type === 'click')"))
+
+
 def live_checks(browser):
     passed = []
     ctx = browser.new_context(offline=True, service_workers="block", timezone_id="UTC")
@@ -766,6 +849,8 @@ def live_checks(browser):
     reconcile(blocked)
     check("closing and reconciling a pending delete restores eligibility only on the next scan",
           [t["key"] for t in scan()["targets"]] == [OWN, reaction] and page.evaluate("gestures.length===2"))
+    scene()
+    keyboard_toolbar_checks(page, check)
     check("no unexpected requests or script errors", not errors)
     ctx.close()
     return len(passed)

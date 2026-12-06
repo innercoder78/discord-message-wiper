@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Message toolbar input fixture</title>
+<style>
+  ol { margin: 60px; padding: 0; width: 400px; }
+  li { list-style: none; }
+  h3 { margin: 0; }
+  .message_sample { position: relative; height: 48px; }
+  /* The continuation's button center falls over the next row. */
+  .buttons_sample {
+    position: absolute; right: 0; bottom: -16px; z-index: 1;
+    opacity: 0; pointer-events: none;
+  }
+  .message_sample.selected_sample .buttons_sample,
+  .mouse-mode .message_sample:hover .buttons_sample { opacity: 1; }
+  .message_sample.selected_sample .buttonsInner_sample,
+  .mouse-mode .message_sample:hover .buttonsInner_sample { pointer-events: auto; }
+  [aria-label="More"] { width: 48px; line-height: 24px; text-align: center; }
+</style>
+<body class="mouse-mode">
+<ol data-list-id="chat-messages">
+  <li id="chat-messages-100000000000030-100000000000031">
+    <div class="message_sample groupStart_sample" role="article" tabindex="-1">
+      <h3><a id="message-username-100000000000031" href="/users/100000000000036">Sample author</a></h3>
+      <time id="message-timestamp-100000000000031" datetime="2026-01-20T12:00:00Z">12:00</time>
+    </div>
+  </li>
+  <li id="chat-messages-100000000000030-100000000000032">
+    <div class="message_sample wrapper_sample" role="article" tabindex="-1"
+         aria-labelledby="message-username-100000000000031 message-content-100000000000032 message-timestamp-100000000000032">
+      <div class="contents_sample" id="message-content-100000000000032">Sample continuation</div>
+      <time id="message-timestamp-100000000000032" datetime="2026-01-20T12:01:00Z">12:01</time>
+      <div id="message-accessories-100000000000032"></div>
+      <div class="buttonContainer_sample">
+        <div class="buttons_sample" role="group" aria-label="Message Actions">
+          <div class="buttonsInner_sample"><span><div role="button" tabindex="0" aria-label="More">…</div></span></div>
+        </div>
+      </div>
+    </div>
+  </li>
+  <li id="chat-messages-100000000000030-100000000000033">
+    <div class="message_sample selected_sample" role="article" tabindex="-1">
+      <h3><a id="message-username-100000000000033" href="/users/100000000000037">Sample author</a></h3>
+      <div class="buttonContainer_sample">
+        <div class="buttons_sample" role="group" aria-label="Message Actions">
+          <div class="buttonsInner_sample"><span><div role="button" tabindex="0" aria-label="More"
+               aria-controls="sample-menu" aria-expanded="true">…</div></span></div>
+        </div>
+      </div>
+    </div>
+  </li>
+</ol>
+<!-- A static snapshot for checking ownership only. No application input handlers. -->
+<div role="menu" id="sample-menu">
+  <div role="menuitem">Edit Message</div>
+  <div role="menuitem">Delete Message</div>
+</div>
+</body>
+</html>
