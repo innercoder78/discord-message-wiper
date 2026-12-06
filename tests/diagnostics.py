@@ -2,7 +2,7 @@
 import json
 
 from panel import Panel
-from live import ACCOUNT, PEER, CHANNEL, GUILD, OWN, OTHER, ROOT, account_strip_markup, grouped_markup, masked_account_markup, scene_markup
+from live import ACCOUNT, PEER, CHANNEL, GUILD, OWN, OTHER, ROOT, WRAPPED_CHIP, account_strip_markup, grouped_markup, masked_account_markup, scene_markup
 
 
 DIAGNOSTICS = (ROOT / "extension/live/diagnostics.js").read_text(encoding="utf-8")
@@ -125,6 +125,42 @@ def diagnostic_checks(browser):
         link = wrapper["attributes"]["aria-labelledby"]["links"][0]
         assert link["targetCount"] == 2 and link["node"] is None and row["verifiedAuthorRef"] is None
         record("complete masked avatar ancestry, anonymous author bindings, duplicate labels and late accessory samples")
+
+        scene(dm=True)
+        page.locator("li").last.evaluate("""(row, [html, markup]) => {
+            const wrapper = document.createElement('div');
+            wrapper.className = 'message_fixture groupStart_fixture';
+            wrapper.append(...row.childNodes);
+            row.append(wrapper);
+            row.insertAdjacentHTML('afterend', html);
+            const container = row.nextElementSibling.querySelector('[id^=message-reactions]');
+            container.insertAdjacentHTML('afterbegin', markup);
+            const chip = container.firstElementChild.firstElementChild;
+            function copy() {
+                const clone = chip.cloneNode(true);
+                chip.parentElement.append(clone);
+                return clone.firstElementChild;
+            }
+            copy().setAttribute('aria-label', 'PrivateEmoji, normal reaction');
+            copy().setAttribute('aria-label', '👍, SecretAttribute');
+            copy().setAttribute('aria-pressed', 'mixed');
+            copy().setAttribute('aria-pressed', 'false');
+            copy().removeAttribute('aria-pressed');
+            container.append(chip.firstElementChild.cloneNode(true));
+        }""", [grouped_markup(late, OTHER, selected_chip=False), WRAPPED_CHIP])
+        sampled_row = run()["messages"]["rows"][-1]
+        assert sampled_row["check"]["result"] == "matched"
+        reactions = sampled_row["reactions"]
+        assert reactions["matchedControls"]["count"] == 5
+        assert [chip["reason"] for chip in reactions["chips"]] == [
+            None, "Reaction emoji identity could not be verified.", "Reaction variant could not be verified.",
+            "Reaction selected state could not be verified.", "Reaction is unselected.",
+        ]
+        assert {entry["reason"] for entry in reactions["excludedControls"]} == {
+            "Reaction structure or row binding could not be verified.",
+            "Reaction selected state could not be verified.", "Add Reaction control.",
+        }
+        record("wrapped control diagnostics distinguish structure, identity, variant and selection with redacted evidence")
 
         scene(path_suffix="?token=SecretUrl#PrivateConversation")
         page.locator("aside").evaluate("(el,html) => el.outerHTML = html", account_strip_markup())

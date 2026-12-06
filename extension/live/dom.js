@@ -14,7 +14,8 @@
     ':is([class^="avatarStack_"],[class*=" avatarStack_"]) > :is(' + avatarSelector + ')';
   const messageWrapper = ':scope > div:is([class^="message_"],[class*=" message_"])';
   const composerSelector = '[role="textbox"][contenteditable="true"]';
-  const reactionSelector = '[class^="reaction_"],[class*=" reaction_"],[id^="message-reactions-"]';
+  const chipSelector = '[class^="reaction_"],[class*=" reaction_"]';
+  const reactionSelector = chipSelector + ',[id^="message-reactions-"]';
   const surfaces = '[role="menu"],[role="dialog"],[aria-modal="true"]';
   const nested = '[id^="message-content-"],[id^="message-accessories-"],[class*="repliedMessage_"],blockquote,article';
   const all = (root, selector) => Array.from(root.querySelectorAll(selector));
@@ -306,23 +307,26 @@
       (marker.matches('time[datetime]') ? [marker] : all(marker, 'time[datetime]').filter(owned)) : [];
     return {owned, headers, timestamps};
   }
-  function reactionIdentity(control) {
+  function reactionIdentity(control, exclude = () => null) {
+    const identityError = 'Reaction emoji identity could not be verified.';
+    const variantError = 'Reaction variant could not be verified.';
     const img = single(visible(control, 'img'));
-    if (!img || control.hasAttribute('aria-labelledby')) return null;
-    if (!URL.canParse(img.currentSrc || img.src, location.href)) return null;
+    if (!img || control.hasAttribute('aria-labelledby')) return exclude(identityError);
+    if (!URL.canParse(img.currentSrc || img.src, location.href)) return exclude(identityError);
     const url = new URL(img.currentSrc || img.src, location.href);
     const custom = url.origin === 'https://cdn.discordapp.com' && /^\/emojis\/(\d{15,22})\.(?:webp|png|gif)$/.exec(url.pathname);
     const unicode = url.origin === location.origin && url.pathname.startsWith('/assets/') && /^\p{RGI_Emoji}$/v.test(img.alt);
-    if (!custom && !unicode) return null;
+    if (!custom && !unicode) return exclude(identityError);
 
     // Parse the chip's own accessible label. Emoji names can contain words
     // such as "super"; neither those names nor the absence of a badge is a variant.
     const name = img.alt;
     const prefix = name + ', ';
     const label = control.getAttribute('aria-label') || '';
-    if (!name || !label.startsWith(prefix)) return null;
+    if (name && label === name) return exclude(variantError);
+    if (!name || !label.startsWith(prefix)) return exclude(identityError);
     const variant = /^(normal|super) reaction$/i.exec(label.slice(prefix.length))?.[1].toLowerCase();
-    if (!variant) return null;
+    if (!variant) return exclude(variantError);
     return {emoji:custom ? 'custom/' + custom[1] : name, variant, name};
   }
   const accessorySelector = '[id^="message-accessories-"]';
@@ -344,21 +348,31 @@
   function reactionGroups(host) {
     return visible(host.row, reactionSelector).filter(el => reactionRegion(el,host) && !el.closest(addReaction));
   }
+  function reactionPlacement(host, control) {
+    const group = control.closest(reactionSelector);
+    if (!group || !host.row.contains(group) || !reactionRegion(control,host) || control.closest(addReaction)) return false;
+    if (!control.closest(accessorySelector)) return true;
+    const strip = control.closest(stripIdSelector);
+    const container = group.parentElement;
+    if (container === strip) return true;
+
+    // Test 10 adds one div between the bound strip and the chip. Its own inner
+    // button supplies the state. Sibling toggles cannot borrow the strip's binding.
+    return container.parentElement === strip && container.matches('div:not([role],[tabindex],[aria-pressed])') &&
+      !container.matches(reactionSelector) && group.matches('div:not([role],[tabindex]):is(' + chipSelector + ')') &&
+      control.matches('div[role="button"]:is([class^="reactionInner_"],[class*=" reactionInner_"])') &&
+      single(all(group, ':scope > :is(button,[role="button"])')) === control && !control.querySelector('button,[role="button"]');
+  }
   function reactionControls(host) {
-    return visible(host.row, 'button[aria-pressed],[role="button"][aria-pressed]').filter(control => {
-      const group = control.closest(reactionSelector);
-      return group && host.row.contains(group) && reactionRegion(control,host) && !control.closest(addReaction) &&
-        (!control.closest(accessorySelector) || group.parentElement === control.closest(stripIdSelector));
-    });
+    return visible(host.row, 'button[aria-pressed],[role="button"][aria-pressed]').filter(control => reactionPlacement(host,control));
+  }
+  function readReaction(control) {
+    const pressed = control.getAttribute('aria-pressed');
+    if (!['true','false'].includes(pressed)) reject('Reaction selected state could not be verified.');
+    return {...reactionIdentity(control,reject), control, pressed, enabled:enabled(control)};
   }
   function reactions(host, missingState) {
-    const found = [];
-    for (const control of reactionControls(host)) {
-      const identity = reactionIdentity(control);
-      const pressed = control.getAttribute('aria-pressed');
-      if (!identity || !['true','false'].includes(pressed)) reject('The reaction control has an unclear emoji, variant or selected state. Turn off reaction removal to scan messages alone.');
-      found.push({...identity, control, pressed, enabled:enabled(control)});
-    }
+    const found = reactionControls(host).map(readReaction);
     if (missingState && reactionGroups(host).some(group => {
       if (found.some(chip => group.contains(chip.control))) return false;
       const leaves = all(group, '*').filter(el => !el.childElementCount);
@@ -444,7 +458,7 @@
     scope, sameScope, rowInfo, reactions, inspectMore, clickability, uniqueId, menuEvidence, boundToRow, surfaceControls, feedback,
     EvidenceError, account, currentAccount, accountPanels, profileControls, activeRoute, selectedLinks, writableComposers,
     accountSources, rowSelectors,
-    headerSelector, headerRegions, dmHeaderEvidence, channelIconNames, reactionControls, reactionGroups, reactionIdentity, controls,
+    headerSelector, headerRegions, dmHeaderEvidence, channelIconNames, reactionControls, reactionGroups, reactionIdentity, reactionPlacement, readReaction, controls,
     rowId, nested, historySelector, panelSelector, stripSelector, profileSelector, settingsSelector, wrapperSelector,
     composerSelector, reactionSelector, messageWrapper, addReaction});
 })();

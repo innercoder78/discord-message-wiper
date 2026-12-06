@@ -4,7 +4,7 @@ The adapters target the English desktop Discord Web layout. The previous impleme
 
 | Surface | Evidence required in the open tab | Live status |
 | --- | --- | --- |
-| One-on-one DM | DM route, selected conversation link with one peer identity, profile toggle in the chat header, identifiable operator, writable composer, unique primary history and channel-qualified message IDs | Test 9 stopped at header verification in an owner-reported one-on-one DM |
+| One-on-one DM | DM route, selected conversation link with one peer identity, profile toggle in the chat header, identifiable operator, writable composer, unique primary history and channel-qualified message IDs | Test 10 passed DM recognition and message ownership/counting. Automatic deletion remains unverified |
 | Ordinary server text | Guild and channel route, selected link for that exact guild and channel, positively labelled text-channel icon, operator, writable composer and unique primary history with matching channel-qualified rows | Owner observed Test 8 stop at a hidden More. End-to-end actions unverified |
 | Group DM, announcement, thread, forum or voice chat | No adapter | Unavailable |
 | Extra histories, unknown types and conflicting identity | Scan stops when it cannot bind a single supported scope | Unavailable |
@@ -125,6 +125,16 @@ The supplied findings for version 1.1 (lines 49–95) describe a route, selected
 For this sibling layout, the adapter anchors discovery to the active history's main, its direct content parent and that parent's chat container. It requires one visible main and one direct content pane in that chat. The labelled section must be a direct child of the wrapper immediately before the content pane. Wrapper class values play no part in discovery. The adapter accepts a toolbar directly inside the bound section or beneath one intervening div. Across both paths, exactly one eligible visible toolbar must own the toggle. Competing toolbars block verification. Diagnostics distinguish failure to bind a unique header from a bound header with missing or ambiguous toggle evidence.
 
 Positive one-on-one verification still requires a distinct sidebar peer and one recognized Show/Hide User Profile control. The control can use an explicit label, visible button text, or a unique visible descendant referenced by the button. Text-derived names require a toolbar and a corroborating expanded state. Conflicting header identity or group-DM evidence blocks the scan. The fixture verifies header location and these decisions. Recognition of the actual Test 9 toggle remains unverified.
+
+## Test 10 and selected reactions
+
+On `c46ec0a`, the owner reported that DM recognition, message ownership and counting, and unified diagnostics worked. The scan missed a visible own reaction. The message-bound reaction strip contained an intermediate div, then a `reaction_*` chip with a `reactionMe_*` class. Its direct `reactionInner_*` button exposed `aria-pressed="true"` and `aria-disabled="false"`. It contained same-origin artwork under `/assets/` and a reaction count. The direct-child check excluded the chip before the adapter read its identity.
+
+The adapter accepts that extra container when the strip belongs to the exact row and the chip has one direct inner button. Version 1.1 used `aria-pressed` and `reactionMe` as selection signals. The current scan requires explicit pressed state, visible artwork identifying the emoji, and a matching label identifying the normal or super variant. The accessible label and image alt in Test 10 were redacted. Their compatibility with this parser remains unknown. Offline fixtures use synthetic values for both.
+
+In the unified report, each sampled reaction control carries a report-local node reference. Excluded controls can show a structural or row-binding mismatch or missing selected state. Matched controls can report an identity, variant or selected-state failure, or an explicitly unselected or disabled chip. The existing ambiguity flag identifies a selected emoji and variant that also occur on another chip. These reasons use fixed text.
+
+Automatic deletion and live reaction removal remain unverified. The platform-authorization and release holds still apply.
 
 ## Diagnostic evidence
 
