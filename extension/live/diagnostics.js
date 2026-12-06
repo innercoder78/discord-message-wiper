@@ -365,11 +365,21 @@
         matchedControls:sample(chips),
         check:outcome(reactions),
         incomplete,
-        chips:chips.slice(0, sampleLimit).map(control => ({
-          node:describe(control),
-          variant:d.reactionIdentity(control)?.variant || null,
-          enabled:d.enabled(control)
-        })),
+        excludedControls:reactionButtons.filter(control => !chips.includes(control)).slice(0, sampleLimit).map(control => {
+          let reason = 'Reaction structure or row binding could not be verified.';
+          if (control.closest(d.addReaction)) reason = 'Add Reaction control.';
+          else if (!d.shown(control)) reason = 'Reaction control is hidden.';
+          else if (control.matches(controls) && d.reactionPlacement(host,control)) reason = 'Reaction selected state could not be verified.';
+          return {node:describe(control), reason};
+        }),
+        chips:chips.slice(0, sampleLimit).map(control => {
+          const evidence = check(() => d.readReaction(control));
+          const chip = evidence.value;
+          let reason = evidence.reason || null;
+          if (chip && !chip.enabled) reason = 'Reaction control is disabled.';
+          else if (chip?.pressed === 'false') reason = 'Reaction is unselected.';
+          return {node:describe(control), variant:chip?.variant || null, enabled:d.enabled(control), reason};
+        }),
         ambiguousSelectedIdentity:reactions.value?.some(chip => chip.enabled && chip.pressed === 'true' &&
           reactions.value.filter(other => other.emoji === chip.emoji && other.variant === chip.variant).length !== 1) || false
       },

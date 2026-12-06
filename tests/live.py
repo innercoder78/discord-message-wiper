@@ -26,6 +26,14 @@ def masked_account_markup():
       <div><button aria-label="User Settings">Settings</button></div></div></section>'''
 
 
+# Test 10 supplied the hierarchy only. The artwork, alt and label reuse local test data.
+WRAPPED_CHIP = """<div><div class="reaction_fixture reactionMe_fixture">
+    <div class="reactionInner_fixture" role="button" aria-label="👍, normal reaction"
+      aria-pressed="true" aria-disabled="false"><div></div>
+      <div><img width="16" height="16" alt="👍" src="/assets/emoji.svg"></div>
+      <div class="reactionCount_fixture">2</div></div></div></div>"""
+
+
 def grouped_markup(mid, source, selected_chip=True):
     # The verified chip shape is synthetic. The observed strip alone proves no state.
     chip = ('<div class="reaction_fixture"><button aria-pressed="true" aria-label="👍, normal reaction">'
@@ -336,8 +344,8 @@ def live_checks(browser):
 
     middle_id = str(int(OTHER) + 10)
 
-    def grouped(source=OWN, middle=False):
-        scene()
+    def grouped(source=OWN, middle=False, dm=False):
+        scene(dm)
         head = page.locator("#chat-messages-" + CHANNEL + "-" + source)
         head.evaluate("""(row,html) => {
             const wrapper = document.createElement('div');
@@ -417,6 +425,63 @@ def live_checks(browser):
         wrapper.evaluate("w => {" + mutation + "}")
         check(label + " excludes accessory reaction", grouped_reaction not in [t["key"] for t in scan()["targets"]])
         grouped(OTHER)
+    def wrapped_chip():
+        grouped(OTHER, dm=True)
+        wrapper.locator(".reaction_fixture").evaluate("(chip,html) => chip.outerHTML = html", WRAPPED_CHIP)
+
+    wrapped_chip()
+    chip = wrapper.locator(".reactionInner_fixture")
+
+    def reviewed_reactions():
+        return [t["key"] for t in scan_day(continuation, messages=False)["targets"]]
+
+    check("Test 10 wrapped chip reaches review on its exact host", reviewed_reactions() == [grouped_reaction])
+    chip.evaluate("""el => {
+        const unrelated = el.cloneNode(true);
+        el.parentElement.after(unrelated);
+        const nested = el.cloneNode(true);
+        nested.removeAttribute('aria-label');
+        nested.replaceChildren();
+        const container = document.createElement('div');
+        container.append(nested);
+        el.parentElement.append(container);
+    }""")
+    check("pressed controls beside or nested inside the chip cannot enter review", reviewed_reactions() == [grouped_reaction])
+    for label, mutation in (
+        ("unselected despite reactionMe", "el.setAttribute('aria-pressed','false')"),
+        ("missing pressed state despite reactionMe", "el.removeAttribute('aria-pressed')"),
+        ("disabled", "el.setAttribute('aria-disabled','true')"),
+        ("hidden", "el.parentElement.hidden = true"),
+        ("incorrect strip binding", "el.closest('[id^=message-reactions]').id += '0'"),
+        ("semantic container", "el.parentElement.parentElement.setAttribute('role','toolbar')"),
+        ("extra container", "const extra = document.createElement('div'); el.parentElement.after(extra); extra.append(el.parentElement)"),
+        ("button inside inner button", "el.append(el.cloneNode(true))"),
+        ("chip is another button", "el.parentElement.setAttribute('role','button')"),
+        ("competing inner buttons", "el.after(el.cloneNode(true))"),
+    ):
+        wrapped_chip()
+        chip.evaluate("el => {" + mutation + "}")
+        check(label + " wrapped chip is omitted", reviewed_reactions() == [])
+    wrapped_chip()
+    chip.evaluate("el => el.parentElement.after(el.parentElement.cloneNode(true))")
+    check("duplicate wrapped chips block review", scan_day(continuation, messages=False)["state"] == "ended")
+    wrapped_chip()
+    chip.evaluate("el => el.setAttribute('aria-label','👎, normal reaction')")
+    check("conflicting wrapped chip identity blocks review", scan_day(continuation, messages=False)["state"] == "ended")
+
+    wrapped_chip()
+    chip.evaluate("""el => {
+        el.setAttribute('aria-label','👍, super reaction');
+        el.onclick = () => el.setAttribute('aria-pressed','false');
+    }""")
+    wrapped_super = continuation + "/👍/super"
+    check("wrapped super chip retains its explicit variant", reviewed_reactions() == [wrapped_super])
+    start([wrapped_super])
+    page.clock.run_for(4000)
+    check("wrapped super chip confirms only after its own state transition",
+          page.evaluate("sent.at(-1).results[0].outcome === 'Confirmed' && gestures.length === 1"))
+
+    grouped(OTHER)
     wrapper.locator(".reactionBtn_fixture").evaluate("""b => {
         b.setAttribute('aria-pressed','true'); b.setAttribute('aria-label','👍, normal reaction');
         b.append(b.closest('[role=group]').querySelector('img').cloneNode(true));
