@@ -227,8 +227,9 @@ def diagnostic_checks(browser):
             page.locator("main").evaluate("""main => {
                 const chat = document.createElement('div');
                 chat.className = 'chat_fixture';
-                chat.innerHTML = '<div><section aria-label="Channel header"><div class="toolbar_fixture">' +
-                    '<button aria-label="Show User Profile">Profile</button></div></section></div>' +
+                chat.innerHTML = '<div class="SecretSelectorOuter"><section aria-label="Channel header">' +
+                    '<div class="SecretSelectorInner"><div class="toolbar_fixture">' +
+                    '<button aria-label="Show User Profile">Profile</button></div></div></section></div>' +
                     '<div class="content_fixture"></div>';
                 main.querySelector('header').remove();
                 main.replaceWith(chat);
@@ -282,6 +283,46 @@ def diagnostic_checks(browser):
         page.locator(".chat_fixture > div").first.evaluate("el=>el.before(el.cloneNode(true))")
         assert run()["conversation"]["check"]["result"] == "failed"
         record("competing content panes and competing sibling header wrappers each block the DM")
+
+        sibling_header_scene()
+        header = page.locator(".chat_fixture section")
+        toolbar = header.locator(".toolbar_fixture")
+        toolbar.evaluate("el=>el.parentElement.after(el.cloneNode(true))")
+        assert run()["conversation"]["matchedDmProfileControls"]["count"] == 0
+        header.locator(":scope > .toolbar_fixture").evaluate("el=>el.remove()")
+        toolbar.evaluate("el=>el.parentElement.after(el.parentElement.cloneNode(true))")
+        assert run()["conversation"]["check"]["result"] == "failed"
+        record("competing direct and wrapped toolbars or two wrapped toolbars block the DM")
+
+        sibling_header_scene()
+        toolbar.evaluate("""el=>{
+            const extra = document.createElement('div');
+            el.replaceWith(extra);
+            extra.append(el);
+        }""")
+        conversation = run()["conversation"]
+        assert conversation["primaryHeader"] is not None and conversation["matchedDmProfileControls"]["count"] == 0
+        assert conversation["check"]["result"] == "failed"
+        toolbar.evaluate("el=>el.parentElement.replaceWith(el)")
+        toolbar.evaluate("el=>el.parentElement.setAttribute('role','complementary')")
+        assert run()["conversation"]["check"]["result"] == "failed"
+        record("extra depth and a toolbar under a complementary pane cannot supply a toggle")
+
+        sibling_header_scene()
+        toolbar.evaluate("""el=>{
+            const nested = document.createElement('div');
+            nested.setAttribute('role','toolbar');
+            nested.append(el.firstElementChild);
+            el.append(nested);
+        }""")
+        assert run()["conversation"]["check"]["result"] == "failed"
+        record("an unrelated nested toolbar cannot supply the bound toolbar's toggle")
+
+        sibling_header_scene()
+        toolbar.evaluate("el=>el.parentElement.replaceWith(el)")
+        header.evaluate("el=>el.parentElement.removeAttribute('class')")
+        assert run()["conversation"]["check"]["result"] == "matched"
+        record("the original direct-toolbar fixture remains supported")
 
         scene(dm=True)
         page.locator("aside").evaluate("el => el.remove()")

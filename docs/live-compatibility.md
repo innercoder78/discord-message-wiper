@@ -109,19 +109,20 @@ The reported markup places `main.chatContent_*` directly inside `div.content_*`.
 
 ```text
 div.chat_*
-  div
+  div[class="<redacted>"]
     section[aria-label="Channel header"]
-      div.toolbar_*
+      div[class="<redacted>"]
+        div.toolbar_*
   div.content_*
     main.chatContent_*
       message history
 ```
 
-At `4a6b6db`, header discovery started inside `main.parentElement`, the content branch. That search could never reach the sibling section. An offline reproduction failed even with a known Show User Profile toggle. The actual profile-toggle label remains unknown.
+At `4a6b6db`, header discovery started inside `main.parentElement`, the content branch. That search could never reach the sibling section. At `794d7f6`, the sibling search required the outer wrapper to have no class and the toolbar to be a direct child of the section. The graph records class attributes on both wrappers, with their values redacted. The offline reproduction with invented class values failed even with a known Show User Profile toggle. The actual profile-toggle label remains unknown.
 
 The supplied findings for version 1.1 (lines 49–95) describe a route, selected navigation and header check that excluded explicit group-DM wording. Its review emphasized settings, counts, duration and the irreversible action.
 
-For this sibling layout, the adapter anchors discovery to the active history's main, its direct content parent and that parent's chat container. It requires one visible main and one direct content pane in that chat. The section must belong to the unique plain header wrapper immediately before the content pane. Only a single direct toolbar in that section can supply its toggle. Diagnostics distinguish failure to bind a unique header from a bound header with missing or ambiguous toggle evidence.
+For this sibling layout, the adapter anchors discovery to the active history's main, its direct content parent and that parent's chat container. It requires one visible main and one direct content pane in that chat. The labelled section must be a direct child of the wrapper immediately before the content pane. Wrapper class values play no part in discovery. The adapter accepts a toolbar directly inside the bound section or beneath one intervening div. Across both paths, exactly one eligible visible toolbar must own the toggle. Competing toolbars block verification. Diagnostics distinguish failure to bind a unique header from a bound header with missing or ambiguous toggle evidence.
 
 Positive one-on-one verification still requires a distinct sidebar peer and one recognized Show/Hide User Profile control. The control can use an explicit label, visible button text, or a unique visible descendant referenced by the button. Text-derived names require a toolbar and a corroborating expanded state. Conflicting header identity or group-DM evidence blocks the scan. The fixture verifies header location and these decisions. Recognition of the actual Test 9 toggle remains unverified.
 

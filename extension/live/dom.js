@@ -106,7 +106,8 @@
   function writableComposers(main) {
     return visible(main, composerSelector).filter(el => !el.closest(rows) && enabled(el));
   }
-  const toolbarSelector = '[role="toolbar"],div:is([class^="toolbar_"],[class*=" toolbar_"])';
+  const toolbarDiv = 'div:is([class^="toolbar_"],[class*=" toolbar_"])';
+  const toolbarSelector = '[role="toolbar"],' + toolbarDiv;
   const channelHeader = 'section[aria-label="Channel header" i]';
   const headerSelector = 'header,' + channelHeader + ',' + toolbarSelector;
   const outsideHeader = 'aside,nav,[role="navigation"],[role="complementary"],' + surfaces + ',' + nested + ',' + rows;
@@ -124,12 +125,14 @@
     if (main.closest(outsideHeader) || single(visible(chat,':scope > ' + contentSelector)) !== content ||
         single(visible(chat,'main,[role="main"]')) !== main) return [];
 
-    const siblings = visible(chat,':scope > div:not([class]):not([role]) > ' + channelHeader)
-      .filter(el => !el.closest(outsideHeader));
+    const siblings = visible(chat,':scope > div:not([role]) > ' + channelHeader)
+      .filter(el => el.parentElement !== content && !el.closest(outsideHeader));
     if (!siblings.length) return regions;
     const header = single(siblings);
     if (!header || header.parentElement !== content.previousElementSibling) return [];
-    return [...regions,header,...visible(header,':scope > div:is([class^="toolbar_"],[class*=" toolbar_"])')];
+    const toolbars = visible(header,':scope > ' + toolbarDiv + ',:scope > div:not([role]) > ' + toolbarDiv)
+      .filter(el => !el.closest(outsideHeader));
+    return [...regions,header,...toolbars];
   }
   function profileToggle(button) {
     if (button.closest(outsideHeader) || button.closest('[aria-hidden="true"],[inert]')) return false;
@@ -155,9 +158,13 @@
     const candidates = headers.length ? headers : regions;
     const primary = single(candidates.filter(el => !candidates.some(parent => parent !== el && parent.contains(el))));
     if (!primary) return {primary:null, toggles:[]};
-    // Only the sibling section's directly bound toolbar can supply its profile toggle.
-    const root = main.parentElement.contains(primary) ? primary : single(regions.filter(el => el.parentElement === primary));
-    return {primary, toggles:root ? visible(root,'button,[role="button"]').filter(profileToggle) : []};
+    const buttons = 'button,[role="button"]';
+    if (main.parentElement.contains(primary)) return {primary, toggles:visible(primary,buttons).filter(profileToggle)};
+    // headerRegions includes only the depth-checked toolbars from this sibling section.
+    const toolbar = single(regions.filter(el => el !== primary && primary.contains(el)));
+    const toggles = toolbar ? visible(toolbar,buttons).filter(el =>
+      el.closest(toolbarSelector) === toolbar && el.closest('header,' + channelHeader) === primary && profileToggle(el)) : [];
+    return {primary, toggles};
   }
   function channelIconNames(nav) {
     const icons = visible(nav, 'svg').filter(svg => !svg.closest('button,[role="button"]'));

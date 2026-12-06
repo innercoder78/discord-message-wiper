@@ -63,6 +63,12 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 
 ## Recorded validation
 
+### Test 9 wrapper classes and toolbar depth
+
+The fixture uses invented class values for both redacted wrappers and checks that neither value appears in the export. The same account, group, peer-conflict and competing-pane checks run on this layout. Additional cases cover duplicate direct and wrapped toolbars, a second intervening wrapper, a complementary pane and a toggle owned by an unrelated nested toolbar. The earlier direct-toolbar layout has its own positive check.
+
+On the Chromium environment listed below, the full suite passed **809 checks with zero failures**, including 19 diagnostics and privacy checks. All 19 also passed independently. JavaScript and Python syntax, manifest JSON, the package and license byte comparisons, and Git whitespace checks passed. The installed-toolbar test stopped before installation because Chromium rejected its SUID sandbox helper. Signed-in Discord and live deletion were untested.
+
 ### Test 9 sibling-header correction
 
 The new offline fixture reproduces the reported sibling header and content branches. On the reviewed PR head `4a6b6db`, a recognized fixture toggle still failed the scope check. The corrected fixture requires a report-local reference to the bound header even when its toggle is unrecognized. It exercises an unrelated chat header, an out-of-toolbar button, group wording, a mismatched peer, competing content panes, a complementary pane and duplicate header wrappers.
