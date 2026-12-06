@@ -203,7 +203,7 @@ def run():
 
             wait_for("document.readyState==='complete'")
             bind_fields()
-            assert evaluate("!field('debug-mode').checked && !field('record-execution').checked && field('diagnostics').hidden")
+            assert evaluate("!field('record-diagnostics').checked && document.querySelectorAll('label:has(input[type=checkbox])').length === 4 && field('diagnostics').hidden")
             page.locator(".container_test").evaluate("""el => {
                 const wrapper = document.createElement('div');
                 el.replaceWith(wrapper);
@@ -215,9 +215,10 @@ def run():
             page.wait_for_load_state("networkidle")
             before_requests = len(requests)
             before_debug = page.evaluate("document.body.outerHTML")
-            evaluate("field('debug-mode').click()")
-            assert evaluate("""!field('diagnostics').hidden && field('operation').hidden &&
+            evaluate("field('record-diagnostics').click()")
+            assert evaluate("""!field('diagnostics').hidden && !field('operation').hidden &&
                 field('scan').disabled && !field('start') && field('export-diagnostics').disabled""")
+            wait_for("!field('run-diagnostics').disabled")
             evaluate("field('run-diagnostics').click()")
             wait_for("!field('export-diagnostics').disabled")
             assert evaluate("field('status').textContent.includes('Diagnostics complete')")
@@ -233,17 +234,17 @@ def run():
             report_text = report_file.read_text(encoding="utf-8")
             assert not any(secret in report_text for secret in SECRETS + ("Same name",)), report_text
             report = json.loads(report_text)
-            assert report["schemaVersion"] == 1 and report["extensionVersion"] == "1.2.0"
+            assert report["schemaVersion"] == 2 and report["extensionVersion"] == "1.2.0"
             assert "profile control could not be identified" in report["account"]["check"]["reason"]
             assert report["messages"]["selectorMatches"] == 2
             assert report["messages"]["rows"][0]["actions"]["matchedMore"]["count"] == 1
             assert page.evaluate("window.clicks === 0 && window.diagnosticClicks === 0")
             assert page.evaluate("document.body.outerHTML") == before_debug
             assert len(requests) == before_requests
-            evaluate("field('debug-mode').click()")
+            evaluate("field('record-diagnostics').click()")
             assert evaluate("field('diagnostics').hidden && !field('operation').hidden && field('export-diagnostics').disabled")
             page.locator(".container_test").evaluate("el => el.parentElement.replaceWith(el)")
-            print("PASS  installed Debug Mode and local JSON download after account detection failure, zero fixture actions")
+            print("PASS  installed diagnostics and local JSON download after account detection failure, zero fixture actions")
             check_layout("#scan")
             assert evaluate("[...field('kind').options].map(o => [o.value, o.disabled])") == [
                 ["one-to-one", False], ["group-dm", True], ["server-text", False], ["server-announcement", True],
@@ -282,7 +283,8 @@ def run():
                 else:
                     evaluate("field('reactions').click()")
                 if record:
-                    evaluate("field('record-execution').click()")
+                    evaluate("field('record-diagnostics').click()")
+                wait_for("!field('scan').disabled")
                 click_popup("scan")
                 wait_closed(popup)
                 page.wait_for_function("document.hasFocus()", timeout=5000)
@@ -297,12 +299,9 @@ def run():
             ui.wait("Conversation type mismatch")
             ui.click("Close review")
             reopen()
+            page.locator("[aria-pressed]").first.evaluate("el=>el.setAttribute('aria-pressed','false')")
             launch("server-text", dates=True, reactions=True)
-            ui.wait("standalone reactions")
-            # Exact test target belongs to the peer message. Both fixture chips
-            # are selected, so use the temporary single-target choice in review.
-            peer = ui.evaluate("function(){return [...this.querySelectorAll('#targets label')].at(-1).textContent.trim()}")
-            ui.click(peer)
+            ui.wait("1 standalone reaction")
             ui.confirm()
             page.wait_for_function("window.clicks===1")
             ui.click("Close review")
@@ -316,12 +315,11 @@ def run():
             ui.wait("Manual reconciliation recorded")
             ui.click("Scan again")
             chip.evaluate("e=>e.onclick=()=>{window.clicks++;e.setAttribute('aria-pressed','false')}")
-            ui.click(peer)
             ui.confirm()
             ui.click("Pause")
             ui.wait("Paused.")
             ui.click("Resume")
-            ui.wait("Confirmed")
+            ui.wait("Confirmed reaction removals: 1")
             assert chip.get_attribute("aria-pressed") == "false" and page.evaluate("window.clicks") == 2
             ui.click("Close review")
             print("PASS  installed panel closure, unknown-action lock, reconciliation and confirmed reaction")
@@ -346,19 +344,23 @@ def run():
                 launch("one-to-one" if dm else "server-text", dates=not dm, record=True)
                 ui.wait("1 message ·")
                 ui.confirm()
-                ui.wait(outcome)
+                ui.wait(("Confirmed deletions" if outcome == "Confirmed" else outcome) + ": 1")
                 assert page.evaluate("contexts.length") == 0
                 assert page.evaluate("actions") == expected_actions
-                execution_file = downloads / "discord-wiper-execution.json"
-                if execution_file.exists():
-                    execution_file.unlink()
-                ui.click("Export Execution Diagnostics")
+                ui.click("Close review")
+                reopen()
+                evaluate("field('record-diagnostics').click()")
+                wait_for("!field('export-diagnostics').disabled")
+                report_file.unlink(missing_ok=True)
+                evaluate("field('export-diagnostics').click()")
                 deadline = monotonic() + 8
-                while not execution_file.exists() and monotonic() < deadline:
+                while not report_file.exists() and monotonic() < deadline:
                     page.wait_for_timeout(50)
-                execution = execution_file.read_text(encoding="utf-8")
+                execution = report_file.read_text(encoding="utf-8")
                 assert not any(s in execution for s in SECRETS + ("Same name","https://","<div"))
-                events = json.loads(execution)["events"]
+                recorded = json.loads(execution)
+                assert recorded["inspection"] == "complete" and recorded["messages"]["selectorMatches"] == 2
+                events = recorded["executionDiagnostics"]["events"]
                 assert events[-1]["type"] == "ended"
                 assert any(e["type"] == "action surfaces" and e["phase"] == "menu" and
                            any(s["node"]["role"] == "menu" and
@@ -371,25 +373,12 @@ def run():
                                    s["node"]["relationships"]["aria-details"]["links"][0]["reviewedRow"]
                                    for s in e["samples"]) for e in events)
                 print(f"PASS  installed surface export · {'DM' if dm else 'server'} · {mode}")
-                ui.click("Close review")
                 if mode == "unlinked":
-                    reopen()
-                    evaluate("field('debug-mode').click(); field('run-diagnostics').click()")
-                    wait_for("!field('export-diagnostics').disabled")
-                    report_file.unlink()
-                    evaluate("field('export-diagnostics').click()")
-                    deadline = monotonic() + 8
-                    while not report_file.exists() and monotonic() < deadline:
-                        page.wait_for_timeout(50)
-                    report_text = report_file.read_text(encoding="utf-8")
-                    assert not any(s in report_text for s in SECRETS + ("Same name",))
-                    trace = json.loads(report_text)["lastExecutionFailure"]
+                    trace = recorded["lastExecutionFailure"]
                     assert trace["phase"] == "menu" and trace["beforeReveal"]["hidden"] == 1
                     assert trace["menu"]["linked"] is False
-                    events = json.loads(report_text)["executionDiagnostics"]["events"]
-                    assert events == json.loads(execution)["events"]
-                    browser.send("Target.closeTarget", {"targetId":popup})
-                    wait_closed(popup)
+                browser.send("Target.closeTarget", {"targetId":popup})
+                wait_closed(popup)
             for cancel in ("Stop", "Close review", "Remove panel", "Lose focus"):
                 path, html = scene_markup(True, "mouseover")
                 url = "https://discord.com" + path
@@ -430,7 +419,7 @@ def run():
                 print("PASS  installed pending-action cancellation via " + cancel)
 
             assert not unexpected, unexpected
-            print("PASS  installed popup focus handoff and identical surface trace recovery in Debug Mode")
+            print("PASS  installed popup focus handoff and recorded report recovery after panel closure")
             print("11 installed checks, 0 failures")
 
 

@@ -12,11 +12,11 @@
 <body><main>
   <h1>Discord Message Wiper</h1>
   <p>Scan the messages currently loaded in your active Discord conversation.</p>
-  <label><input id="debug-mode" type="checkbox"> Debug Mode</label>
-  <section id="diagnostics" aria-label="Debug Mode" hidden>
-    <p>Inspect the open Discord view and export a sanitized report, including the last execution failure in this tab.</p>
+  <label><input id="record-diagnostics" type="checkbox"> Record Diagnostics</label>
+  <section id="diagnostics" aria-label="Diagnostics" hidden>
+    <p>Export the last recorded review, or collect a read-only snapshot of the current view.</p>
     <div class="diagnostic-buttons">
-      <button id="run-diagnostics" disabled>Run Diagnostics</button>
+      <button id="run-diagnostics" disabled>Collect snapshot</button>
       <button id="export-diagnostics" disabled>Export Diagnostic Report</button>
     </div>
     <a id="diagnostic-download" download="discord-wiper-diagnostics.json" hidden></a>
@@ -39,7 +39,6 @@
     <label><input id="messages" type="checkbox" checked> Delete my messages</label>
     <label><input id="reactions" type="checkbox" checked> Remove my standalone reactions</label>
     <small>Dates include both days in your local time zone. Reactions use the original date of their message.</small>
-    <label><input id="record-execution" type="checkbox"> Record Execution Diagnostics</label>
     <button id="scan" disabled>Open review in Discord</button>
   </fieldset>
   </div>

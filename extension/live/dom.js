@@ -106,11 +106,36 @@
   function writableComposers(main) {
     return visible(main, composerSelector).filter(el => !el.closest(rows) && enabled(el));
   }
-  function dmProfileControls(main, list) {
-    const toolbars = visible(main.parentElement, 'header,[role="toolbar"],section[aria-label="Channel header"],div[class^="toolbar_"]');
-    return toolbars.filter(bar => !list.contains(bar) && !bar.closest('aside,nav,' + surfaces + ',' + nested) &&
-      (!bar.closest('main,[role="main"]') || main.contains(bar))).flatMap(bar =>
-      visible(bar, '[role="button"][aria-label],button[aria-label]').filter(el => /^(Show|Hide) User Profile$/i.test(label(el))));
+  const toolbarSelector = '[role="toolbar"],div:is([class^="toolbar_"],[class*=" toolbar_"])';
+  const headerSelector = 'header,section[aria-label="Channel header" i],' + toolbarSelector;
+  const outsideHeader = 'aside,nav,[role="navigation"],[role="complementary"],' + surfaces + ',' + nested + ',' + rows;
+  function headerRegions(main, list) {
+    return visible(main.parentElement, headerSelector).filter(bar =>
+      !list.contains(bar) && !bar.closest(outsideHeader) &&
+      (bar.closest('main,[role="main"]') === main || bar.closest('header,section[aria-label="Channel header" i]')?.parentElement === main.parentElement));
+  }
+  function profileToggle(button) {
+    if (button.closest(outsideHeader) || button.closest('[aria-hidden="true"],[inert]')) return false;
+    const toggle = /^(?:Show|Hide) User Profile$/i;
+    const name = button.getAttribute('aria-label');
+    if (!button.hasAttribute('aria-labelledby') && name !== null) return toggle.test(name.trim());
+    // Text on a header button can also be a participant's name. Require a
+    // toolbar toggle with the corresponding expanded state for text-derived names.
+    if (!button.closest(toolbarSelector)) return false;
+    let source = button;
+    if (button.hasAttribute('aria-labelledby')) {
+      const id = button.getAttribute('aria-labelledby').trim();
+      if (!id || /\s/.test(id)) return false;
+      source = document.getElementById(id);
+      if (!source || !button.contains(source) || !shown(source) || !uniqueId(source)) return false;
+    }
+    const text = source.innerText?.trim();
+    if (!toggle.test(text) || (name !== null && name.trim().toLowerCase() !== text.toLowerCase())) return false;
+    return button.getAttribute('aria-expanded') === (/^Hide/i.test(text) ? 'true' : 'false');
+  }
+  function dmProfileControls(regions) {
+    return [...new Set(regions.flatMap(bar =>
+      visible(bar,'button,[role="button"]').filter(profileToggle)))];
   }
   function channelIconNames(nav) {
     const icons = visible(nav, 'svg').filter(svg => !svg.closest('button,[role="button"]'));
@@ -139,7 +164,23 @@
     if (guild === '@me') {
       peer = identity(visible(nav, 'img,a[href^="/users/"]'));
       if (!peer || peer === operator) reject('The selected DM sidebar entry has no distinct peer account ID. Open a one-on-one DM with its sidebar visible.');
-      if (!dmProfileControls(main, list).length) reject('The DM header has no recognizable one-on-one profile control. Close other panes and scan again.');
+      const regions = headerRegions(main,list);
+      const headerAccount = identity(regions.flatMap(region => visible(region,'img,a[href^="/users/"]')));
+      if (headerAccount && headerAccount !== peer) reject('The DM header and selected sidebar peer disagree. Scan stopped.');
+      const groupLabel = /\bgroup (?:dm|direct message)s?\b/i;
+      const groupEvidence = [nav,...regions].some(region => {
+        const markers = visible(region,'[aria-label],h1,h2,[role="heading"]').filter(el =>
+          !el.closest('button,[role="button"]'));
+        return (region === nav && groupLabel.test(nav.innerText)) ||
+          [region,...markers].some(el => groupLabel.test(el.getAttribute('aria-label') || '')) ||
+          markers.some(el => el.matches('h1,h2,[role="heading"]') && groupLabel.test(el.innerText)) ||
+          channelIconNames(region).some(name => groupLabel.test(name));
+      });
+      if (groupEvidence) reject('Group DM evidence is visible. Only one-on-one DMs are supported.');
+      const headers = regions.filter(region => region.matches('header,section[aria-label="Channel header" i]'));
+      const candidates = headers.length ? headers : regions;
+      const primary = single(candidates.filter(el => !candidates.some(parent => parent !== el && parent.contains(el))));
+      if (!primary || !single(dmProfileControls([primary]))) reject('Cannot verify a one-on-one DM. The selected peer needs one identifiable user-profile toggle in the conversation header.');
     } else {
       const names = channelIconNames(nav);
       if (!names.length || !names.every(name => /^(?:Text|Text Channel|Text icon|Text Channel icon)$/i.test(name))) {
@@ -375,7 +416,7 @@
     scope, sameScope, rowInfo, reactions, inspectMore, clickability, uniqueId, menuEvidence, boundToRow, surfaceControls, feedback,
     EvidenceError, account, currentAccount, accountPanels, profileControls, activeRoute, selectedLinks, writableComposers,
     accountSources, rowSelectors,
-    dmProfileControls, channelIconNames, reactionControls, reactionGroups, reactionIdentity, controls,
+    headerSelector, headerRegions, dmProfileControls, channelIconNames, reactionControls, reactionGroups, reactionIdentity, controls,
     rowId, nested, historySelector, panelSelector, stripSelector, profileSelector, settingsSelector, wrapperSelector,
     composerSelector, reactionSelector, messageWrapper, addReaction});
 })();

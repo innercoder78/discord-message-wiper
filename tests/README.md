@@ -19,7 +19,7 @@ The full suite now runs the shipped DOM adapter and action controller on interce
 
 The in-page tests drive the packaged scripts in a separate Chromium execution world with real keyboard and pointer input on the review controls. The fixtures distinguish event-driven toolbar reveal, focus-within and native CSS hover. A CSS-only toolbar stays hidden with the pointer away from the row. The executor then times out with zero clicks. DM and server cases cover the single-target gate, automatic inclusion after a confirmed trial, rejected menu bindings, unknown outcomes, duplicate launch, synthetic confirmation and panel removal.
 
-For the installed check, set `CHROMIUM` to a Chrome for Testing executable that permits unpacked extensions and run `python -X utf8 tests/installed.py` from an interactive desktop. Use Playwright 1.62 or later. The runner opens a headed, disposable browser profile and connects without Playwright’s default focus emulation. It checks that trusted toolbar input moves focus from the fixture to the popup, that Scan closes the popup, and that the fixture regains focus before any in-page input. The installed checks cover both conversation types, date and Everything scans, cancellation, reconciliation and sanitized Debug Mode export. All Discord URLs serve intercepted fixture bytes.
+For the installed check, set `CHROMIUM` to a Chrome for Testing executable that permits unpacked extensions and run `python -X utf8 tests/installed.py` from an interactive desktop. Use Playwright 1.62 or later. The runner opens a headed, disposable browser profile and connects without Playwright’s default focus emulation. It checks that trusted toolbar input moves focus from the fixture to the popup, that Scan closes the popup, and that the fixture regains focus before any in-page input. The installed checks cover both conversation types, date and Everything scans, cancellation, reconciliation and unified diagnostic export after panel closure. All Discord URLs serve intercepted fixture bytes.
 
 ## Fixture contract
 
@@ -62,6 +62,16 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 - Moderator cases exercise exact names and date bounds, distinct author counts, single and multiple selections, unresolved authors, operator-specific permission and both typed confirmations. The race cases change mode, permission, author selection or author identity during review, item delay, hover, menu, dialog and outcome observation. The paused reaction cases revoke permission before and after dispatch.
 
 ## Recorded validation
+
+### Test 9, diagnostics and aggregate review
+
+The popup fixture drives the packaged form, panel, controller and download with invented DOM and a local substitute for Chrome tab and script injection. It exports a failed scan after panel closure, a confirmed fixture reaction removal and a read-only refresh. The retained chronology and the redacted header graph are checked in the downloaded JSON. The panel fixtures cover blocked multi-target trials, fresh acknowledgments after rescan and complete inclusion after a confirmed test.
+
+On Debian 13.7 with headless Chromium 156.0.8078.79, Playwright 1.62.0, Python 3.12.14 and Node 24.22.3, `python -X utf8 tests/run.py` passed **801 checks with zero failures**, including 171 live-adapter fixture checks, six panel checks and 11 diagnostics checks. All 16 JavaScript files and seven Python files passed syntax checks. The manifest parsed, the package passed the 16-file allowlist and byte comparisons against the extension tree and root license, and `git diff --check origin/main` passed.
+
+An intermediate panel fixture served its emoji without a UTF-8 charset, causing the reaction-identity check to reject the intended multi-target trial. Serving the fixture as UTF-8 exercised the blocked Start state with both targets eligible. The final popup fixture uses intercepted package resources and checks the downloaded file directly.
+
+The separate headed run of `tests/installed.py` with system Chromium stopped before extension installation. Chromium rejected its SUID sandbox helper at startup. Native toolbar focus transfer, other browsers, assistive technology, signed-in Discord and live deletion were untested in this run.
 
 ### Test 8 keyboard and toolbar fixture
 

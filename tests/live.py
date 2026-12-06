@@ -281,7 +281,7 @@ def live_checks(browser):
             window.sent = []; window.gestures = []; window.receiver = null;
             document.addEventListener('click', e => gestures.push(e.target.getAttribute('aria-label') || e.target.textContent));
         }""")
-        for name in ("filters", "dom", "trace", "session"):
+        for name in ("filters", "dom", "diagnostics", "trace", "session"):
             page.add_script_tag(content=(ROOT / "extension/live" / (name + ".js")).read_text(encoding="utf-8"))
         reconnect()
 
@@ -297,8 +297,15 @@ def live_checks(browser):
         page.evaluate("filter => receiver({cmd:'scan',filter})", {**f, **changes})
         return page.evaluate("sent.at(-1)")
 
+    def scan_day(mid, **changes):
+        # A disposable fixture day isolates one eligible target without skipping any reviewed work.
+        page.locator("#chat-messages-" + CHANNEL + "-" + mid + " time").evaluate(
+            "el => el.dateTime = '2026-11-12T12:00:00Z'")
+        return scan(everything=False, fromDate="2026-11-12", toDate="2026-11-12",
+                    **{"from":1794441600000, "to":1794527999999}, **changes)
+
     def start(keys, **changes):
-        msg = dict(cmd="start", revision=page.evaluate("sent.at(-1).revision"), typed="DELETE", trial=True, ack=True, keys=keys)
+        msg = dict(cmd="start", revision=page.evaluate("sent.at(-1).revision"), typed="DELETE", ack=True, keys=keys)
         page.evaluate("msg => receiver(msg)", {**msg, **changes})
 
     def reconcile(action, **changes):
@@ -391,7 +398,7 @@ def live_checks(browser):
 
     for source, key in ((OWN, continuation), (OTHER, grouped_reaction)):
         grouped(source, middle=True)
-        scan()
+        scan_day(continuation, messages=source == OWN, reactions=source != OWN)
         start([key])
         page.clock.run_for(1010)
         target.evaluate("row => row.previousElementSibling.firstElementChild.classList.add('groupStart_test')")
@@ -415,6 +422,7 @@ def live_checks(browser):
         b.append(b.closest('[role=group]').querySelector('img').cloneNode(true));
     }""")
     check("Add Reaction cannot impersonate a pressed chip", scan()["targets"][-1]["key"] == grouped_reaction)
+    scan_day(continuation, messages=False)
     start([grouped_reaction])
     page.clock.run_for(1010)
     page.locator("h3").last.evaluate("h => h.replaceWith(h.cloneNode(true))")
@@ -422,7 +430,7 @@ def live_checks(browser):
     check("replacement of the referenced header before dispatch stops without a click",
           page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
     grouped(OTHER)
-    scan()
+    scan_day(continuation, messages=False)
     start([grouped_reaction])
     page.clock.run_for(1010)
     wrapper.evaluate("(w, ids) => w.setAttribute('aria-labelledby',w.getAttribute('aria-labelledby').replace(ids[0],ids[1]))", [OTHER, OWN])
@@ -495,7 +503,7 @@ def live_checks(browser):
     check("blank deletion filter is rejected", scan(displayName=" ")["state"] == "ended")
     check("reaction-only scan is independent of author name", len(scan(displayName="", messages=False)["targets"]) == 2)
     scene()
-    scan()
+    scan(reactions=False)
     start([OWN])
     page.locator("li h3 a").first.evaluate("e=>e.textContent='Changed'")
     page.clock.run_for(1600)
@@ -512,10 +520,12 @@ def live_checks(browser):
     super_key = OTHER + "/👍/super"
     check("same emoji has distinct normal and super targets",
           [(t["key"],t["variant"]) for t in plan["targets"] if t["kind"]=="reaction"] == [(reaction,"normal"),(super_key,"super")])
+    chip.first.evaluate("e => e.setAttribute('aria-pressed','false')")
+    scan_day(OTHER, messages=False)
     start([super_key])
     page.clock.run_for(4000)
     check("only reviewed super chip changed and only its variant is proven",
-          chip.first.get_attribute("aria-pressed") == "true" and page.evaluate("sent.at(-1).proven") == ["reaction/super"])
+          chip.first.get_attribute("aria-pressed") == "false" and page.evaluate("sent.at(-1).proven") == ["reaction/super"])
     scene()
     chip.evaluate("e=>e.after(e.cloneNode(true))")
     check("duplicate exact emoji and variant blocks review", scan()["state"] == "ended")
@@ -524,7 +534,7 @@ def live_checks(browser):
         chip.evaluate("(e,label)=>e.setAttribute('aria-label',label)",label)
         check("ambiguous reaction label rejected " + label, scan()["state"] == "ended")
     scene()
-    scan()
+    scan_day(OTHER, messages=False)
     start([reaction])
     chip.evaluate("e=>e.setAttribute('aria-label','👍, super reaction')")
     page.clock.run_for(1600)
@@ -533,7 +543,7 @@ def live_checks(browser):
     chip.evaluate("""e=>e.onclick=()=>{
         e.setAttribute('aria-pressed','false'); e.setAttribute('aria-label','👍, super reaction')
     }""")
-    scan()
+    scan_day(OTHER, messages=False)
     start([reaction])
     page.clock.run_for(4000)
     check("variant change after dispatch is unknown", page.evaluate("sent.at(-1).results[0].outcome==='Unknown'"))
@@ -565,44 +575,50 @@ def live_checks(browser):
     start([OWN,reaction])
     check("unproven actions cannot start a batch", page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
     scan()
+    start([OWN], trial=True)
+    check("forged partial trial cannot omit an eligible target", page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
+    first_revision = scan(reactions=False)["revision"]
+    scan(reactions=False)
+    start([OWN], revision=first_revision)
+    check("stale consent cannot start a new review", page.evaluate("sent.at(-1).state==='review' && !gestures.length"))
+    scan(reactions=False)
     start([OWN],typed="delete")
     check("wrong typed confirmation cannot dispatch", page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
-    scan()
+    scan(reactions=False)
     start([OWN])
-    diagnostic = (ROOT / "extension/live/diagnostics.js").read_text(encoding="utf-8")
     check("diagnostics reject a running action without producing a report or sending a gesture",
-          page.evaluate(diagnostic) == {"status": "busy"} and page.evaluate("!gestures.length"))
+          page.evaluate("discordWiperDiagnostics.snapshot()") == {"status": "busy"} and page.evaluate("!gestures.length"))
     page.evaluate("receiver({cmd:'pause'})")
     check("diagnostics reject a paused action and preserve the queue",
-          page.evaluate(diagnostic) == {"status": "busy"} and page.evaluate("sent.at(-1).state === 'paused' && !gestures.length"))
+          page.evaluate("discordWiperDiagnostics.snapshot()") == {"status": "busy"} and page.evaluate("sent.at(-1).state === 'paused' && !gestures.length"))
     page.clock.run_for(1400)
     page.evaluate("receiver({cmd:'skip'})")
     check("paused skip settles exactly one target", page.evaluate("sent.at(-1).results[0].outcome==='Skipped' && !gestures.length"))
-    scan()
+    scan(reactions=False)
     start([OWN])
     page.evaluate("receiver({cmd:'pause'})")
     page.locator("li").first.evaluate("e=>e.replaceWith(e.cloneNode(true))")
     page.evaluate("receiver({cmd:'resume'})")
     page.clock.run_for(1800)
     check("replaced row stops resumed work", page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
-    scan()
+    scan(reactions=False)
     start([OWN])
     page.evaluate("receiver({cmd:'stop'})")
     page.clock.run_for(1500)
     check("stop cancels pending action", page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
-    scan()
+    scan(reactions=False)
     start([OWN])
     page.evaluate("history.pushState(null,'','/channels/@me')")
     page.clock.run_for(1500)
     check("navigation expires consent", page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
     scene()
-    scan()
+    scan(reactions=False)
     start([OWN])
     page.locator("[contenteditable]").evaluate("e=>e.contentEditable='false'")
     page.clock.run_for(1500)
     check("loss of access stops before dispatch", page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
     scene()
-    scan()
+    scan(reactions=False)
     start([OWN])
     page.evaluate("disconnect()")
     page.clock.run_for(1800)
@@ -612,13 +628,13 @@ def live_checks(browser):
     for action, expected in (("this.setAttribute('aria-pressed','false')","Confirmed"),("this.remove()","Unknown")):
         scene()
         page.locator("[aria-pressed]").last.evaluate("(el,code)=>el.setAttribute('onclick',code)",action)
-        scan()
+        scan_day(OTHER, messages=False)
         start([reaction])
         page.clock.run_for(5400)
         check("reaction result " + expected, page.evaluate("sent.at(-1).results[0].outcome") == expected and page.evaluate("gestures.length") == 1)
 
     scene()
-    scan()
+    scan_day(OTHER, messages=False)
     start([reaction])
     page.clock.run_for(5200)
     unknown = page.evaluate("sent.at(-1).unresolved[0]")
@@ -640,6 +656,7 @@ def live_checks(browser):
     check("reconciliation requires a fresh review and causes no Discord click",
           page.evaluate("sent.at(-1).state==='ended' && gestures.length===1 && !sent.at(-1).unresolved.length"))
     check("reconciled target can enter a new review", [t["key"] for t in scan()["targets"]] == [OWN, reaction])
+    scan_day(OTHER, messages=False)
     start([reaction])
     page.clock.run_for(5200)
     second = page.evaluate("sent.at(-1).unresolved[0]")
@@ -648,7 +665,7 @@ def live_checks(browser):
           second["attempt"] != unknown["attempt"] and scan()["unresolved"] == [second])
 
     scene()
-    scan()
+    scan_day(OTHER, messages=False)
     start([reaction])
     page.clock.run_for(1250)
     page.evaluate("receiver({cmd:'stop'})")
@@ -656,7 +673,6 @@ def live_checks(browser):
           page.evaluate("gestures.length===1 && sent.at(-1).results[0].outcome==='Unknown'") and
           bool(scan()["unresolved"]))
 
-    diagnostics = (ROOT / "extension/live/diagnostics.js").read_text(encoding="utf-8")
     for dm in (True, False):
         for reveal, mode in (("focus-within", "receipt"), ("mouseover", "receipt"), ("mouseover", "unlinked"),
                              ("mouseover", "wrong row"), ("mouseover", "wrong dialog"), ("mouseover", "row vanished"),
@@ -668,7 +684,7 @@ def live_checks(browser):
                 for (const type of ['mouseover','contextmenu']) document.addEventListener(type,e=>requests.push(type));
                 if (mid) document.querySelectorAll('li')[1].setAttribute('aria-controls','actions-'+mid);
             }""", OWN if mode == "competing owner" else None)
-            scan(recordExecution=True)
+            scan(reactions=False, recordDiagnostics=True)
             start([OWN])
             page.clock.run_for(7000)
             last = page.evaluate("sent.at(-1)")
@@ -685,7 +701,7 @@ def live_checks(browser):
                 assert clicks == ([] if reveal == "hover" else ["More"])
             check(f"{'DM' if dm else 'server'} {reveal} / {mode}: automatic action is row-bound",
                   last["results"] == [{"key": OWN, "outcome": outcome}])
-            events = page.evaluate(diagnostics)["report"]["executionDiagnostics"]["events"]
+            events = page.evaluate("discordWiperDiagnostics.latest()")["executionDiagnostics"]["events"]
             assert events[0]["type"] == "scan" and events[-1]["type"] == "ended"
             assert [e["ms"] for e in events] == sorted(e["ms"] for e in events)
             assert any(e["type"] == "More candidates" and e["counts"]["hidden"] for e in events)
@@ -697,30 +713,30 @@ def live_checks(browser):
         wire_delete(page, "receipt")
         page.evaluate("""window.actions=[]; for (const type of ['focusin','mouseover','click','contextmenu'])
             document.addEventListener(type,e=>actions.push([type,e.target.tagName]))""")
-        scan(recordExecution=record)
+        scan(reactions=False, recordDiagnostics=record)
         start([OWN])
         page.clock.run_for(7000)
         outcome = page.evaluate("sent.at(-1).results")
         if not record:
             baseline = (page.evaluate("actions"), outcome)
-            assert page.evaluate("discordWiperExecutionReport() == null")
+            assert page.evaluate("discordWiperDiagnostics.latest() == null")
         else:
             check("recording preserves gestures and decisions", (page.evaluate("actions"), outcome) == baseline)
     scene()
-    scan(recordExecution=True)
+    scan(reactions=False, recordDiagnostics=True)
     start([OWN])
     page.evaluate("window.dispatchEvent(new Event('blur'))")
     page.clock.run_for(7000)
     check("focus loss cancels pending work and retains its reason",
-          page.evaluate("!gestures.length && discordWiperExecutionReport().events.at(-1).reason.includes('lost focus')"))
+          page.evaluate("!gestures.length && discordWiperDiagnostics.latest().executionDiagnostics.events.at(-1).reason.includes('lost focus')"))
     scene()
     page.evaluate("""() => { window.domGetRects = Element.prototype.getClientRects;
         Element.prototype.getClientRects = () => {throw new Error('PrivateDiagnosticException')}; }""")
-    failed_scan = scan(recordExecution=True)
+    failed_scan = scan(recordDiagnostics=True)
     page.evaluate("() => { Element.prototype.getClientRects = window.domGetRects }")
     check("failed scan retains a sanitized exportable terminal trace",
           failed_scan["state"] == "ended" and page.evaluate("""() => {
-              const r = discordWiperExecutionReport();
+              const r = discordWiperDiagnostics.latest().executionDiagnostics;
               return r.events[0].type === 'scan' && r.events.at(-1).type === 'ended'
                 && r.events.at(-1).reason === 'An execution check failed.'
                 && !JSON.stringify(r).includes('PrivateDiagnosticException');
@@ -744,14 +760,14 @@ def live_checks(browser):
             "hidden ancestor": "el.parentNode.setAttribute('aria-hidden','true')",
         }[case]
         more.evaluate("el => {" + mutation + "}")
-        scan()
+        scan(reactions=False, recordDiagnostics=True)
         start([OWN])
         page.clock.run_for(17000)
-        trace = page.evaluate(diagnostics)["report"]["lastExecutionFailure"]
+        trace = page.evaluate("discordWiperDiagnostics.latest()").get("lastExecutionFailure")
         check(f"{case} More fails closed", page.evaluate("!gestures.length") and trace["outcome"] == "Failed")
     grouped(middle=True)
     wire_delete(page, "receipt", continuation)
-    scan()
+    scan_day(continuation, reactions=False)
     start([continuation])
     page.clock.run_for(1200)
     check("grouped message opens its own menu", page.evaluate("gestures.length===1 && !!document.querySelector('[role=menu]')"))
@@ -768,13 +784,13 @@ def live_checks(browser):
                                   ("row vanished",3,"Unknown"),("receipt",3,"Confirmed")):
         scene()
         wire_delete(page, case)
-        scan()
+        scan(reactions=False, recordDiagnostics=True)
         start([OWN])
         page.clock.run_for(6500)
         last = page.evaluate("sent.at(-1)")
         check(case, last["state"] == "ended" and page.evaluate("gestures.length") == clicks and
               (last["results"][0]["outcome"] if last["results"] else None) == outcome)
-        trace = page.evaluate(diagnostics)["report"]["lastExecutionFailure"]
+        trace = page.evaluate("discordWiperDiagnostics.latest()").get("lastExecutionFailure")
         if case == "unrelated menu":
             check("retained menu conflict identifies the failing relationship", trace["menu"]["controlsLink"] == "conflict")
         if case == "wrong dialog":
@@ -793,11 +809,11 @@ def live_checks(browser):
     ):
         scene()
         wire_delete(page, case)
-        scan(recordExecution=True)
+        scan(reactions=False, recordDiagnostics=True)
         start([OWN])
         page.clock.run_for(7000)
         page.evaluate("disconnect()")
-        report = page.evaluate(diagnostics)["report"]["executionDiagnostics"]
+        report = page.evaluate("discordWiperDiagnostics.latest()")["executionDiagnostics"]
         serialized = str(report)
         samples = [sample for event in report["events"]
                    if event["type"] == "action surfaces" and event["phase"] == phase
@@ -828,7 +844,7 @@ def live_checks(browser):
               page.evaluate("sent.at(-1).results[0].outcome") == outcome)
     scene()
     wire_delete(page, "receipt")
-    scan()
+    scan(reactions=False)
     start([OWN])
     page.clock.run_for(1325)
     page.evaluate("disconnect()")

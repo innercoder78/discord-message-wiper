@@ -1,6 +1,7 @@
 """Check the diagnostic snapshot on intercepted, local Discord Web markup."""
 import json
 
+from panel import Panel
 from live import ACCOUNT, PEER, CHANNEL, GUILD, OWN, OTHER, ROOT, account_strip_markup, grouped_markup, masked_account_markup, scene_markup
 
 
@@ -35,6 +36,7 @@ def diagnostic_checks(browser):
             page.goto("https://discord.com" + path + path_suffix)
             page.set_content(html)
             page.add_script_tag(content=(ROOT / "extension/live/dom.js").read_text(encoding="utf-8"))
+            page.add_script_tag(content=DIAGNOSTICS)
             page.evaluate("""() => {
                 window.discordActions = [];
                 for (const event of ['click','mousedown','mouseover','keydown','focusin','scroll','submit','input']) {
@@ -50,7 +52,7 @@ def diagnostic_checks(browser):
             page.evaluate("diagnosticMutations = 0")
             before = page.evaluate("() => [location.href, document.documentElement.outerHTML, document.activeElement.tagName]")
             requested = len(context_requests)
-            result = page.evaluate(DIAGNOSTICS)
+            result = page.evaluate("discordWiperDiagnostics.snapshot()")
             after = page.evaluate("() => [location.href, document.documentElement.outerHTML, document.activeElement.tagName]")
             assert before == after
             assert page.evaluate("() => diagnosticMutations === 0 && discordActions.length === 0")
@@ -64,7 +66,7 @@ def diagnostic_checks(browser):
         def record(label):
             nonlocal checked
             checked += 1
-            print("PASS  debug diagnostics · " + label)
+            print("PASS  diagnostics · " + label)
 
         scene()
         good = run()
@@ -188,6 +190,39 @@ def diagnostic_checks(browser):
         record("account failure still returns navigation, exclusions, malformed reactions, relationships and redacted evidence")
 
         scene(dm=True)
+        page.locator("header").evaluate("""el => el.outerHTML = '<section aria-label="Channel header">' +
+          '<div class="toolbar_fixture"><button aria-label="PrivateDisplayName">PrivateConversation</button></div></section>'""")
+        report = run()
+        conversation = report["conversation"]
+        assert conversation["matchedHeaderRegions"]["count"] == 2
+        assert conversation["headerControls"]["count"] == 1 and conversation["matchedDmProfileControls"]["count"] == 0
+        assert conversation["check"]["result"] == "failed"
+        assert all(item["controls"]["count"] == 1 for item in conversation["headerEvidence"])
+        record("Test 9 section and nested toolbar expose private controls structurally while ambiguous DM stays blocked")
+        page.locator("section button").evaluate("el => el.setAttribute('aria-label','Show User Profile')")
+        assert run()["conversation"]["check"]["result"] == "matched"
+        page.locator("section button").evaluate("""el => {
+            el.removeAttribute('aria-label');
+            el.innerHTML = '<span id="label">Hide User Profile</span>';
+            el.setAttribute('aria-labelledby','label');
+            el.setAttribute('aria-expanded','true');
+        }""")
+        assert run()["conversation"]["check"]["result"] == "matched"
+        page.locator("section button span").evaluate("el => el.after(el.cloneNode(true))")
+        assert run()["conversation"]["check"]["result"] == "failed"
+        page.locator("section button span").last.evaluate("el => el.remove()")
+        page.locator("nav a").evaluate("el=>el.setAttribute('aria-label','Group DM')")
+        assert "Group DM" in run()["conversation"]["check"]["reason"]
+        page.locator("nav a").evaluate("el=>el.removeAttribute('aria-label')")
+        page.locator("section").evaluate("(el,id)=>el.insertAdjacentHTML('beforeend','<a href=/users/'+id+'>PrivateDisplayName</a>')", ACCOUNT)
+        assert "disagree" in run()["conversation"]["check"]["reason"]
+        page.locator("section a").evaluate("el=>el.remove()")
+        page.locator("section").evaluate("el=>el.after(document.createElement('header'))")
+        page.locator("main header").evaluate("el=>el.textContent='PrivateConversation'")
+        assert run()["conversation"]["check"]["result"] == "failed"
+        record("nested toolbar counts one profile toggle and explicit group evidence blocks it")
+
+        scene(dm=True)
         page.locator("aside").evaluate("el => el.remove()")
         page.locator("main ol").evaluate("""list => {
             const row = list.querySelector('li');
@@ -209,6 +244,16 @@ def diagnostic_checks(browser):
         assert report["messages"]["candidates"] == 31
         record("missing panel, DM profile control, duplicate rows and report sampling limit")
 
+        scene(dm=True)
+        page.locator("header button").evaluate("""button => {
+            let parent = button.parentElement;
+            for (let i=0;i<600;i++) parent = parent.appendChild(document.createElement('div'));
+            parent.append(button);
+        }""")
+        bounded = run()
+        assert len(bounded["nodes"]) == bounded["limits"]["nodes"] and bounded["omittedNodeVisits"] > 0
+        record("deep sampled ancestry stops at the graph limit and reports omitted visits")
+
         scene()
         page.locator("nav svg").evaluate("el => el.setAttribute('aria-label','Voice Channel')")
         page.evaluate("(id) => history.replaceState(null, '', location.pathname + '/' + id)", OWN)
@@ -227,4 +272,93 @@ def diagnostic_checks(browser):
         assert report["conversation"]["selectedLinks"]["count"] == 0
         assert report["messages"]["excludedInSample"] == {"Row identity or history": 2}
         record("channels home reports missing route evidence while retaining structural samples")
+
+        # Exercise the packaged popup and real local download without requiring extension
+        # installation. Only the Chrome tab/scripting transport and popup close are stubbed.
+        scene(dm=True)
+        page.locator("header button").evaluate("el => el.removeAttribute('aria-label')")
+        popup_dir = ROOT / "extension/popup"
+        fixture_url = "https://discord.com/popup/popup.html"
+        for resource in ("popup.html","popup.css","popup.js"):
+            ctx.route("https://discord.com/popup/" + resource, lambda r: r.fulfill(
+                path=popup_dir / r.request.url.rsplit("/",1)[1]))
+        ctx.route("https://discord.com/live/filters.js", lambda r: r.fulfill(path=ROOT / "extension/live/filters.js"))
+        with page.expect_popup() as opened:
+            page.evaluate("void window.open('about:blank')")
+        popup = opened.value
+        popup_js = (popup_dir / "popup.js").read_text()
+        sources = {p.name:p.read_text() for p in (ROOT / "extension/live").glob("*.js")}
+
+        def open_popup():
+            popup.bring_to_front()
+            popup.goto(fixture_url)
+            popup.evaluate("""sources => {
+                const target = globalThis.opener;
+                const chrome = {
+                    tabs:{query:async () => [{id:1, url:target.location.href}]},
+                    scripting:{executeScript:async ({files,func,args}) => {
+                        for (const path of files || []) target.eval(sources[path.split('/').pop()]);
+                        const result = func && target.eval('(' + func.toString() + ')')(...(args || []));
+                        return [{documentId:'fixture-document',result}];
+                    }},
+                    runtime:{getManifest:() => ({version:'fixture'})}
+                };
+                const location = {protocol:'chrome-extension:'};
+                const window = {close:() => document.body.dataset.closed='true'};
+            """ + popup_js + "}", sources)
+            assert popup.get_by_label("Record Diagnostics", exact=True).count() == 1
+            assert popup.get_by_role("checkbox").count() == 4
+            assert not popup.get_by_label("Record Diagnostics").is_checked()
+
+        def download():
+            with popup.expect_download() as pending:
+                popup.get_by_role("button", name="Export Diagnostic Report").click()
+            file = pending.value
+            assert file.suggested_filename == "discord-wiper-diagnostics.json"
+            data = file.path().read_text()
+            assert not any(secret in data for secret in SECRETS + ("Same name", "https://"))
+            return json.loads(data)
+
+        ui = Panel(page)
+        for recording in (False, True):
+            open_popup()
+            popup.get_by_label("Everything currently loaded").check()
+            popup.get_by_label("Exact Display Name for message deletion").fill("Same name")
+            if recording:
+                popup.get_by_label("Record Diagnostics").check()
+            popup.get_by_role("button", name="Open review in Discord").click()
+            popup.locator("body[data-closed=true]").wait_for(timeout=5000)
+            page.bring_to_front()
+            ui.wait("Cannot verify a one-on-one DM")
+            ui.click("Close review")
+            assert page.evaluate("!!discordWiperDiagnostics.latest()") == recording
+        open_popup()
+        popup.get_by_label("Record Diagnostics").check()
+        failed = download()
+        assert failed["inspection"] == "complete" and failed["conversation"]["check"]["result"] == "failed"
+        assert failed["executionDiagnostics"]["events"][-1]["type"] == "ended"
+        record("popup records a failed scan only when enabled and exports it after closing the review")
+
+        page.locator("header button").evaluate("el=>el.setAttribute('aria-label','Show User Profile')")
+        page.locator("[aria-pressed]").first.evaluate("el=>el.setAttribute('aria-pressed','false')")
+        page.locator("[aria-pressed]").last.evaluate("el=>el.onclick=()=>el.setAttribute('aria-pressed','false')")
+        popup.get_by_label("Everything currently loaded").check()
+        popup.get_by_label("Delete my messages").uncheck()
+        popup.get_by_role("button", name="Open review in Discord").click()
+        page.bring_to_front()
+        ui.wait("1 standalone reaction")
+        ui.confirm()
+        ui.wait("Confirmed reaction removals: 1")
+        ui.click("Close review")
+        open_popup()
+        popup.get_by_label("Record Diagnostics").check()
+        completed = download()
+        assert completed["conversation"]["check"]["result"] == "matched"
+        assert any(e.get("outcome") == "Confirmed" for e in completed["executionDiagnostics"]["events"])
+        popup.get_by_role("button", name="Collect snapshot").click()
+        refreshed = download()
+        assert refreshed["currentSnapshot"]["conversation"]["check"]["result"] == "matched"
+        assert refreshed["executionDiagnostics"] == completed["executionDiagnostics"]
+        assert page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics.events.length") == len(completed["executionDiagnostics"]["events"])
+        record("a read-only refresh exports current structure alongside the complete recorded scan and execution")
     return checked

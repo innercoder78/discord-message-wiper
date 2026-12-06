@@ -59,12 +59,10 @@ def audit(package):
                            r"\.(?:opener|parent)\s*\.|createElement\(['\"](?:script|iframe|a|img)['\"]")
     for script in scripts:
         source = script.read_text()
-        if script.name == "panel.js":
-            # One detached local download anchor. Audit its destination and filename.
+        if script.name == "popup.js":
             assert source.count("link.href =") == 1 and "link.href = url;" in source
-            assert "const url = URL.createObjectURL(new Blob([JSON.stringify(report,null,2)]" in source
-            assert "link.download = 'discord-wiper-execution.json';" in source
-            source = source.replace("const link = document.createElement('a');", "", 1)
+            assert "URL.createObjectURL(file)" in source and "JSON.stringify(report,null,2)" in source
+            assert 'download="discord-wiper-diagnostics.json"' in (package / "popup/popup.html").read_text()
         assert not forbidden.search(source), script.name
     diagnostic = (package / "live/diagnostics.js").read_text()
     trace = (package / "live/trace.js").read_text()
