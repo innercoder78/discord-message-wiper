@@ -191,7 +191,7 @@
             log('reaction eligible', () => ({row:trace.ref(row), chip:trace.ref(chip.control), variant:chip.variant}));
             plan.push({...host, kind:'reaction', key:host.id + '/' + chip.emoji + '/' + chip.variant, rowId:row.id,
               capability:'reaction/' + chip.variant, emoji:chip.emoji, variant:chip.variant,
-              control:chip.control, group:chip.group, strip:chip.strip, accessories:chip.accessories});
+              countedLabel:chip.countedLabel, control:chip.control, group:chip.group, strip:chip.strip, accessories:chip.accessories});
           }
         }
       }
@@ -213,7 +213,7 @@
     }
     function chipFor(t,host) {
       const chip = d.single(d.reactions(host).verified.filter(c => c.emoji === t.emoji && c.variant === t.variant));
-      if (!chip?.enabled || chip.control !== t.control || chip.group !== t.group ||
+      if (!chip?.enabled || chip.countedLabel !== t.countedLabel || chip.control !== t.control || chip.group !== t.group ||
           chip.strip !== t.strip || chip.accessories !== t.accessories) {
         d.reject('Reviewed reaction control changed or disappeared.');
       }
