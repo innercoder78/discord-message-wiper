@@ -1,8 +1,34 @@
 """Run the shipped live adapter on intercepted, local markup. No Discord session is used."""
+from base64 import b64decode
 from pathlib import Path
+from secrets import randbelow
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 ACCOUNT, PEER, GUILD, CHANNEL, OWN, OTHER = [str(100000000000000 + i) for i in range(6)]
+
+
+# Locally generated two-pixel images. GIF and WebP contain two frames.
+CUSTOM_ARTWORK = {
+    "png": (
+        "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR42mNkYPjPwMAAAAQKAQF3emGmAAAAAElFTkSuQmCC"
+    ),
+    "jpeg": (
+        "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcp"
+        "LDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIy"
+        "MjIyMjIyMjIyMjIyMjL/wAARCAABAAIDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAA"
+        "AAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABQf/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCOALiMf//Z"
+    ),
+    "gif": (
+        "R0lGODlhAgABAIEAAAAA/wAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAFAAAACwAAAAAAgABAAAIBQABAAgIACH5"
+        "BAEUAAEALAAAAAACAAEAgQCAAAAAAAAAAAAAAAgFAAEACAgAOw=="
+    ),
+    "webp": (
+        "UklGRsIAAABXRUJQVlA4WAoAAAACAAAAAQAAAAAAQU5JTQYAAAAAAAAAAABBTk1GRgAAAAAAAAAAAAEAAAAAAMgAAAJWUDgg"
+        "LgAAADABAJ0BKgIAAQABQCYloAADcAD++1Xj//9Lg//6XB//0uD/0uD/+tXlV6yroABBTk1GSAAAAAAAAAAAAAEAAAAAAMgA"
+        "AABWUDggMAAAADQBAJ0BKgIAAQAAACYloAADcAD+82mX//mwP/IP/kH3+///TSP/6aR//TSPlNAAAA=="
+    ),
+}
 
 
 def account_strip_markup():
@@ -49,6 +75,11 @@ SUPER_CHIP = """<div><div class="reaction_fixture reactionMe_fixture" style="bor
       <div><img class="emoji" data-type="emoji" data-name="👀" alt="👀" draggable="false"
         width="16" height="16" src="/assets/emoji.svg"></div>
       <div class="reactionCount_fixture" style="color:gold">1</div></div></div></div>"""
+
+
+def unselected(markup):
+    return (markup.replace(" reactionMe_fixture", "").replace('aria-pressed="true"', 'aria-pressed="false"')
+            .replace("remove your super reaction", "super react").replace("remove your reaction", "react"))
 
 
 def grouped_markup(mid, source, selected_chip=True):
@@ -291,7 +322,10 @@ def live_checks(browser):
     def route(r):
         if r.request.is_navigation_request():
             r.fulfill(body="<html lang=en><body></body></html>", content_type="text/html")
-        elif r.request.url.endswith("/assets/emoji.svg") or r.request.url.startswith(("https://cdn.discordapp.com/avatars/", "https://cdn.discordapp.com/emojis/")):
+        elif r.request.url.startswith("https://cdn.discordapp.com/emojis/"):
+            suffix = Path(urlsplit(r.request.url).path).suffix[1:]
+            r.fulfill(body=b64decode(CUSTOM_ARTWORK[suffix]), content_type="image/" + suffix)
+        elif r.request.url.endswith("/assets/emoji.svg") or r.request.url.startswith("https://cdn.discordapp.com/avatars/"):
             r.fulfill(body='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"/>', content_type="image/svg+xml")
         else:
             errors.append(r.request.url)
@@ -445,6 +479,7 @@ def live_checks(browser):
     def wrapped_chip(markup=WRAPPED_CHIP):
         grouped(OTHER, dm=True)
         wrapper.locator(".reaction_fixture").evaluate("(chip,html) => chip.outerHTML = html", markup)
+        wrapper.locator(".reaction_fixture img").evaluate_all("imgs => Promise.all(imgs.map(img => img.decode()))")
 
     wrapped_chip()
     chip = wrapper.locator(".reactionInner_fixture")
@@ -465,17 +500,18 @@ def live_checks(browser):
     }""", [OWN, later])
     page.locator("li").nth(1).locator(".reaction_test").evaluate("el => el.remove()")
     eyes_normal = continuation + "/👀/normal"
-    eyes_super = continuation + "/👀/super"
-    chip.evaluate("(el,html) => el.parentElement.parentElement.insertAdjacentHTML('afterend',html)", SUPER_CHIP)
+    laugh_super = continuation + "/🤣/super"
+    chip.evaluate("(el,html) => el.parentElement.parentElement.insertAdjacentHTML('afterend',html)",
+                  SUPER_CHIP.replace("eyes", "rofl").replace("👀", "🤣"))
     plan = scan(recordDiagnostics=True)
-    check("Test 12 combined review retains two messages and both variants of the same emoji",
-          [t["key"] for t in plan["targets"]] == [OWN, eyes_normal, eyes_super, later] and
+    check("Test 12 combined review retains two messages and selected variants of different emojis",
+          [t["key"] for t in plan["targets"]] == [OWN, eyes_normal, laugh_super, later] and
           not plan["reactionExclusions"] and not plan["proven"] and not page.evaluate("gestures.length"))
     trace = page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics")
     check("eligible trace records both variants without artwork, label or host identity",
           [e["variant"] for e in trace["events"] if e["type"] == "reaction eligible"] == ["normal", "super"] and
           all(value not in str(trace) for value in ("eyes", "👀", "Same name", "https://", OWN, OTHER, continuation)))
-    start([OWN, eyes_normal, eyes_super, later])
+    start([OWN, eyes_normal, laugh_super, later])
     check("combined plan with unproven variants blocks execution",
           "exactly one eligible target" in page.evaluate("sent.at(-1).note") and not page.evaluate("gestures.length"))
     # Keep the PR #38 regression with genuinely ambiguous variant evidence.
@@ -515,6 +551,12 @@ def live_checks(browser):
         ("unmatched artwork title", "el.querySelector('img').title='wave'", identity_reason),
         ("conflicting artwork accessible name", "el.querySelector('img').ariaLabel='wave'", identity_reason),
         ("wrong artwork type", "el.querySelector('img').dataset.type='sticker'", identity_reason),
+        ("unsupported artwork ID attribute", "el.querySelector('img').dataset.emojiId='123'", identity_reason),
+        ("missing strip class", "el.closest('[role=group]').removeAttribute('class')", structure_reason),
+        ("unexpected vector artwork", "el.insertAdjacentHTML('beforeend','<svg></svg>')", identity_reason),
+        ("unselected super instruction on normal count", "el.ariaPressed='false';"
+         "el.parentElement.classList.remove('reactionMe_fixture');"
+         "el.ariaLabel=el.ariaLabel.replace('remove your reaction','super react')", variant_reason),
         ("second visible artwork", "el.append(el.querySelector('img').cloneNode(true))", identity_reason),
         ("duplicate count", "el.append(el.querySelector('.reactionCount_fixture').cloneNode(true))", count_reason),
         ("quoted count", "const c=el.querySelector('.reactionCount_fixture');"
@@ -525,7 +567,7 @@ def live_checks(browser):
         ("unbound Add Reaction artwork", "el.querySelector('img').parentElement.classList.add('reactionBtn_fixture')", structure_reason),
         ("counted custom asset", "el.querySelector('img').src='https://cdn.discordapp.com/emojis/100000000000006.png'", identity_reason),
         ("unknown enabled state", "el.removeAttribute('aria-disabled')", "Reaction selected state could not be verified."),
-        ("different emoji name", "el.ariaLabel = el.ariaLabel.replace('eyes','wave')", identity_reason),
+        ("conflicting Unicode description", "el.ariaLabel = el.ariaLabel.replace('eyes','👍')", identity_reason),
         ("different artwork name", "el.querySelector('img').dataset.name='😎'", identity_reason),
         ("different artwork alt", "el.querySelector('img').alt='😎'", identity_reason),
         ("unselected with removal instruction", "el.parentElement.classList.remove('reactionMe_fixture');"
@@ -559,7 +601,7 @@ def live_checks(browser):
               excluded_reaction(scan_day(continuation, messages=False), duplicate_reason))
 
     for label_name, title, expected in (("👩🏽‍💻", "", True), ("technologist", "technologist", True),
-                                        ("technologist", "", False), ("eyes", "eyes", False)):
+                                        ("previously unseen name", "", True), ("different name", "conflicting title", False)):
         wrapped_chip(NORMAL_CHIP)
         chip.evaluate("""(el,[name,title]) => {
             const img=el.querySelector('img'); img.alt=img.dataset.name='👩🏽‍💻';
@@ -568,6 +610,83 @@ def live_checks(browser):
         }""", [label_name, title])
         check("generalized Unicode identity " + label_name + " with title " + repr(title),
               reviewed_reactions() == ([continuation + "/👩🏽‍💻/normal"] if expected else []))
+
+    # Owner-observed mixed English layout. Copying a chip represents another
+    # rendered control, never another identity inferred from its display name.
+    laugh = NORMAL_CHIP.replace("eyes", "rofl").replace("👀", "🤣")
+    thumb = NORMAL_CHIP.replace("eyes", "thumbsup").replace("👀", "👍")
+    wrapped_chip(unselected(SUPER_CHIP) + laugh + thumb)
+    mixed = scan_day(continuation, messages=False)
+    check("two own reactions survive an unselected super on the same host",
+          [t["emoji"] for t in mixed["targets"]] == ["🤣", "👍"] and not mixed["reactionExclusions"])
+    for mine, peer in ((NORMAL_CHIP, SUPER_CHIP), (SUPER_CHIP, NORMAL_CHIP)):
+        wrapped_chip(mine + unselected(peer))
+        mixed = scan_day(continuation, messages=False)
+        check("peer opposite variant is verified and excluded from the plan",
+              len(mixed["targets"]) == 1 and not mixed["reactionExclusions"])
+    wrapped_chip(NORMAL_CHIP + SUPER_CHIP)
+    check("simultaneous ownership of both counted variants is uncertain", excluded_reaction(
+        scan_day(continuation, messages=False), "Both reaction variants claim current-account ownership."))
+    wrapped_chip(NORMAL_CHIP + unselected(NORMAL_CHIP))
+    check("unselected duplicate blocks a selected identity", excluded_reaction(
+        scan_day(continuation, messages=False), duplicate_reason))
+
+    # Synthetic compatibility cases beyond the three observed SVG images.
+    for glyph in ("👍🏾", "🇧🇷", "✈️", "1️⃣"):
+        wrapped_chip(NORMAL_CHIP.replace("eyes", "unseen label").replace("👀", glyph))
+        check("preserves complete Unicode sequence " + glyph, reviewed_reactions() == [continuation + "/" + glyph + "/normal"])
+    asset = 10**17 + randbelow(10**17)
+    def custom_chip(asset_id, suffix):
+        return (NORMAL_CHIP.replace("eyes", "PrivateEmoji").replace("👀", ":PrivateEmoji:")
+                .replace("/assets/emoji.svg", f"https://cdn.discordapp.com/emojis/{asset_id}.{suffix}"))
+    for suffix in ("png", "jpeg", "gif", "webp?animated=true&amp;size=32"):
+        wrapped_chip(custom_chip(asset, suffix) + custom_chip(asset + 1, "webp"))
+        plan = scan_day(continuation, messages=False, recordDiagnostics=True)
+        check("same custom name on distinct generated asset IDs " + suffix,
+              [t["emoji"] for t in plan["targets"]] == [f"custom/{asset}", f"custom/{asset+1}"])
+        diagnostic = page.evaluate("discordWiperDiagnostics.latest()")
+        check("custom asset classification redacts names and IDs " + suffix,
+              "custom asset" in str(diagnostic) and all(token not in str(diagnostic)
+              for token in ("PrivateEmoji", str(asset), str(asset+1), "cdn.discordapp.com")))
+    wrapped_chip(custom_chip(asset, "png") + custom_chip(asset, "gif"))
+    check("presentation format cannot split one custom identity", excluded_reaction(
+        scan_day(continuation, messages=False), duplicate_reason))
+
+    # Synthetic CDN presentations use the same bound control and numeric asset.
+    custom_key = f"{continuation}/custom/{asset}/normal"
+    for change in ("presentation", "asset", "pause", "navigation", "briefly hidden"):
+        wrapped_chip(custom_chip(asset, "png").replace("1 reaction", "2 reactions").replace(">1<", ">2<"))
+        chip.evaluate("""el => { el.onclick = () => {
+            el.ariaPressed = 'false';
+            el.parentElement.classList.remove('reactionMe_fixture');
+            el.ariaLabel = 'PrivateEmoji, 1 reaction, press to react';
+            el.querySelector('.reactionCount_fixture').textContent = '1';
+        }; }""")
+        scan_day(continuation, messages=False)
+        start([custom_key])
+        page.clock.run_for(1650)
+        if change == "navigation":
+            page.evaluate("window.dispatchEvent(new PopStateEvent('popstate'))")
+        elif change == "pause":
+            page.evaluate("receiver({cmd:'pause'})")
+            page.clock.run_for(5000)
+            page.evaluate("receiver({cmd:'resume'})")
+            page.clock.run_for(650)
+            check("paused time cannot prove unselected stability", page.evaluate("sent.at(-1).state==='running'"))
+        elif change == "briefly hidden":
+            chip.evaluate("""el => { const img = el.querySelector('img'); img.hidden = true; img.hidden = false; }""")
+            page.clock.run_for(650)
+            check("artwork interruption between polls resets stability", page.evaluate("sent.at(-1).state==='running'"))
+        else:
+            chip.locator("img").evaluate("(el, url) => el.src = url",
+                                         f"https://cdn.discordapp.com/emojis/{asset + (change == 'asset')}.webp?size=64")
+            chip.locator("img").evaluate("img => img.decode()")
+        page.clock.run_for(4000)
+        result = page.evaluate("sent.at(-1)")
+        uncertain = change in ("asset", "navigation")
+        check("shared custom outcome with " + change,
+              result["results"] == [{"key":custom_key,"outcome":"Unknown" if uncertain else "Confirmed"}] and
+              bool(result["unresolved"]) == uncertain and page.evaluate("gestures.length") == 1)
 
     wrapped_chip(NORMAL_CHIP)
     chip.evaluate("el => el.ariaLabel = el.ariaLabel.replace('your reaction','your super reaction')")
@@ -582,6 +701,54 @@ def live_checks(browser):
 
     for markup, variant in ((NORMAL_CHIP, "normal"), (SUPER_CHIP, "super")):
         key = continuation + "/👀/" + variant
+        # Same bound control through an owner-observed shared-chip state change.
+        shared = markup.replace("1 ", "2 ").replace("reaction,", "reactions,").replace(">1<", ">2<")
+        for transient in (False, True):
+            wrapped_chip(shared)
+            chip.evaluate("""(el, transient) => {
+                el.onclick = () => {
+                    el.ariaPressed = 'false';
+                    el.parentElement.classList.remove('reactionMe_fixture');
+                    el.ariaLabel = el.ariaLabel.replace('2 ', '1 ').replace('reactions,', 'reaction,')
+                        .replace('remove your super reaction', 'super react').replace('remove your reaction', 'react');
+                    el.querySelector('.reactionCount_fixture').textContent='1';
+                    if (transient) setTimeout(() => {
+                        const img = el.querySelector('img');
+                        img.classList.add('hideEmoji_test');
+                        const effect = document.createElement('div');
+                        effect.className = 'effectsWrapper_test';
+                        effect.innerHTML = '<svg class="effect_test"></svg>';
+                        el.append(effect);
+                        setTimeout(() => { img.classList.remove('hideEmoji_test'); effect.remove(); }, 400);
+                    }, 400);
+                };
+            }""", transient)
+            scan_day(continuation, messages=False, recordDiagnostics=True)
+            start([key])
+            page.clock.run_for(2000)
+            check("shared chip needs sustained unselected evidence " + variant,
+                  page.evaluate("sent.at(-1).state==='running' && gestures.length===1"))
+            if transient:
+                page.clock.run_for(550)
+                check("animation restarts stability interval " + variant, page.evaluate("sent.at(-1).state==='running'"))
+            page.clock.run_for(1900)
+            result = page.evaluate("sent.at(-1)")
+            check("shared chip confirms only its own variant " + variant,
+                  result["proven"] == ["reaction/" + variant] and result["results"] == [{"key":key,"outcome":"Confirmed"}]
+                  and not result["unresolved"] and page.evaluate("gestures.length") == 1)
+        wrapped_chip(markup)
+        scan_day(continuation, messages=False)
+        start([key])
+        page.clock.run_for(1010)
+        chip.evaluate("""el => {
+            el.ariaPressed = 'false';
+            el.parentElement.classList.remove('reactionMe_fixture');
+            el.ariaLabel = el.ariaLabel.replace('remove your super reaction','super react')
+                                      .replace('remove your reaction','react');
+        }""")
+        page.clock.run_for(700)
+        check("selection lost just before dispatch stays untouched " + variant,
+              page.evaluate("sent.at(-1).state==='ended' && !gestures.length && !sent.at(-1).unresolved.length"))
         wrapped_chip(markup)
         scan_day(continuation, messages=False)
         start([key])
@@ -622,6 +789,8 @@ def live_checks(browser):
             ("count", "el.querySelector('.reactionCount_fixture').textContent='2'"),
             ("removal wording", "el.ariaLabel=el.ariaLabel.replace('remove', 'unknown')"),
             ("replacement", "el.replaceWith(el.cloneNode(true))"),
+            ("disappearance", "el.parentElement.remove()"),
+            ("persistent animation", "el.classList.add('shakeReaction_test')"),
             ("layout switch", "el.ariaLabel='👀, " + variant + " reaction'"),
         ):
             for dispatched in (False, True):
@@ -829,13 +998,13 @@ def live_checks(browser):
     chip = page.locator("li").last.locator("[aria-pressed]")
     chip.evaluate("""e=>{
         const other=e.cloneNode(true);
-        other.setAttribute('aria-label','👍, super reaction'); e.after(other);
+        other.setAttribute('aria-label','👍, super reaction'); e.setAttribute('aria-pressed','false'); e.after(other);
         other.onclick=()=>other.setAttribute('aria-pressed','false');
     }""")
     plan = scan()
     super_key = OTHER + "/👍/super"
-    check("same emoji has distinct normal and super targets",
-          [(t["key"],t["variant"]) for t in plan["targets"] if t["kind"]=="reaction"] == [(reaction,"normal"),(super_key,"super")])
+    check("same emoji with a peer normal and own super targets only the super",
+          [(t["key"],t["variant"]) for t in plan["targets"] if t["kind"]=="reaction"] == [(super_key,"super")])
     chip.first.evaluate("e => e.setAttribute('aria-pressed','false')")
     scan_day(OTHER, messages=False)
     start([super_key])

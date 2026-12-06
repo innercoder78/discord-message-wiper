@@ -2,6 +2,8 @@
 
 This unpacked Chrome extension inspects messages loaded in the active Discord Web tab. It can use Discord’s visible controls to delete an identified message of yours or remove your selected reaction on a retained message. **One-on-one DMs and ordinary server text channels have experimental adapters. A passive server-channel diagnostic informed the structural checks. End-to-end actions in a signed-in client remain unverified.** Group DMs, announcements, threads, forum posts and voice chat remain unavailable.
 
+In Test 13, a one-on-one DM scan recognized three own messages, two selected normal reactions and one selected Super Reaction. English counted chips use the artwork’s full Unicode sequence or a verified custom asset ID. Shared removal requires the original control to remain verifiably unselected. Custom and animated chip layouts and automatic removal of either variant still need live validation. [Reaction compatibility and next controlled tests](docs/live-compatibility.md#test-13-and-shared-reactions)
+
 ## Install for a controlled test
 
 1. Open **Extensions → Manage extensions** in desktop Chrome. Turn on **Developer mode** and choose **Load unpacked**. Select the `extension` directory in this checkout, which contains the manifest. To build an identical install directory from the package allowlist, run `python tools/package.py dist/unpacked` from the repository root and load that new directory.
