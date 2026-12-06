@@ -316,6 +316,20 @@
     structure:'Reaction structure or row binding could not be verified.',
     duplicate:'A reaction has duplicate emoji and variant evidence.'
   });
+  function countedArtworkMatches(img, labelName) {
+    const glyph = img.alt;
+    if (!img.matches('.emoji[data-type="emoji"][draggable="false"]') || img.dataset.name !== glyph ||
+        img.hasAttribute('aria-labelledby')) return false;
+    const title = img.getAttribute('title');
+    for (const hint of [title, img.getAttribute('aria-label')]) {
+      if (hint !== null && hint !== glyph && hint !== labelName) return false;
+    }
+    if (labelName === glyph) return true;
+    // "eyes" is the only observed English alias. Other names need a matching
+    // tooltip on the artwork in addition to its Unicode identity.
+    if (glyph === '👀' || labelName === 'eyes') return glyph === '👀' && labelName === 'eyes';
+    return title === labelName && /^[a-z][a-z0-9 _:+-]*$/i.test(labelName);
+  }
   function reactionIdentity(control, group, pressed) {
     const img = single(visible(control, 'img'));
     if (!img || control.hasAttribute('aria-labelledby') || img.closest('button,[role="button"]') !== control ||
@@ -329,27 +343,36 @@
     }
     const emoji = custom ? 'custom/' + custom[1] : name;
     const label = control.getAttribute('aria-label') || '';
-    const prefix = name + ', ';
-    if (label.startsWith(prefix)) {
-      const variant = /^(normal|super) reaction$/i.exec(label.slice(prefix.length))?.[1].toLowerCase();
-      return variant ? {emoji, variant} : {emoji, reason:reactionReason.variant};
+    const counted = /^([^,\r\n]+), ([1-9]\d*) (super )?(reactions?), press to remove your (super )?reaction$/.exec(label);
+    if (!counted) {
+      const prefix = name + ', ';
+      if (label.startsWith(prefix)) {
+        const variant = /^(normal|super) reaction$/i.exec(label.slice(prefix.length))?.[1].toLowerCase();
+        return variant ? {emoji, variant} : {emoji, reason:reactionReason.variant};
+      }
+      return label === name ? {emoji, reason:reactionReason.variant} : {reason:reactionReason.identity};
     }
-    if (label === name) return {emoji, reason:reactionReason.variant};
 
-    // The Test 11 English name/artwork pair is the only observed alias. Count
-    // and removal wording identify neither a normal nor a super reaction.
-    const counted = /^eyes, ([1-9]\d*) (reactions?), press to remove your reaction$/.exec(label);
-    if (!counted || !unicode || name !== '👀' || !img.matches('.emoji[data-type="emoji"]') || img.dataset.name !== name ||
-        !url.pathname.endsWith('.svg')) return {reason:reactionReason.identity};
-    if (!control.closest(accessorySelector) || control.parentElement !== group || !group.matches(chipSelector) ||
-        !control.matches('[role="button"]:is([class^="reactionInner_"],[class*=" reactionInner_"])') ||
-        single(all(group, 'button,[role="button"]')) !== control) return {reason:reactionReason.structure};
-    if (pressed !== 'true') return {reason:reactionReason.conflict};
+    const [, labelName, numeral, countedSuper, noun, removalSuper] = counted;
+    if (!unicode || !url.pathname.endsWith('.svg') || !countedArtworkMatches(img, labelName)) {
+      return {reason:reactionReason.identity};
+    }
+    if (!control.closest(accessorySelector) || control.parentElement !== group ||
+        !group.matches('div:not([role],[tabindex]):is(' + chipSelector + ')') ||
+        !control.matches('div[role="button"][tabindex="0"][aria-expanded="false"]:is([class^="reactionInner_"],[class*=" reactionInner_"])') ||
+        single(all(group, 'button,[role="button"]')) !== control || control.querySelector(nestedReactionEvidence)) {
+      return {reason:reactionReason.structure};
+    }
+    if (pressed !== 'true' || !group.matches('[class^="reactionMe_"],[class*=" reactionMe_"]')) {
+      return {reason:reactionReason.conflict};
+    }
+    if (!['false','true'].includes(control.getAttribute('aria-disabled'))) return {reason:reactionReason.state};
     const count = single(visible(control, '[class^="reactionCount_"],[class*=" reactionCount_"]'));
-    if (count?.innerText?.trim() !== counted[1] || (counted[1] === '1') !== (counted[2] === 'reaction')) {
+    if (count?.innerText?.trim() !== numeral || (numeral === '1') !== (noun === 'reaction')) {
       return {reason:reactionReason.count};
     }
-    return {emoji, reason:reactionReason.variant};
+    if (countedSuper !== removalSuper) return {emoji, reason:reactionReason.variant};
+    return {emoji, variant:countedSuper ? 'super' : 'normal', countedLabel:true};
   }
   const accessorySelector = '[id^="message-accessories-"]';
   const stripIdSelector = '[id^="message-reactions-"]';
@@ -367,6 +390,7 @@
       (wrapper.getAttribute('aria-describedby') || '').split(/\s+/).includes(strip.id);
   }
   const addReaction = '[class^="reactionBtn_"],[class*=" reactionBtn_"],[aria-label="Add Reaction" i]';
+  const nestedReactionEvidence = [rows, reactionContent, accessorySelector, reactionSelector, addReaction].join(',');
   function reactionPlacement(host, control) {
     const group = control.closest(reactionSelector);
     if (!group || !host.row.contains(group) || !reactionRegion(control,host) || control.closest(addReaction)) return false;

@@ -34,12 +34,21 @@ WRAPPED_CHIP = """<div><div class="reaction_fixture reactionMe_fixture">
       <div class="reactionCount_fixture">2</div></div></div></div>"""
 
 
-TEST11_CHIP = """<div><div class="reaction_fixture reactionMe_fixture">
+NORMAL_CHIP = """<div><div class="reaction_fixture reactionMe_fixture">
     <div class="reactionInner_fixture" role="button" tabindex="0" aria-expanded="false"
       aria-pressed="true" aria-disabled="false" aria-label="eyes, 1 reaction, press to remove your reaction">
       <div><img class="emoji" data-type="emoji" data-name="👀" alt="👀" draggable="false"
         width="16" height="16" src="/assets/emoji.svg"></div>
       <div class="reactionCount_fixture">1</div></div></div></div>"""
+
+
+SUPER_CHIP = """<div><div class="reaction_fixture reactionMe_fixture" style="border-color:gold;background-color:ivory">
+    <div class="reactionInner_fixture" role="button" tabindex="0" aria-expanded="false"
+      aria-pressed="true" aria-disabled="false" aria-label="eyes, 1 super reaction, press to remove your super reaction">
+      <div class="burstGlow_fixture"></div>
+      <div><img class="emoji" data-type="emoji" data-name="👀" alt="👀" draggable="false"
+        width="16" height="16" src="/assets/emoji.svg"></div>
+      <div class="reactionCount_fixture" style="color:gold">1</div></div></div></div>"""
 
 
 def grouped_markup(mid, source, selected_chip=True):
@@ -448,13 +457,30 @@ def live_checks(browser):
                 plan["reactionExclusions"] == {reason: 1} and plan["incompleteReactionRows"] == 1 and
                 page.evaluate("gestures.length") == 0)
 
-    wrapped_chip(TEST11_CHIP)
+    wrapped_chip(NORMAL_CHIP)
     # An own row on either side makes both lost and prematurely truncated plans observable.
     later = str(int(continuation) + 1)
     page.locator("li").first.evaluate("""(row,ids) => {
         row.parentElement.insertAdjacentHTML('beforeend',row.outerHTML.replaceAll(ids[0],ids[1]));
     }""", [OWN, later])
     page.locator("li").nth(1).locator(".reaction_test").evaluate("el => el.remove()")
+    eyes_normal = continuation + "/👀/normal"
+    eyes_super = continuation + "/👀/super"
+    chip.evaluate("(el,html) => el.parentElement.parentElement.insertAdjacentHTML('afterend',html)", SUPER_CHIP)
+    plan = scan(recordDiagnostics=True)
+    check("Test 12 combined review retains two messages and both variants of the same emoji",
+          [t["key"] for t in plan["targets"]] == [OWN, eyes_normal, eyes_super, later] and
+          not plan["reactionExclusions"] and not plan["proven"] and not page.evaluate("gestures.length"))
+    trace = page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics")
+    check("eligible trace records both variants without artwork, label or host identity",
+          [e["variant"] for e in trace["events"] if e["type"] == "reaction eligible"] == ["normal", "super"] and
+          all(value not in str(trace) for value in ("eyes", "👀", "Same name", "https://", OWN, OTHER, continuation)))
+    start([OWN, eyes_normal, eyes_super, later])
+    check("combined plan with unproven variants blocks execution",
+          "exactly one eligible target" in page.evaluate("sent.at(-1).note") and not page.evaluate("gestures.length"))
+    # Keep the PR #38 regression with genuinely ambiguous variant evidence.
+    chip.last.evaluate("el => el.parentElement.parentElement.remove()")
+    chip.evaluate("el => el.ariaLabel = el.ariaLabel.replace('your reaction','your super reaction')")
     plan = scan(recordDiagnostics=True)
     variant_reason = "Reaction variant could not be verified."
     check("Test 11 combined scan retains both own messages around an ambiguous reaction",
@@ -480,12 +506,25 @@ def live_checks(browser):
     identity_reason = "Reaction emoji identity could not be verified."
     conflict_reason = "Reaction selection signals conflict."
     duplicate_reason = "A reaction has duplicate emoji and variant evidence."
+    structure_reason = "Reaction structure or row binding could not be verified."
     for label, mutation, reason in (
-        ("plural count", "el.ariaLabel = el.ariaLabel.replace('1 reaction','2 reactions');"
-         "el.querySelector('.reactionCount_fixture').textContent='2'", variant_reason),
         ("mismatched count", "el.querySelector('.reactionCount_fixture').textContent='2'", count_reason),
         ("mismatched plurality", "el.ariaLabel = el.ariaLabel.replace('1 reaction','1 reactions')", count_reason),
         ("hidden count", "el.querySelector('.reactionCount_fixture').hidden = true", count_reason),
+        ("missing owner marker", "el.parentElement.classList.remove('reactionMe_fixture')", conflict_reason),
+        ("unmatched artwork title", "el.querySelector('img').title='wave'", identity_reason),
+        ("conflicting artwork accessible name", "el.querySelector('img').ariaLabel='wave'", identity_reason),
+        ("wrong artwork type", "el.querySelector('img').dataset.type='sticker'", identity_reason),
+        ("second visible artwork", "el.append(el.querySelector('img').cloneNode(true))", identity_reason),
+        ("duplicate count", "el.append(el.querySelector('.reactionCount_fixture').cloneNode(true))", count_reason),
+        ("quoted count", "const c=el.querySelector('.reactionCount_fixture');"
+         "const q=document.createElement('blockquote');el.append(q);q.append(c)", structure_reason),
+        ("quoted artwork", "const i=el.querySelector('img');const q=document.createElement('blockquote');"
+         "el.append(q);q.append(i)", structure_reason),
+        ("nested button", "el.append(document.createElement('button'))", structure_reason),
+        ("unbound Add Reaction artwork", "el.querySelector('img').parentElement.classList.add('reactionBtn_fixture')", structure_reason),
+        ("counted custom asset", "el.querySelector('img').src='https://cdn.discordapp.com/emojis/100000000000006.png'", identity_reason),
+        ("unknown enabled state", "el.removeAttribute('aria-disabled')", "Reaction selected state could not be verified."),
         ("different emoji name", "el.ariaLabel = el.ariaLabel.replace('eyes','wave')", identity_reason),
         ("different artwork name", "el.querySelector('img').dataset.name='😎'", identity_reason),
         ("different artwork alt", "el.querySelector('img').alt='😎'", identity_reason),
@@ -493,11 +532,45 @@ def live_checks(browser):
          "el.ariaPressed='false'", conflict_reason),
         ("selected with conflicting checked state", "el.ariaChecked='false'", conflict_reason),
     ):
-        wrapped_chip(TEST11_CHIP)
+        wrapped_chip(NORMAL_CHIP)
         chip.evaluate("el => {" + mutation + "}")
         check("Test 11 " + label, excluded_reaction(scan_day(continuation, messages=False), reason))
 
-    wrapped_chip(TEST11_CHIP)
+    for markup, variant in ((NORMAL_CHIP, "normal"), (SUPER_CHIP, "super")):
+        wrapped_chip(markup)
+        key = continuation + "/👀/" + variant
+        chip.evaluate("""el => {
+            el.ariaLabel=el.ariaLabel.replace('1 ', '12 ').replace('reaction,', 'reactions,');
+            el.querySelector('.reactionCount_fixture').textContent='12';
+            el.querySelector('.burstGlow_fixture')?.remove();
+            el.parentElement.removeAttribute('style'); el.querySelector('.reactionCount_fixture').removeAttribute('style');
+        }""")
+        check("plural " + variant + " needs no color or glow", reviewed_reactions() == [key])
+        chip.evaluate("el => el.ariaLabel=el.ariaLabel.replace('12 ', '2 ')")
+        check(variant + " plural count must match", excluded_reaction(scan_day(continuation, messages=False), count_reason))
+        wrapped_chip(markup)
+        chip.evaluate("el => el.ariaLabel=el.ariaLabel.replace(/your (super )?reaction$/, " +
+                      ("'your reaction'" if variant == "super" else "'your super reaction'") + ")")
+        check(variant + " count and instruction must agree",
+              excluded_reaction(scan_day(continuation, messages=False), variant_reason))
+        wrapped_chip(markup)
+        chip.evaluate("el => el.parentElement.after(el.parentElement.cloneNode(true))")
+        check("duplicate counted " + variant + " is ambiguous",
+              excluded_reaction(scan_day(continuation, messages=False), duplicate_reason))
+
+    for label_name, title, expected in (("👩🏽‍💻", "", True), ("technologist", "technologist", True),
+                                        ("technologist", "", False), ("eyes", "eyes", False)):
+        wrapped_chip(NORMAL_CHIP)
+        chip.evaluate("""(el,[name,title]) => {
+            const img=el.querySelector('img'); img.alt=img.dataset.name='👩🏽‍💻';
+            if (title) img.title=title;
+            el.ariaLabel=el.ariaLabel.replace('eyes', name);
+        }""", [label_name, title])
+        check("generalized Unicode identity " + label_name + " with title " + repr(title),
+              reviewed_reactions() == ([continuation + "/👩🏽‍💻/normal"] if expected else []))
+
+    wrapped_chip(NORMAL_CHIP)
+    chip.evaluate("el => el.ariaLabel = el.ariaLabel.replace('your reaction','your super reaction')")
     chip.evaluate("""(el, html) => el.parentElement.parentElement.insertAdjacentHTML('afterend', html)""", WRAPPED_CHIP)
     check("independently identified emoji on the same row stays eligible",
           excluded_reaction(scan_day(continuation, messages=False), variant_reason, [grouped_reaction]))
@@ -506,6 +579,71 @@ def live_checks(browser):
     }""")
     check("known emoji with ambiguous variant withholds its possible duplicate",
           excluded_reaction(scan_day(continuation, messages=False), variant_reason))
+
+    for markup, variant in ((NORMAL_CHIP, "normal"), (SUPER_CHIP, "super")):
+        key = continuation + "/👀/" + variant
+        wrapped_chip(markup)
+        scan_day(continuation, messages=False)
+        start([key])
+        page.evaluate("receiver({cmd:'stop'})")
+        page.clock.run_for(5000)
+        check("cancel counted trial before dispatch " + key, page.evaluate(
+            "sent.at(-1).state==='ended' && !gestures.length && !sent.at(-1).unresolved.length"))
+        wrapped_chip(markup)
+        scan_day(continuation, messages=False)
+        start([key])
+        page.clock.run_for(1160)
+        page.evaluate("receiver({cmd:'stop'})")
+        page.clock.run_for(5000)
+        check("stop at counted dispatch keeps an unresolved attempt " + variant, page.evaluate(
+            "sent.at(-1).results[0].outcome==='Unknown' && !sent.at(-1).proven.length && "
+            "sent.at(-1).unresolved.length===1 && gestures.length===1"))
+        wrapped_chip(markup)
+        scan_day(continuation, messages=False)
+        chip.evaluate("el => el.ariaLabel=el.ariaLabel.replaceAll('super ', '')" if variant == "super" else
+                      "el => el.ariaLabel=el.ariaLabel.replaceAll('reaction', 'super reaction')")
+        start([key])
+        check("changed variant at review confirmation stops " + variant,
+              page.evaluate("sent.at(-1).state==='ended' && !gestures.length && !sent.at(-1).unresolved.length"))
+        wrapped_chip(markup)
+        chip.evaluate("""el => {
+            const original=el.ariaLabel, count=el.querySelector('.reactionCount_fixture');
+            el.ariaLabel=original.replace('1 ', '2 ').replace('reaction,', 'reactions,');
+            count.textContent='2';
+            el.onclick=()=>{el.ariaLabel=original; count.textContent='1'};
+        }""")
+        scan_day(continuation, messages=False)
+        start([key])
+        page.clock.run_for(5100)
+        check("count decrement alone cannot confirm " + variant, page.evaluate(
+            "sent.at(-1).results[0].outcome==='Unknown' && !sent.at(-1).proven.length && "
+            "sent.at(-1).unresolved.length===1 && gestures.length===1"))
+        for label, change in (
+            ("count", "el.querySelector('.reactionCount_fixture').textContent='2'"),
+            ("removal wording", "el.ariaLabel=el.ariaLabel.replace('remove', 'unknown')"),
+            ("replacement", "el.replaceWith(el.cloneNode(true))"),
+            ("layout switch", "el.ariaLabel='👀, " + variant + " reaction'"),
+        ):
+            for dispatched in (False, True):
+                wrapped_chip(markup)
+                scan_day(continuation, messages=False)
+                if dispatched:
+                    chip.evaluate("el => el.onclick=()=>{el.ariaPressed='false';"
+                                  "el.parentElement.classList.remove('reactionMe_fixture');" + change + "}")
+                start([key])
+                if not dispatched:
+                    chip.evaluate("el => {" + change + "}")
+                page.clock.run_for(5100)
+                result = page.evaluate("sent.at(-1)")
+                if dispatched:
+                    check(label + " after counted dispatch stays unresolved " + key,
+                          result["results"] == [{"key":key,"outcome":"Unknown"}] and not result["proven"] and
+                          len(result["unresolved"]) == 1 and page.evaluate("gestures.length") == 1)
+                    check("rescan excludes unresolved counted action " + key,
+                          not scan_day(continuation, messages=False)["targets"] and page.evaluate("gestures.length") == 1)
+                else:
+                    check(label + " before counted dispatch stops " + key, result["state"] == "ended" and
+                          not result["unresolved"] and not page.evaluate("gestures.length"))
 
     wrapped_chip()
     check("Test 10 wrapped chip reaches review on its exact host", reviewed_reactions() == [grouped_reaction])

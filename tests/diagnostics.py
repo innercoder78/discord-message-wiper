@@ -2,7 +2,7 @@
 import json
 
 from panel import Panel
-from live import ACCOUNT, PEER, CHANNEL, GUILD, OWN, OTHER, ROOT, TEST11_CHIP, WRAPPED_CHIP, account_strip_markup, grouped_markup, masked_account_markup, scene_markup
+from live import ACCOUNT, PEER, CHANNEL, GUILD, OWN, OTHER, ROOT, NORMAL_CHIP, SUPER_CHIP, WRAPPED_CHIP, account_strip_markup, grouped_markup, masked_account_markup, scene_markup
 
 
 DIAGNOSTICS = (ROOT / "extension/live/diagnostics.js").read_text(encoding="utf-8")
@@ -166,11 +166,16 @@ def diagnostic_checks(browser):
         record("wrapped control diagnostics distinguish structure, identity, variant and selection with redacted evidence")
 
         strip = page.locator("li").last.locator('[id^="message-reactions-"]')
-        strip.evaluate("(el,html) => el.innerHTML=html", TEST11_CHIP)
+        strip.evaluate("(el,html) => el.innerHTML=html", NORMAL_CHIP + SUPER_CHIP)
+        reaction = run()["messages"]["rows"][-1]["reactions"]
+        assert not reaction["incomplete"] and not reaction["reasons"]
+        assert [(c["variant"], c["reason"]) for c in reaction["chips"]] == [("normal", None), ("super", None)]
+        record("both selected variants reported without private artwork, counts or action labels")
+        strip.evaluate("(el,html) => el.innerHTML=html", NORMAL_CHIP.replace("your reaction", "your super reaction"))
         reaction = run()["messages"]["rows"][-1]["reactions"]
         assert reaction["incomplete"] and reaction["reasons"] == ["Reaction variant could not be verified."]
         assert reaction["chips"][0]["reason"] == reaction["reasons"][0] and reaction["chips"][0]["variant"] is None
-        record("Test 11 selected emoji reports only the missing variant and redacts the action label and artwork")
+        record("contradictory selected emoji reports only the missing variant and redacts the action label and artwork")
 
         scene(path_suffix="?token=SecretUrl#PrivateConversation")
         page.locator("aside").evaluate("(el,html) => el.outerHTML = html", account_strip_markup())
