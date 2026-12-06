@@ -307,27 +307,49 @@
       (marker.matches('time[datetime]') ? [marker] : all(marker, 'time[datetime]').filter(owned)) : [];
     return {owned, headers, timestamps};
   }
-  function reactionIdentity(control, exclude = () => null) {
-    const identityError = 'Reaction emoji identity could not be verified.';
-    const variantError = 'Reaction variant could not be verified.';
+  const reactionReason = Object.freeze({
+    identity:'Reaction emoji identity could not be verified.',
+    variant:'Reaction variant could not be verified.',
+    count:'Reaction count could not be verified.',
+    state:'Reaction selected state could not be verified.',
+    conflict:'Reaction selection signals conflict.',
+    structure:'Reaction structure or row binding could not be verified.',
+    duplicate:'A reaction has duplicate emoji and variant evidence.'
+  });
+  function reactionIdentity(control, group, pressed) {
     const img = single(visible(control, 'img'));
-    if (!img || control.hasAttribute('aria-labelledby')) return exclude(identityError);
-    if (!URL.canParse(img.currentSrc || img.src, location.href)) return exclude(identityError);
+    if (!img || control.hasAttribute('aria-labelledby') || img.closest('button,[role="button"]') !== control ||
+        !URL.canParse(img.currentSrc || img.src, location.href)) return {reason:reactionReason.identity};
     const url = new URL(img.currentSrc || img.src, location.href);
     const custom = url.origin === 'https://cdn.discordapp.com' && /^\/emojis\/(\d{15,22})\.(?:webp|png|gif)$/.exec(url.pathname);
-    const unicode = url.origin === location.origin && url.pathname.startsWith('/assets/') && /^\p{RGI_Emoji}$/v.test(img.alt);
-    if (!custom && !unicode) return exclude(identityError);
-
-    // Parse the chip's own accessible label. Emoji names can contain words
-    // such as "super"; neither those names nor the absence of a badge is a variant.
     const name = img.alt;
-    const prefix = name + ', ';
+    const unicode = url.origin === location.origin && url.pathname.startsWith('/assets/') && /^\p{RGI_Emoji}$/v.test(name);
+    if (!name || (!custom && !unicode) || (unicode && img.hasAttribute('data-name') && img.dataset.name !== name)) {
+      return {reason:reactionReason.identity};
+    }
+    const emoji = custom ? 'custom/' + custom[1] : name;
     const label = control.getAttribute('aria-label') || '';
-    if (name && label === name) return exclude(variantError);
-    if (!name || !label.startsWith(prefix)) return exclude(identityError);
-    const variant = /^(normal|super) reaction$/i.exec(label.slice(prefix.length))?.[1].toLowerCase();
-    if (!variant) return exclude(variantError);
-    return {emoji:custom ? 'custom/' + custom[1] : name, variant, name};
+    const prefix = name + ', ';
+    if (label.startsWith(prefix)) {
+      const variant = /^(normal|super) reaction$/i.exec(label.slice(prefix.length))?.[1].toLowerCase();
+      return variant ? {emoji, variant} : {emoji, reason:reactionReason.variant};
+    }
+    if (label === name) return {emoji, reason:reactionReason.variant};
+
+    // The Test 11 English name/artwork pair is the only observed alias. Count
+    // and removal wording identify neither a normal nor a super reaction.
+    const counted = /^eyes, ([1-9]\d*) (reactions?), press to remove your reaction$/.exec(label);
+    if (!counted || !unicode || name !== '👀' || !img.matches('.emoji[data-type="emoji"]') || img.dataset.name !== name ||
+        !url.pathname.endsWith('.svg')) return {reason:reactionReason.identity};
+    if (!control.closest(accessorySelector) || control.parentElement !== group || !group.matches(chipSelector) ||
+        !control.matches('[role="button"]:is([class^="reactionInner_"],[class*=" reactionInner_"])') ||
+        single(all(group, 'button,[role="button"]')) !== control) return {reason:reactionReason.structure};
+    if (pressed !== 'true') return {reason:reactionReason.conflict};
+    const count = single(visible(control, '[class^="reactionCount_"],[class*=" reactionCount_"]'));
+    if (count?.innerText?.trim() !== counted[1] || (counted[1] === '1') !== (counted[2] === 'reaction')) {
+      return {reason:reactionReason.count};
+    }
+    return {emoji, reason:reactionReason.variant};
   }
   const accessorySelector = '[id^="message-accessories-"]';
   const stripIdSelector = '[id^="message-reactions-"]';
@@ -345,9 +367,6 @@
       (wrapper.getAttribute('aria-describedby') || '').split(/\s+/).includes(strip.id);
   }
   const addReaction = '[class^="reactionBtn_"],[class*=" reactionBtn_"],[aria-label="Add Reaction" i]';
-  function reactionGroups(host) {
-    return visible(host.row, reactionSelector).filter(el => reactionRegion(el,host) && !el.closest(addReaction));
-  }
   function reactionPlacement(host, control) {
     const group = control.closest(reactionSelector);
     if (!group || !host.row.contains(group) || !reactionRegion(control,host) || control.closest(addReaction)) return false;
@@ -363,22 +382,49 @@
       control.matches('div[role="button"]:is([class^="reactionInner_"],[class*=" reactionInner_"])') &&
       single(all(group, ':scope > :is(button,[role="button"])')) === control && !control.querySelector('button,[role="button"]');
   }
-  function reactionControls(host) {
-    return visible(host.row, 'button[aria-pressed],[role="button"][aria-pressed]').filter(control => reactionPlacement(host,control));
-  }
   function readReaction(control) {
+    const group = control.closest(reactionSelector);
     const pressed = control.getAttribute('aria-pressed');
-    if (!['true','false'].includes(pressed)) reject('Reaction selected state could not be verified.');
-    return {...reactionIdentity(control,reject), control, pressed, enabled:enabled(control)};
+    if (!['true','false'].includes(pressed)) return {reason:reactionReason.state};
+    const mine = group.matches('[class^="reactionMe_"],[class*=" reactionMe_"]');
+    if ((mine && pressed !== 'true') || ['aria-selected','aria-checked'].some(attr =>
+      control.hasAttribute(attr) && control.getAttribute(attr) !== pressed)) return {reason:reactionReason.conflict};
+    return {...reactionIdentity(control,group,pressed), control, group, strip:control.closest(stripIdSelector),
+      accessories:control.closest(accessorySelector), enabled:enabled(control), pressed};
   }
-  function reactions(host, missingState) {
-    const found = reactionControls(host).map(readReaction);
-    if (missingState && reactionGroups(host).some(group => {
-      if (found.some(chip => group.contains(chip.control))) return false;
+  function reactions(host) {
+    const localGroups = visible(host.row, reactionSelector).filter(el =>
+      el.closest(rows) === host.row && !el.closest(reactionContent + ',' + addReaction));
+    const groups = localGroups.filter(el => reactionRegion(el,host));
+    const controls = visible(host.row, 'button,[role="button"]').filter(control => reactionPlacement(host,control));
+    const readings = new Map(controls.map(control => [control,readReaction(control)]));
+    const candidates = [...readings.values()];
+    const reasons = new Set(candidates.map(chip => chip.reason).filter(Boolean));
+    const missing = groups.length !== localGroups.length || groups.some(group => {
+      if (controls.some(control => group.contains(control))) return false;
       const leaves = all(group, '*').filter(el => !el.childElementCount);
       return !leaves.length || leaves.some(el => !el.closest(addReaction));
-    })) missingState();
-    return found;
+    });
+    if (missing) reasons.add(reactionReason.structure);
+
+    // Without an identity, an unreadable sibling could be a duplicate of any
+    // chip on this row. With a known emoji, only its possible variants overlap.
+    const verified = [];
+    let ambiguousSelectedIdentity = false;
+    for (const chip of candidates) {
+      if (chip.reason) continue;
+      const duplicate = candidates.some(other => other !== chip && other.emoji === chip.emoji && other.variant === chip.variant);
+      if (duplicate) {
+        chip.blockedReason = reactionReason.duplicate;
+        reasons.add(reactionReason.duplicate);
+        if (chip.enabled && chip.pressed === 'true') ambiguousSelectedIdentity = true;
+      } else if (missing || candidates.some(other => other.reason && (!other.emoji || other.emoji === chip.emoji))) {
+        chip.blockedReason = 'Reaction uniqueness could not be verified.';
+      } else {
+        verified.push(chip);
+      }
+    }
+    return {verified, groups, readings, reasons, ambiguousSelectedIdentity};
   }
   const feedback = '[role="alert"],[role="status"]';
   const content = nested + ',[contenteditable="true"],[class*="markup_"],[class*="embed_"],[class*="forwardedMessage_"]';
@@ -458,7 +504,7 @@
     scope, sameScope, rowInfo, reactions, inspectMore, clickability, uniqueId, menuEvidence, boundToRow, surfaceControls, feedback,
     EvidenceError, account, currentAccount, accountPanels, profileControls, activeRoute, selectedLinks, writableComposers,
     accountSources, rowSelectors,
-    headerSelector, headerRegions, dmHeaderEvidence, channelIconNames, reactionControls, reactionGroups, reactionIdentity, reactionPlacement, readReaction, controls,
+    headerSelector, headerRegions, dmHeaderEvidence, channelIconNames, reactionPlacement, controls,
     rowId, nested, historySelector, panelSelector, stripSelector, profileSelector, settingsSelector, wrapperSelector,
     composerSelector, reactionSelector, messageWrapper, addReaction});
 })();

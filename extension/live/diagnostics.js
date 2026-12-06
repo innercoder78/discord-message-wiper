@@ -330,10 +330,8 @@
     const reason = list?.contains(row) && rowIds.get(row.id) > 1 ? 'Duplicate row identity' : verification.reason || exclusion;
     if (reason) exclusions[reason] = (exclusions[reason] || 0) + 1;
     const host = {row,id};
-    const reactionGroups = d.reactionGroups(host);
-    const chips = d.reactionControls(host);
-    let incomplete = false;
-    const reactions = check(() => d.reactions(host, () => { incomplete = true; }));
+    const reactions = d.reactions(host);
+    const chips = [...reactions.readings.keys()].filter(control => control.hasAttribute('aria-pressed'));
     const buttons = select(row, controls + ',[role="menuitem"]');
     const more = d.inspectMore(host);
     const reactionCandidates = d.reactionSelector + ',[class*="reactions_"],[class*="reactionInner_"]';
@@ -354,7 +352,7 @@
       matchedTimestamps:sample(timestamps),
       reactions:{
         groups:sample(select(row, reactionCandidates)),
-        matchedGroups:sample(reactionGroups),
+        matchedGroups:sample(reactions.groups),
         groupContents:select(row, reactionCandidates).slice(0, sampleLimit).map(group => ({
           node:describe(group), children:sample(group.children),
           stateAndArtwork:sample(select(group, '[role],[aria-label],[aria-pressed],[aria-checked],img,svg'))
@@ -363,8 +361,9 @@
         controls:sample(reactionButtons),
         artwork:sample(reactionButtons.slice(0, sampleLimit).flatMap(el => select(el,'img,svg'))),
         matchedControls:sample(chips),
-        check:outcome(reactions),
-        incomplete,
+        check:reactions.reasons.size ? {result:'failed', reason:[...reactions.reasons][0]} : {result:'matched'},
+        reasons:[...reactions.reasons],
+        incomplete:reactions.reasons.size > 0,
         excludedControls:reactionButtons.filter(control => !chips.includes(control)).slice(0, sampleLimit).map(control => {
           let reason = 'Reaction structure or row binding could not be verified.';
           if (control.closest(d.addReaction)) reason = 'Add Reaction control.';
@@ -373,15 +372,14 @@
           return {node:describe(control), reason};
         }),
         chips:chips.slice(0, sampleLimit).map(control => {
-          const evidence = check(() => d.readReaction(control));
-          const chip = evidence.value;
-          let reason = evidence.reason || null;
-          if (chip && !chip.enabled) reason = 'Reaction control is disabled.';
-          else if (chip?.pressed === 'false') reason = 'Reaction is unselected.';
-          return {node:describe(control), variant:chip?.variant || null, enabled:d.enabled(control), reason};
+          const chip = reactions.readings.get(control);
+          let reason = chip.reason || null;
+          if (!reason && !chip.enabled) reason = 'Reaction control is disabled.';
+          else if (!reason && chip.pressed === 'false') reason = 'Reaction is unselected.';
+          return {node:describe(control), variant:chip.variant || null, enabled:d.enabled(control),
+            reason:reason || chip.blockedReason || null};
         }),
-        ambiguousSelectedIdentity:reactions.value?.some(chip => chip.enabled && chip.pressed === 'true' &&
-          reactions.value.filter(other => other.emoji === chip.emoji && other.variant === chip.variant).length !== 1) || false
+        ambiguousSelectedIdentity:reactions.ambiguousSelectedIdentity
       },
       actions:{
         candidates:sample(buttons),

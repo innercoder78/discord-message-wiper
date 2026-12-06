@@ -127,6 +127,9 @@
           msg.loaded + ' loaded rows inspected. ' + msg.excluded + ' rows lacked usable evidence.';
         for (const [reason,count] of Object.entries(msg.exclusions)) counts.textContent += ' ' + reason + ' (' + count + ').';
         if (msg.incompleteReactionRows) counts.textContent += ' Unverified reaction controls on ' + msg.incompleteReactionRows + ' row(s).';
+        for (const [reason,count] of Object.entries(msg.reactionExclusions)) {
+          counts.textContent += ' ' + reason + ' (' + count + (count === 1 ? ' row)' : ' rows)');
+        }
         keys = msg.targets.map(t => t.key);
         const needsTest = msg.targets.some(t => !msg.proven.includes(t.capability));
         blocked = needsTest && keys.length !== 1;
