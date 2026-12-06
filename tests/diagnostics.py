@@ -2,14 +2,14 @@
 import json
 
 from panel import Panel
-from live import ACCOUNT, PEER, CHANNEL, GUILD, OWN, OTHER, ROOT, WRAPPED_CHIP, account_strip_markup, grouped_markup, masked_account_markup, scene_markup
+from live import ACCOUNT, PEER, CHANNEL, GUILD, OWN, OTHER, ROOT, TEST11_CHIP, WRAPPED_CHIP, account_strip_markup, grouped_markup, masked_account_markup, scene_markup
 
 
 DIAGNOSTICS = (ROOT / "extension/live/diagnostics.js").read_text(encoding="utf-8")
 SECRETS = (
     "PrivateDisplayName", "PrivateMessageBody", "PrivateConversation", "SecretSelector",
     "SecretAttribute", "SecretUrl", "PrivateAvatar", "PrivateEmoji", "abcdefab1234",
-    "2026-11-10", "08:20", "🥷", ACCOUNT, PEER, CHANNEL, GUILD, OWN, OTHER,
+    "2026-11-10", "08:20", "🥷", "👀", "eyes, ", ACCOUNT, PEER, CHANNEL, GUILD, OWN, OTHER,
 )
 
 
@@ -145,22 +145,32 @@ def diagnostic_checks(browser):
             copy().setAttribute('aria-label', '👍, SecretAttribute');
             copy().setAttribute('aria-pressed', 'mixed');
             copy().setAttribute('aria-pressed', 'false');
+            const unselected = copy();
+            unselected.parentElement.classList.remove('reactionMe_fixture');
+            unselected.setAttribute('aria-pressed','false');
             copy().removeAttribute('aria-pressed');
             container.append(chip.firstElementChild.cloneNode(true));
         }""", [grouped_markup(late, OTHER, selected_chip=False), WRAPPED_CHIP])
         sampled_row = run()["messages"]["rows"][-1]
         assert sampled_row["check"]["result"] == "matched"
         reactions = sampled_row["reactions"]
-        assert reactions["matchedControls"]["count"] == 5
+        assert reactions["ambiguousSelectedIdentity"] and reactions["matchedControls"]["count"] == 6
         assert [chip["reason"] for chip in reactions["chips"]] == [
-            None, "Reaction emoji identity could not be verified.", "Reaction variant could not be verified.",
-            "Reaction selected state could not be verified.", "Reaction is unselected.",
+            "A reaction has duplicate emoji and variant evidence.", "Reaction emoji identity could not be verified.", "Reaction variant could not be verified.",
+            "Reaction selected state could not be verified.", "Reaction selection signals conflict.", "Reaction is unselected.",
         ]
         assert {entry["reason"] for entry in reactions["excludedControls"]} == {
             "Reaction structure or row binding could not be verified.",
             "Reaction selected state could not be verified.", "Add Reaction control.",
         }
         record("wrapped control diagnostics distinguish structure, identity, variant and selection with redacted evidence")
+
+        strip = page.locator("li").last.locator('[id^="message-reactions-"]')
+        strip.evaluate("(el,html) => el.innerHTML=html", TEST11_CHIP)
+        reaction = run()["messages"]["rows"][-1]["reactions"]
+        assert reaction["incomplete"] and reaction["reasons"] == ["Reaction variant could not be verified."]
+        assert reaction["chips"][0]["reason"] == reaction["reasons"][0] and reaction["chips"][0]["variant"] is None
+        record("Test 11 selected emoji reports only the missing variant and redacts the action label and artwork")
 
         scene(path_suffix="?token=SecretUrl#PrivateConversation")
         page.locator("aside").evaluate("(el,html) => el.outerHTML = html", account_strip_markup())

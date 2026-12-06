@@ -155,6 +155,7 @@
       const ids = new Set();
       let excluded = 0, incompleteReactionRows = 0;
       const exclusions = {};
+      const reactionExclusions = {};
       function exclude(reason) {
         exclusions[reason] = (exclusions[reason] || 0) + 1;
         return null;
@@ -180,13 +181,17 @@
           log('message eligible', () => ({row:trace.ref(row)}));
           plan.push({...host, kind:'message', capability:'message', rowId:row.id, key:host.id});
         } else if (filter.reactions) {
-          const chips = d.reactions(host, () => { incompleteReactionRows++; });
-          for (const chip of chips.filter(c => c.enabled && c.pressed === 'true')) {
-            if (chips.filter(c => c.emoji === chip.emoji && c.variant === chip.variant).length !== 1) d.reject('A selected reaction has ambiguous identity.');
+          const {verified, reasons} = d.reactions(host);
+          if (reasons.size) incompleteReactionRows++;
+          for (const reason of reasons) {
+            reactionExclusions[reason] = (reactionExclusions[reason] || 0) + 1;
+            log('reaction excluded', () => ({row:trace.ref(row), reason}));
+          }
+          for (const chip of verified.filter(c => c.enabled && c.pressed === 'true')) {
             log('reaction eligible', () => ({row:trace.ref(row), chip:trace.ref(chip.control), variant:chip.variant}));
             plan.push({...host, kind:'reaction', key:host.id + '/' + chip.emoji + '/' + chip.variant, rowId:row.id,
               capability:'reaction/' + chip.variant, emoji:chip.emoji, variant:chip.variant,
-              control:chip.control, emojiName:chip.name});
+              control:chip.control, group:chip.group, strip:chip.strip, accessories:chip.accessories});
           }
         }
       }
@@ -195,7 +200,7 @@
       revision++;
       state = 'review';
       post({state, revision, title:bound.title, kind:bound.peer ? 'One-on-one DM' : 'Server text channel',
-        excluded, exclusions, incompleteReactionRows, loaded:nodes.length, proven:[...proven],
+        excluded, exclusions, reactionExclusions, incompleteReactionRows, loaded:nodes.length, proven:[...proven],
         targets:plan.map(({key,kind,capability,id,emoji,variant}) => ({key,kind,capability,id,emoji,variant}))});
     }
     function hostFor(t) {
@@ -207,8 +212,11 @@
       return live;
     }
     function chipFor(t,host) {
-      const chip = d.single(d.reactions(host).filter(c => c.emoji === t.emoji && c.variant === t.variant));
-      if (!chip?.enabled || chip.control !== t.control) d.reject('Reviewed reaction control changed or disappeared.');
+      const chip = d.single(d.reactions(host).verified.filter(c => c.emoji === t.emoji && c.variant === t.variant));
+      if (!chip?.enabled || chip.control !== t.control || chip.group !== t.group ||
+          chip.strip !== t.strip || chip.accessories !== t.accessories) {
+        d.reject('Reviewed reaction control changed or disappeared.');
+      }
       return chip;
     }
     function click(el, target) {
