@@ -63,6 +63,12 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 
 ## Recorded validation
 
+### Test 9 sibling-header correction
+
+The new offline fixture reproduces the reported sibling header and content branches. On the reviewed PR head `4a6b6db`, a recognized fixture toggle still failed the scope check. The corrected fixture requires a report-local reference to the bound header even when its toggle is unrecognized. It exercises an unrelated chat header, an out-of-toolbar button, group wording, a mismatched peer, competing content panes, a complementary pane and duplicate header wrappers.
+
+The full offline Chromium suite passed **805 checks with zero failures**, including 171 live-adapter, six panel and 15 diagnostics checks. The focused diagnostics run also passed all 15. The browser and tool versions match those below. All 16 JavaScript and seven Python syntax checks passed, as did manifest JSON validation, the 16-file package and license byte comparisons, and `git diff --check origin/main`. The native toolbar run stopped before installation because Chromium rejected its SUID sandbox helper. Signed-in Discord, live deletion, other browsers and assistive technology were untested.
+
 ### Test 9, diagnostics and aggregate review
 
 The popup fixture drives the packaged form, panel, controller and download with invented DOM and a local substitute for Chrome tab and script injection. It exports a failed scan after panel closure, a confirmed fixture reaction removal and a read-only refresh. The retained chronology and the redacted header graph are checked in the downloaded JSON. The panel fixtures cover blocked multi-target trials, fresh acknowledgments after rescan and complete inclusion after a confirmed test.

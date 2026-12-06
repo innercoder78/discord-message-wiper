@@ -105,9 +105,25 @@ Discord forbids automating normal user accounts outside its OAuth2/bot API and s
 
 The owner reported a scan stopping after 2 ms in a one-on-one DM. The diagnostic found the account, one selected navigation link with a distinct peer, one matching history, one writable composer and a visible section labelled Channel header. It matched zero profile controls. Five rows were candidates and three ordinary rows had verified authors, including one matching the operator. There were zero action clicks or attempted deletions.
 
-The supplied findings for version 1.1 (lines 49–95) describe a route, selected navigation and header check that excluded explicit group-DM wording. Its review emphasized settings, counts, duration and the irreversible action. Test 9 shows that an exact aria-label lookup can block a real DM. It does not identify what the header button was called or establish a group-exclusive meaning for its artwork.
+The reported markup places `main.chatContent_*` directly inside `div.content_*`. Its parent `div.chat_*` also contains a separate wrapper for the labelled section and toolbar.
 
-The adapter accepts a single Show/Hide User Profile button identified by an explicit label, visible button text, or one unique visible descendant referenced by the button. Text-derived names require a toolbar and an explicit expanded state consistent with Show or Hide. Visible header account evidence must agree with the selected peer. Explicit group-type markers and ambiguous profile controls block review. A distinct sidebar peer plus a history and composer still leaves the conversation type unresolved if the header lacks positive DM evidence. The missing observation is a conversation-bound control or other rendered structure that establishes the one-on-one kind. The expanded header sample covers sections, nested toolbars, controls, headings, artwork, candidate identity sources and accessibility relationships. Whether Test 9 supplies such a control remains unknown.
+```text
+div.chat_*
+  div
+    section[aria-label="Channel header"]
+      div.toolbar_*
+  div.content_*
+    main.chatContent_*
+      message history
+```
+
+At `4a6b6db`, header discovery started inside `main.parentElement`, the content branch. That search could never reach the sibling section. An offline reproduction failed even with a known Show User Profile toggle. The actual profile-toggle label remains unknown.
+
+The supplied findings for version 1.1 (lines 49–95) describe a route, selected navigation and header check that excluded explicit group-DM wording. Its review emphasized settings, counts, duration and the irreversible action.
+
+For this sibling layout, the adapter anchors discovery to the active history's main, its direct content parent and that parent's chat container. It requires one visible main and one direct content pane in that chat. The section must belong to the unique plain header wrapper immediately before the content pane. Only a single direct toolbar in that section can supply its toggle. Diagnostics distinguish failure to bind a unique header from a bound header with missing or ambiguous toggle evidence.
+
+Positive one-on-one verification still requires a distinct sidebar peer and one recognized Show/Hide User Profile control. The control can use an explicit label, visible button text, or a unique visible descendant referenced by the button. Text-derived names require a toolbar and a corroborating expanded state. Conflicting header identity or group-DM evidence blocks the scan. The fixture verifies header location and these decisions. Recognition of the actual Test 9 toggle remains unverified.
 
 ## Diagnostic evidence
 

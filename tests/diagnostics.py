@@ -198,7 +198,7 @@ def diagnostic_checks(browser):
         assert conversation["headerControls"]["count"] == 1 and conversation["matchedDmProfileControls"]["count"] == 0
         assert conversation["check"]["result"] == "failed"
         assert all(item["controls"]["count"] == 1 for item in conversation["headerEvidence"])
-        record("Test 9 section and nested toolbar expose private controls structurally while ambiguous DM stays blocked")
+        record("in-main section and nested toolbar expose private controls structurally while ambiguous DM stays blocked")
         page.locator("section button").evaluate("el => el.setAttribute('aria-label','Show User Profile')")
         assert run()["conversation"]["check"]["result"] == "matched"
         page.locator("section button").evaluate("""el => {
@@ -221,6 +221,67 @@ def diagnostic_checks(browser):
         page.locator("main header").evaluate("el=>el.textContent='PrivateConversation'")
         assert run()["conversation"]["check"]["result"] == "failed"
         record("nested toolbar counts one profile toggle and explicit group evidence blocks it")
+
+        def sibling_header_scene():
+            scene(dm=True)
+            page.locator("main").evaluate("""main => {
+                const chat = document.createElement('div');
+                chat.className = 'chat_fixture';
+                chat.innerHTML = '<div><section aria-label="Channel header"><div class="toolbar_fixture">' +
+                    '<button aria-label="Show User Profile">Profile</button></div></section></div>' +
+                    '<div class="content_fixture"></div>';
+                main.querySelector('header').remove();
+                main.replaceWith(chat);
+                main.className = 'chatContent_fixture';
+                chat.lastElementChild.append(main);
+            }""")
+
+        sibling_header_scene()
+        page.locator(".chat_fixture").evaluate("""chat => chat.insertAdjacentHTML('beforebegin',
+            '<div class="chat_decoy"><div><section aria-label="Channel header"><div class="toolbar_decoy">' +
+            '<button aria-label="Hide User Profile">Profile</button></div></section></div>' +
+            '<div class="content_decoy"><main class="chatContent_decoy">Other pane</main></div></div>')""")
+        conversation = run()["conversation"]
+        assert conversation["check"]["result"] == "matched", conversation["check"]
+        assert conversation["matchedHeaderRegions"]["count"] == 2 and conversation["matchedDmProfileControls"]["count"] == 1
+        assert all(not item["inMain"] for item in conversation["headerEvidence"] if item["matched"])
+        record("Test 9 sibling header binds to the active history with an unrelated chat header outside its shell")
+
+        page.locator(".toolbar_fixture button").evaluate("el=>el.setAttribute('aria-label','PrivateDisplayName')")
+        page.locator(".chat_fixture section").evaluate("""el=>el.insertAdjacentHTML('afterbegin',
+            '<button aria-label="Show User Profile">Outside the toolbar</button>')""")
+        conversation = run()["conversation"]
+        assert conversation["primaryHeader"] is not None
+        assert conversation["matchedHeaderRegions"]["count"] == 2 and conversation["matchedDmProfileControls"]["count"] == 0
+        assert conversation["check"]["result"] == "failed" and "toggle" in conversation["check"]["reason"]
+        page.locator(".chat_fixture > div").first.evaluate("el=>el.remove()")
+        conversation = run()["conversation"]
+        assert conversation["primaryHeader"] is None
+        assert conversation["matchedHeaderRegions"]["count"] == conversation["matchedDmProfileControls"]["count"] == 0
+        assert conversation["check"]["result"] == "failed" and "header" in conversation["check"]["reason"]
+        assert "toggle" not in conversation["check"]["reason"]
+        record("unknown control and missing sibling header give distinct failures without borrowing the other chat's toggle")
+
+        sibling_header_scene()
+        page.locator(".chat_fixture section").evaluate("el=>el.insertAdjacentHTML('afterbegin','<h2>Group DM</h2>')")
+        assert "Group DM" in run()["conversation"]["check"]["reason"]
+        page.locator(".chat_fixture h2").evaluate("el=>el.remove()")
+        page.locator(".chat_fixture section").evaluate(
+            "(el,id)=>el.insertAdjacentHTML('afterbegin','<a href=/users/'+id+'>PrivateDisplayName</a>')", ACCOUNT)
+        assert "disagree" in run()["conversation"]["check"]["reason"]
+        record("group wording and conflicting peer identity in a sibling header each block the DM")
+
+        sibling_header_scene()
+        page.locator(".content_fixture").evaluate("""el=>el.insertAdjacentHTML('afterend',
+            '<div class="content_secondary"><main class="chatContent_secondary">Other pane</main></div>')""")
+        assert run()["conversation"]["check"]["result"] == "failed"
+        page.locator(".content_secondary").evaluate("el=>el.remove()")
+        page.locator(".content_fixture").evaluate("el=>el.setAttribute('role','complementary')")
+        assert run()["conversation"]["check"]["result"] == "failed"
+        page.locator(".content_fixture").evaluate("el=>el.removeAttribute('role')")
+        page.locator(".chat_fixture > div").first.evaluate("el=>el.before(el.cloneNode(true))")
+        assert run()["conversation"]["check"]["result"] == "failed"
+        record("competing content panes and competing sibling header wrappers each block the DM")
 
         scene(dm=True)
         page.locator("aside").evaluate("el => el.remove()")

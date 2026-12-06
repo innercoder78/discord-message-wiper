@@ -261,6 +261,7 @@
   const historyCandidates = select(document, d.historySelector + ',[data-list-id="chat-messages"],[class*="scrollerInner_"],[role="log"]')
     .concat(mainRegions.flatMap(region => select(region, 'ol,[role="list"]')));
   const headers = main ? d.headerRegions(main,list) : [];
+  const dmHeader = d.dmHeaderEvidence(main,headers);
   const headerCandidates = select(document,d.headerSelector);
   const sampledHeaders = [...new Set([...headers,...headerCandidates])].slice(0,sampleLimit);
   const conversation = {
@@ -294,7 +295,8 @@
       identitySources:sample(select(region,'img,a[href^="/users/"]')),
       headings:sample(select(region,'h1,h2,h3,[role="heading"]'))
     })),
-    matchedDmProfileControls:sample(d.dmProfileControls(headers))
+    primaryHeader:describe(dmHeader.primary),
+    matchedDmProfileControls:sample(dmHeader.toggles)
   };
 
   const exactRows = select(document, d.rows);

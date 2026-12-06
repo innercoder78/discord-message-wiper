@@ -107,12 +107,29 @@
     return visible(main, composerSelector).filter(el => !el.closest(rows) && enabled(el));
   }
   const toolbarSelector = '[role="toolbar"],div:is([class^="toolbar_"],[class*=" toolbar_"])';
-  const headerSelector = 'header,section[aria-label="Channel header" i],' + toolbarSelector;
+  const channelHeader = 'section[aria-label="Channel header" i]';
+  const headerSelector = 'header,' + channelHeader + ',' + toolbarSelector;
   const outsideHeader = 'aside,nav,[role="navigation"],[role="complementary"],' + surfaces + ',' + nested + ',' + rows;
   function headerRegions(main, list) {
-    return visible(main.parentElement, headerSelector).filter(bar =>
+    const content = main.parentElement;
+    const regions = visible(content, headerSelector).filter(bar =>
       !list.contains(bar) && !bar.closest(outsideHeader) &&
-      (bar.closest('main,[role="main"]') === main || bar.closest('header,section[aria-label="Channel header" i]')?.parentElement === main.parentElement));
+      (bar.closest('main,[role="main"]') === main || bar.closest('header,' + channelHeader)?.parentElement === content));
+
+    // Test 9 placed the header and the active history in separate direct children of one chat.
+    const chat = content.parentElement;
+    const contentSelector = 'div:is([class^="content_"],[class*=" content_"])';
+    if (!main.matches('main:is([class^="chatContent_"],[class*=" chatContent_"])') ||
+        !content.matches(contentSelector) || !chat?.matches('div:is([class^="chat_"],[class*=" chat_"])')) return regions;
+    if (main.closest(outsideHeader) || single(visible(chat,':scope > ' + contentSelector)) !== content ||
+        single(visible(chat,'main,[role="main"]')) !== main) return [];
+
+    const siblings = visible(chat,':scope > div:not([class]):not([role]) > ' + channelHeader)
+      .filter(el => !el.closest(outsideHeader));
+    if (!siblings.length) return regions;
+    const header = single(siblings);
+    if (!header || header.parentElement !== content.previousElementSibling) return [];
+    return [...regions,header,...visible(header,':scope > div:is([class^="toolbar_"],[class*=" toolbar_"])')];
   }
   function profileToggle(button) {
     if (button.closest(outsideHeader) || button.closest('[aria-hidden="true"],[inert]')) return false;
@@ -133,9 +150,14 @@
     if (!toggle.test(text) || (name !== null && name.trim().toLowerCase() !== text.toLowerCase())) return false;
     return button.getAttribute('aria-expanded') === (/^Hide/i.test(text) ? 'true' : 'false');
   }
-  function dmProfileControls(regions) {
-    return [...new Set(regions.flatMap(bar =>
-      visible(bar,'button,[role="button"]').filter(profileToggle)))];
+  function dmHeaderEvidence(main, regions) {
+    const headers = regions.filter(el => el.matches('header,' + channelHeader));
+    const candidates = headers.length ? headers : regions;
+    const primary = single(candidates.filter(el => !candidates.some(parent => parent !== el && parent.contains(el))));
+    if (!primary) return {primary:null, toggles:[]};
+    // Only the sibling section's directly bound toolbar can supply its profile toggle.
+    const root = main.parentElement.contains(primary) ? primary : single(regions.filter(el => el.parentElement === primary));
+    return {primary, toggles:root ? visible(root,'button,[role="button"]').filter(profileToggle) : []};
   }
   function channelIconNames(nav) {
     const icons = visible(nav, 'svg').filter(svg => !svg.closest('button,[role="button"]'));
@@ -177,10 +199,9 @@
           channelIconNames(region).some(name => groupLabel.test(name));
       });
       if (groupEvidence) reject('Group DM evidence is visible. Only one-on-one DMs are supported.');
-      const headers = regions.filter(region => region.matches('header,section[aria-label="Channel header" i]'));
-      const candidates = headers.length ? headers : regions;
-      const primary = single(candidates.filter(el => !candidates.some(parent => parent !== el && parent.contains(el))));
-      if (!primary || !single(dmProfileControls([primary]))) reject('Cannot verify a one-on-one DM. The selected peer needs one identifiable user-profile toggle in the conversation header.');
+      const {primary,toggles} = dmHeaderEvidence(main,regions);
+      if (!primary) reject('Cannot verify a one-on-one DM. No unique conversation header could be bound to the active history.');
+      if (!single(toggles)) reject('Cannot verify a one-on-one DM. The selected peer needs one identifiable user-profile toggle in the conversation header.');
     } else {
       const names = channelIconNames(nav);
       if (!names.length || !names.every(name => /^(?:Text|Text Channel|Text icon|Text Channel icon)$/i.test(name))) {
@@ -416,7 +437,7 @@
     scope, sameScope, rowInfo, reactions, inspectMore, clickability, uniqueId, menuEvidence, boundToRow, surfaceControls, feedback,
     EvidenceError, account, currentAccount, accountPanels, profileControls, activeRoute, selectedLinks, writableComposers,
     accountSources, rowSelectors,
-    headerSelector, headerRegions, dmProfileControls, channelIconNames, reactionControls, reactionGroups, reactionIdentity, controls,
+    headerSelector, headerRegions, dmHeaderEvidence, channelIconNames, reactionControls, reactionGroups, reactionIdentity, controls,
     rowId, nested, historySelector, panelSelector, stripSelector, profileSelector, settingsSelector, wrapperSelector,
     composerSelector, reactionSelector, messageWrapper, addReaction});
 })();
