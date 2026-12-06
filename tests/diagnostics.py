@@ -2,14 +2,14 @@
 import json
 
 from panel import Panel
-from live import ACCOUNT, PEER, CHANNEL, GUILD, OWN, OTHER, ROOT, NORMAL_CHIP, SUPER_CHIP, WRAPPED_CHIP, account_strip_markup, grouped_markup, masked_account_markup, scene_markup
+from live import ACCOUNT, PEER, CHANNEL, GUILD, OWN, OTHER, ROOT, NORMAL_CHIP, SUPER_CHIP, WRAPPED_CHIP, unselected, account_strip_markup, grouped_markup, masked_account_markup, scene_markup
 
 
 DIAGNOSTICS = (ROOT / "extension/live/diagnostics.js").read_text(encoding="utf-8")
 SECRETS = (
     "PrivateDisplayName", "PrivateMessageBody", "PrivateConversation", "SecretSelector",
     "SecretAttribute", "SecretUrl", "PrivateAvatar", "PrivateEmoji", "abcdefab1234",
-    "2026-11-10", "08:20", "🥷", "👀", "eyes, ", ACCOUNT, PEER, CHANNEL, GUILD, OWN, OTHER,
+    "2026-11-10", "08:20", "🥷", "👀", "🤣", "rofl, ", "eyes, ", ACCOUNT, PEER, CHANNEL, GUILD, OWN, OTHER,
 )
 
 
@@ -166,11 +166,24 @@ def diagnostic_checks(browser):
         record("wrapped control diagnostics distinguish structure, identity, variant and selection with redacted evidence")
 
         strip = page.locator("li").last.locator('[id^="message-reactions-"]')
-        strip.evaluate("(el,html) => el.innerHTML=html", NORMAL_CHIP + SUPER_CHIP)
+        strip.evaluate("(el,html) => el.innerHTML=html", NORMAL_CHIP + SUPER_CHIP.replace("eyes", "rofl").replace("👀", "🤣"))
         reaction = run()["messages"]["rows"][-1]["reactions"]
         assert not reaction["incomplete"] and not reaction["reasons"]
         assert [(c["variant"], c["reason"]) for c in reaction["chips"]] == [("normal", None), ("super", None)]
         record("both selected variants reported without private artwork, counts or action labels")
+        strip.evaluate("(el,html) => el.innerHTML=html", NORMAL_CHIP + unselected(SUPER_CHIP))
+        reaction = run()["messages"]["rows"][-1]["reactions"]
+        assert not reaction["incomplete"] and [(c["identity"], c["selection"]) for c in reaction["chips"]] == [
+            ("Unicode sequence", "selected"), ("Unicode sequence", "unselected")]
+        record("mixed ownership retains only fixed identity and selection categories")
+        strip.evaluate("(el,html) => el.innerHTML=html", NORMAL_CHIP + SUPER_CHIP)
+        reaction = run()["messages"]["rows"][-1]["reactions"]
+        assert reaction["ambiguousSelectedIdentity"] and reaction["reasons"] == ["Both reaction variants claim current-account ownership."]
+        record("dual ownership records the conflict without raw reaction evidence")
+        strip.locator("img").last.evaluate("el => el.classList.add('hideEmoji_SecretSelector')")
+        reaction = run()["messages"]["rows"][-1]["reactions"]
+        assert reaction["incomplete"] and reaction["chips"][-1]["animating"] and reaction["chips"][-1]["selection"] == "uncertain"
+        record("temporary animation is sampled passively and redacted")
         strip.evaluate("(el,html) => el.innerHTML=html", NORMAL_CHIP.replace("your reaction", "your super reaction"))
         reaction = run()["messages"]["rows"][-1]["reactions"]
         assert reaction["incomplete"] and reaction["reasons"] == ["Reaction variant could not be verified."]

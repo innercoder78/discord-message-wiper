@@ -314,65 +314,96 @@
     state:'Reaction selected state could not be verified.',
     conflict:'Reaction selection signals conflict.',
     structure:'Reaction structure or row binding could not be verified.',
+    ownership:'Both reaction variants claim current-account ownership.',
+    animation:'Reaction artwork is temporarily animating.',
     duplicate:'A reaction has duplicate emoji and variant evidence.'
   });
-  function countedArtworkMatches(img, labelName) {
-    const glyph = img.alt;
-    if (!img.matches('.emoji[data-type="emoji"][draggable="false"]') || img.dataset.name !== glyph ||
-        img.hasAttribute('aria-labelledby')) return false;
-    const title = img.getAttribute('title');
-    for (const hint of [title, img.getAttribute('aria-label')]) {
-      if (hint !== null && hint !== glyph && hint !== labelName) return false;
+  const animationSelector = ['shakeReaction','effectsWrapper','effect','hideEmoji'].map(stem =>
+    '[class^="' + stem + '_"],[class*=" ' + stem + '_"]').join(',');
+  const unicodeEmoji = /^\p{RGI_Emoji}$/v;
+  const customAsset = /^\/emojis\/(\d{15,22})\.(?:webp|png|gif|jpe?g)$/;
+  function artworkKey(source, glyph, counted) {
+    if (!source || !URL.canParse(source, location.href)) return;
+    const url = new URL(source, location.href);
+    if (url.username || url.password) return;
+    if (url.origin === 'https://cdn.discordapp.com') {
+      const id = customAsset.exec(url.pathname)?.[1];
+      if (id) return 'custom/' + id;
     }
-    if (labelName === glyph) return true;
-    // "eyes" is the only observed English alias. Other names need a matching
-    // tooltip on the artwork in addition to its Unicode identity.
-    if (glyph === '👀' || labelName === 'eyes') return glyph === '👀' && labelName === 'eyes';
-    return title === labelName && /^[a-z][a-z0-9 _:+-]*$/i.test(labelName);
+    if (url.origin === location.origin && url.pathname.startsWith('/assets/') &&
+        (!counted || url.pathname.endsWith('.svg')) && unicodeEmoji.test(glyph)) return glyph;
+  }
+  function countedArtworkMatches(img, control, description, custom) {
+    const name = img.alt;
+    if (!description.trim() || !img.matches('.emoji[data-type="emoji"][draggable="false"]') ||
+        !img.complete || !img.naturalWidth || !img.currentSrc ||
+        img.matches('[aria-labelledby],[data-id],[data-emoji-id]') || img.closest('[hidden],[aria-hidden="true"],[inert]') ||
+        (img.parentElement !== control && img.parentElement.parentElement !== control)) return false;
+    for (const attr of ['title','aria-label']) {
+      const hint = img.getAttribute(attr);
+      if (hint !== null && hint !== name && hint !== description) return false;
+    }
+    if (custom) {
+      return !unicodeEmoji.test(name) && !unicodeEmoji.test(description) &&
+        (name === description || name === ':' + description + ':') &&
+        (!img.hasAttribute('data-name') || [description,name].includes(img.dataset.name));
+    }
+    return img.currentSrc === img.src && img.dataset.name === name &&
+      (!unicodeEmoji.test(description) || description === name);
   }
   function reactionIdentity(control, group, pressed) {
-    const img = single(visible(control, 'img'));
-    if (!img || control.hasAttribute('aria-labelledby') || img.closest('button,[role="button"]') !== control ||
-        !URL.canParse(img.currentSrc || img.src, location.href)) return {reason:reactionReason.identity};
-    const url = new URL(img.currentSrc || img.src, location.href);
-    const custom = url.origin === 'https://cdn.discordapp.com' && /^\/emojis\/(\d{15,22})\.(?:webp|png|gif)$/.exec(url.pathname);
-    const name = img.alt;
-    const unicode = url.origin === location.origin && url.pathname.startsWith('/assets/') && /^\p{RGI_Emoji}$/v.test(name);
-    if (!name || (!custom && !unicode) || (unicode && img.hasAttribute('data-name') && img.dataset.name !== name)) {
+    if (group.matches(animationSelector) || group.querySelector(animationSelector)) {
+      return {reason:reactionReason.animation, animating:true};
+    }
+    const label = control.getAttribute('aria-label') || '';
+    const counted = /^([^,\r\n]+), ([1-9]\d*) (super )?(reactions?), press to (remove your (?:super )?reaction|(?:super )?react)$/.exec(label);
+    const img = single(all(control, 'img'));
+    if (!shown(img) || control.hasAttribute('aria-labelledby') || img.closest('button,[role="button"]') !== control ||
+        control.querySelector('svg,canvas,video,picture,object,[role="img"]:not(img)') || img.hasAttribute('srcset')) {
       return {reason:reactionReason.identity};
     }
-    const emoji = custom ? 'custom/' + custom[1] : name;
-    const label = control.getAttribute('aria-label') || '';
-    const counted = /^([^,\r\n]+), ([1-9]\d*) (super )?(reactions?), press to remove your (super )?reaction$/.exec(label);
+    const name = img.alt;
+    const emoji = artworkKey(img.getAttribute('src'), name, counted);
+    if (!name || !emoji || (img.currentSrc && artworkKey(img.currentSrc, name, counted) !== emoji)) {
+      return {reason:reactionReason.identity};
+    }
+    const custom = emoji.startsWith('custom/');
+    const identityClass = custom ? 'custom asset' : 'Unicode sequence';
+    if (!custom && img.hasAttribute('data-name') && img.dataset.name !== name) return {reason:reactionReason.identity};
     if (!counted) {
+      // A counted control with a damaged instruction must never be admitted
+      // by the older explicit-variant fixture shape.
+      if (control.matches('[aria-expanded][tabindex]') && img.matches('.emoji[data-type="emoji"]')) {
+        return {reason:reactionReason.variant};
+      }
       const prefix = name + ', ';
       if (label.startsWith(prefix)) {
         const variant = /^(normal|super) reaction$/i.exec(label.slice(prefix.length))?.[1].toLowerCase();
-        return variant ? {emoji, variant} : {emoji, reason:reactionReason.variant};
+        return variant ? {emoji, identityClass, variant} : {emoji, reason:reactionReason.variant};
       }
       return label === name ? {emoji, reason:reactionReason.variant} : {reason:reactionReason.identity};
     }
 
-    const [, labelName, numeral, countedSuper, noun, removalSuper] = counted;
-    if (!unicode || !url.pathname.endsWith('.svg') || !countedArtworkMatches(img, labelName)) {
-      return {reason:reactionReason.identity};
-    }
-    if (!control.closest(accessorySelector) || control.parentElement !== group ||
+    const [, description, numeral, superCount, noun, action] = counted;
+    if (!control.closest(accessorySelector) || !control.closest(stripIdSelector)?.matches('[class^="reactions_"],[class*=" reactions_"]') ||
+        control.parentElement !== group ||
         !group.matches('div:not([role],[tabindex]):is(' + chipSelector + ')') ||
         !control.matches('div[role="button"][tabindex="0"][aria-expanded="false"]:is([class^="reactionInner_"],[class*=" reactionInner_"])') ||
-        single(all(group, 'button,[role="button"]')) !== control || control.querySelector(nestedReactionEvidence)) {
+        single(all(group, 'button,[role="button"]')) !== control || control.querySelector(nestedReactionEvidence + ',a,[tabindex]')) {
       return {reason:reactionReason.structure};
     }
-    if (pressed !== 'true' || !group.matches('[class^="reactionMe_"],[class*=" reactionMe_"]')) {
-      return {reason:reactionReason.conflict};
-    }
-    if (!['false','true'].includes(control.getAttribute('aria-disabled'))) return {reason:reactionReason.state};
-    const count = single(visible(control, '[class^="reactionCount_"],[class*=" reactionCount_"]'));
-    if (count?.innerText?.trim() !== numeral || (numeral === '1') !== (noun === 'reaction')) {
-      return {reason:reactionReason.count};
-    }
-    if (countedSuper !== removalSuper) return {emoji, reason:reactionReason.variant};
-    return {emoji, variant:countedSuper ? 'super' : 'normal', countedLabel:true};
+    // The control describes the reaction. Its single ordinary image supplies the
+    // identity. Optional descriptions may corroborate it but cannot override it.
+    if (!countedArtworkMatches(img, control, description, custom)) return {reason:reactionReason.identity};
+    const selected = action.startsWith('remove your ');
+    if (selected !== (pressed === 'true') ||
+        selected !== group.matches('[class^="reactionMe_"],[class*=" reactionMe_"]')) return {reason:reactionReason.conflict};
+    if (control.getAttribute('aria-disabled') !== 'false' || !enabled(control)) return {reason:reactionReason.state};
+    const count = single(all(control, '[class^="reactionCount_"],[class*=" reactionCount_"]'));
+    if (!shown(count) || count.parentElement !== control || count.contains(img) || count.closest('[aria-hidden="true"]') ||
+        count.innerText.trim() !== numeral || (numeral === '1') !== (noun === 'reaction')) return {reason:reactionReason.count};
+    if (!!superCount !== action.includes('super ')) return {emoji, reason:reactionReason.variant};
+    return {emoji, identityClass, variant:superCount ? 'super' : 'normal', countedLabel:true};
   }
   const accessorySelector = '[id^="message-accessories-"]';
   const stripIdSelector = '[id^="message-reactions-"]';
@@ -411,7 +442,8 @@
     const pressed = control.getAttribute('aria-pressed');
     if (!['true','false'].includes(pressed)) return {reason:reactionReason.state};
     const mine = group.matches('[class^="reactionMe_"],[class*=" reactionMe_"]');
-    if ((mine && pressed !== 'true') || ['aria-selected','aria-checked'].some(attr =>
+    if ((mine && pressed !== 'true') || ['aria-pressed','aria-selected','aria-checked'].some(attr =>
+      group.hasAttribute(attr) && group.getAttribute(attr) !== pressed) || ['aria-selected','aria-checked'].some(attr =>
       control.hasAttribute(attr) && control.getAttribute(attr) !== pressed)) return {reason:reactionReason.conflict};
     return {...reactionIdentity(control,group,pressed), control, group, strip:control.closest(stripIdSelector),
       accessories:control.closest(accessorySelector), enabled:enabled(control), pressed};
@@ -438,7 +470,14 @@
     for (const chip of candidates) {
       if (chip.reason) continue;
       const duplicate = candidates.some(other => other !== chip && other.emoji === chip.emoji && other.variant === chip.variant);
-      if (duplicate) {
+      const ownershipConflict = chip.pressed === 'true' && candidates.some(other =>
+        !other.reason && other.pressed === 'true' && other.emoji === chip.emoji && other.variant !== chip.variant &&
+        (chip.countedLabel || other.countedLabel));
+      if (ownershipConflict) {
+        chip.blockedReason = reactionReason.ownership;
+        reasons.add(reactionReason.ownership);
+        ambiguousSelectedIdentity = true;
+      } else if (duplicate) {
         chip.blockedReason = reactionReason.duplicate;
         reasons.add(reactionReason.duplicate);
         if (chip.enabled && chip.pressed === 'true') ambiguousSelectedIdentity = true;

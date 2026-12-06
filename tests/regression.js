@@ -171,13 +171,13 @@
   await test('reaction on retained operator message · reordered variants', () => {
     const row = f.addRow(f.first);
     const first = f.addReaction(row);
-    f.addReaction(row, 'wave', 'super');
+    f.addReaction(row, 'sparkle', 'super');
     review({ ...f.settings, deleteMessages: false });
     first.parentElement.append(first);
     confirm();
     clock.drain();
     states('complete', 'confirmed', 'confirmed');
-    equal(f.ledger, [['reaction', f.first, 'wave', 'normal'], ['reaction', f.first, 'wave', 'super']]);
+    equal(f.ledger, [['reaction', f.first, 'wave', 'normal'], ['reaction', f.first, 'sparkle', 'super']]);
   });
 
   await test('reaction eligibility rejects duplicate, disabled, wrong-account and count-only controls', () => {
@@ -1203,7 +1203,7 @@
     f.addRow(f.first, f.operator, 'River', start);
     const retained = f.addRow(f.second, f.peer, 'River', end);
     f.addReaction(retained);
-    f.addReaction(retained, 'wave', 'super');
+    f.addReaction(retained, 'sparkle', 'super');
     f.addReaction(retained, 'star');
     f.addReaction(retained, 'star');
     f.addReaction(f.addRow(third, f.peer, 'River', '2026-03-08T04:59:59.999Z'));
@@ -1212,7 +1212,7 @@
     const reviewed = [
       serverTarget(f.first, f.operator, 'River', 'message', '', '', start),
       serverTarget(f.second, f.peer, 'River', 'reaction', 'wave', 'normal', end),
-      serverTarget(f.second, f.peer, 'River', 'reaction', 'wave', 'super', end)
+      serverTarget(f.second, f.peer, 'River', 'reaction', 'sparkle', 'super', end)
     ];
     equal(scopedTargets(), reviewed);
     equal(Object.isFrozen(run.targets) && run.targets.every(Object.isFrozen), true);
@@ -1223,7 +1223,7 @@
     clock.drain();
     states('complete', 'confirmed', 'confirmed', 'confirmed');
     equal(scopedTargets(), reviewed);
-    equal(f.ledger, [...deletionLedger(f.first), ['reaction', f.second, 'wave', 'normal'], ['reaction', f.second, 'wave', 'super']]);
+    equal(f.ledger, [...deletionLedger(f.first), ['reaction', f.second, 'wave', 'normal'], ['reaction', f.second, 'sparkle', 'super']]);
     equal([f.records.get(late).deleted, lateChip.getAttribute('aria-pressed'), [...f.records.get(f.second).reactions]],
       [false, 'true', ['star/normal', 'heart/normal']]);
   });
@@ -1725,14 +1725,14 @@
     f.addRow(f.first, f.operator, 'River', start);
     const retained = f.addRow(f.second, f.peer, 'River', end);
     f.addReaction(retained);
-    f.addReaction(retained, 'wave', 'super');
+    f.addReaction(retained, 'sparkle', 'super');
     f.addReaction(f.addRow(third, f.peer, 'River', '2026-03-08T04:59:59.999Z'));
     f.addRow(fourth, f.operator, 'River', '2026-03-09T04:00:00.000Z');
     review({ ...f.settings, rangeMode: 'date', fromDate: '2026-03-08', toDate: '2026-03-08' });
     const reviewed = [
       threadTarget('public-thread', f.first, f.operator, 'River', 'message', '', '', start),
       threadTarget('public-thread', f.second, f.peer, 'River', 'reaction', 'wave', 'normal', end),
-      threadTarget('public-thread', f.second, f.peer, 'River', 'reaction', 'wave', 'super', end)
+      threadTarget('public-thread', f.second, f.peer, 'River', 'reaction', 'sparkle', 'super', end)
     ];
     equal(threadTargets(), reviewed);
     equal(Object.isFrozen(run.conversation) && Object.isFrozen(run.targets) && run.targets.every(Object.isFrozen), true);
@@ -1744,7 +1744,7 @@
     states('complete', 'confirmed', 'confirmed', 'confirmed');
     equal(threadTargets(), reviewed);
     equal(f.ledger, [...threadDeletion(), threadClick('reaction', f.second, 'wave', 'normal'),
-      threadClick('reaction', f.second, 'wave', 'super')]);
+      threadClick('reaction', f.second, 'sparkle', 'super')]);
     equal([...f.records].map(([message, record]) => [message, record.deleted, [...record.reactions]]), [
       [f.first, true, []], [f.second, false, ['heart/normal']], [third, false, ['wave/normal']],
       [fourth, false, []], [late, false, []]
@@ -2160,12 +2160,12 @@
     f.addRow(f.first, f.operator, 'River', start);
     const retained = f.addRow(f.second, f.peer, 'River', end);
     f.addReaction(retained);
-    f.addReaction(retained, 'wave', 'super');
+    f.addReaction(retained, 'sparkle', 'super');
     f.addReaction(f.addRow(fourth, f.peer, 'River', '2026-03-09T04:00:00.000Z'));
     review({ ...f.settings, rangeMode: 'date', fromDate: '2026-03-08', toDate: '2026-03-08' });
     const reviewed = [postTarget(f.first, f.operator, 'River', 'message', '', '', start),
       postTarget(f.second, f.peer, 'River', 'reaction', 'wave', 'normal', end),
-      postTarget(f.second, f.peer, 'River', 'reaction', 'wave', 'super', end)];
+      postTarget(f.second, f.peer, 'River', 'reaction', 'sparkle', 'super', end)];
     equal(threadTargets(), reviewed);
     const late = '300000000000040';
     f.addRow(late, f.operator, 'River', start);
@@ -2175,7 +2175,7 @@
     states('complete', 'confirmed', 'confirmed', 'confirmed');
     equal(threadTargets(), reviewed);
     equal(f.ledger, [...postDeletion, postClick('reaction', f.second, 'wave', 'normal'),
-      postClick('reaction', f.second, 'wave', 'super')]);
+      postClick('reaction', f.second, 'sparkle', 'super')]);
     equal([f.first, f.second, third, fourth, late].map(saved),
       [[true, []], [false, ['heart/normal']], [false, []], [false, ['wave/normal']], [false, []]]);
   });
@@ -2351,13 +2351,13 @@
     f.addReaction(row);
     f.addReaction(row, 'heart').dataset.channel = otherChannel;
     f.addReaction(row, 'star').dataset.account = f.peer;
-    f.addReaction(row, 'wave', 'super');
+    f.addReaction(row, 'sparkle', 'super');
     review();
-    equal(voiceTargets(), [voiceTarget(f.first, f.peer, 'River', 'reaction', 'wave', 'super')]);
+    equal(voiceTargets(), [voiceTarget(f.first, f.peer, 'River', 'reaction', 'sparkle', 'super')]);
     confirm();
     clock.drain();
     states('complete', 'confirmed');
-    equal(f.ledger, [voiceClick('reaction', f.first, 'wave', 'super')]);
+    equal(f.ledger, [voiceClick('reaction', f.first, 'sparkle', 'super')]);
     equal(saved(f.first), [false, ['wave/normal', 'heart/normal', 'star/normal']]);
   });
 
@@ -2544,12 +2544,12 @@
     f.addRow(f.first, f.operator, 'River', start);
     const retained = f.addRow(f.second, f.peer, 'River', end);
     f.addReaction(retained);
-    f.addReaction(retained, 'wave', 'super');
+    f.addReaction(retained, 'sparkle', 'super');
     f.addReaction(f.addRow(fourth, f.peer, 'River', '2026-03-09T04:00:00.000Z'));
     review({ ...f.settings, rangeMode: 'date', fromDate: '2026-03-08', toDate: '2026-03-08' });
     const reviewed = [voiceTarget(f.first, f.operator, 'River', 'message', '', '', start),
       voiceTarget(f.second, f.peer, 'River', 'reaction', 'wave', 'normal', end),
-      voiceTarget(f.second, f.peer, 'River', 'reaction', 'wave', 'super', end)];
+      voiceTarget(f.second, f.peer, 'River', 'reaction', 'sparkle', 'super', end)];
     equal(voiceTargets(), reviewed);
     const late = '300000000000040';
     f.addRow(late, f.operator, 'River', start);
@@ -2559,7 +2559,7 @@
     states('complete', 'confirmed', 'confirmed', 'confirmed');
     equal(voiceTargets(), reviewed);
     equal(f.ledger, [...voiceDeletion, voiceClick('reaction', f.second, 'wave', 'normal'),
-      voiceClick('reaction', f.second, 'wave', 'super')]);
+      voiceClick('reaction', f.second, 'sparkle', 'super')]);
     equal([f.first, f.second, third, fourth, late].map(saved),
       [[true, []], [false, ['heart/normal']], [false, []], [false, ['wave/normal']], [false, []]]);
   });

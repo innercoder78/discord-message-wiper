@@ -376,7 +376,9 @@
           let reason = chip.reason || null;
           if (!reason && !chip.enabled) reason = 'Reaction control is disabled.';
           else if (!reason && chip.pressed === 'false') reason = 'Reaction is unselected.';
-          return {node:describe(control), variant:chip.variant || null, enabled:d.enabled(control),
+          return {node:describe(control), identity:chip.identityClass || null, animating:chip.animating === true,
+            selection:chip.reason ? 'uncertain' : chip.pressed === 'true' ? 'selected' : 'unselected',
+            variant:chip.variant || null, enabled:d.enabled(control),
             reason:reason || chip.blockedReason || null};
         }),
         ambiguousSelectedIdentity:reactions.ambiguousSelectedIdentity
