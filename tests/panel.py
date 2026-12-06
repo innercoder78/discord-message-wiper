@@ -57,20 +57,20 @@ class Panel:
         }""", name)
         self.page.mouse.click(x,y)
 
-    def confirm(self, trial=True):
-        if trial:
-            self.click('This is a controlled test conversation. Test one selected target.')
-        self.click('I confirm this conversation and understand the selected actions cannot be undone by the extension.')
+    def confirm(self):
+        acknowledgment = self.evaluate("""function(){return [...this.querySelectorAll('label')]
+            .find(el=>el.textContent.includes('understand these actions are irreversible')).textContent.trim()}""")
+        self.click(acknowledgment)
         self.click('Type DELETE to confirm')
         self.page.keyboard.type('DELETE')
-        self.click('Act on reviewed targets')
+        self.click('Start')
 
 
 def panel_checks(browser):
     passed = 0
     with browser.new_context(offline=True, service_workers="block", timezone_id="UTC") as ctx:
         page = ctx.new_page()
-        ctx.route("**/*", lambda r: r.fulfill(body=html, content_type="text/html") if r.request.is_navigation_request() else r.abort())
+        ctx.route("**/*", lambda r: r.fulfill(body=html, content_type="text/html; charset=utf-8") if r.request.is_navigation_request() else r.abort())
         for dm in (True, False):
             path, html = scene_markup(dm, "mouseover")
             page.goto("https://discord.com" + path)
@@ -87,32 +87,51 @@ def panel_checks(browser):
                 assert "exceptionDetails" not in result, result
                 return result["result"].get("value")
 
-            for script in ("filters","dom","trace","session","panel"):
+            for script in ("filters","dom","diagnostics","trace","session","panel"):
                 isolated((ROOT / "extension/live" / (script + ".js")).read_text())
             settings = dict(kind="one-to-one" if dm else "server-text",everything=dm,messages=True,reactions=False,
-                            recordExecution=True,displayName="Same name",zone="UTC",fromDate="2026-11-10",toDate="2026-11-10",
+                            recordDiagnostics=True,displayName="Same name",zone="UTC",fromDate="2026-11-10",toDate="2026-11-10",
                             **{"from":1794268800000,"to":1794355199999})
             launch = "launchDiscordWiper(" + json.dumps(settings) + ",location.href)"
+            mixed = {**settings, "reactions": True}
+            assert isolated("launchDiscordWiper(" + json.dumps(mixed) + ",location.href)") == "opened"
+            ui.wait("Start requires exactly one eligible target")
+            ui.click("I confirm this is a controlled test conversation and understand these actions are irreversible.")
+            ui.click("Type DELETE to confirm")
+            page.keyboard.type("DELETE")
+            assert ui.evaluate("""function(){return !this.querySelector('details,#targets') &&
+                this.querySelectorAll('input[type=checkbox]').length===1 &&
+                [...this.querySelectorAll('button')].find(b=>b.textContent==='Start').disabled}""")
+            assert not page.evaluate("clicks.length")
+            ui.click("Close review")
             assert isolated(launch) == "opened"
             assert isolated(launch) == "existing"
             assert "1 message ·" in ui.text()
             assert page.evaluate("typeof launchDiscordWiper==='undefined' && document.documentElement.lastElementChild.shadowRoot===null")
-            ui.evaluate("""function(){const b=[...this.querySelectorAll('button')].find(b=>b.textContent==='Act on reviewed targets');
+            ui.evaluate("""function(){const b=[...this.querySelectorAll('button')].find(b=>b.textContent==='Start');
                 b.disabled=false; b.click();}""")
             assert "1 message ·" in ui.text() and not page.evaluate("clicks.length")
             # The reviewed toolbar occupies the panel's default corner while running.
             page.locator('ol > li').first.locator('[aria-label=More]').evaluate(
                 "el=>{el.style.cssText='position:fixed;bottom:50px;right:50px;width:24px;height:24px'}")
+            # Changing the reviewed revision clears both forms of consent.
+            ui.click("I confirm this is a controlled test conversation and understand these actions are irreversible.")
+            ui.click("Type DELETE to confirm")
+            page.keyboard.type("DELETE")
+            ui.click("Scan again")
+            assert ui.evaluate("""function(){return !this.querySelector('input[type=checkbox]').checked
+                && this.querySelector('input[type=text]').value===''
+                && [...this.querySelectorAll('button')].find(b=>b.textContent==='Start').disabled}""")
             ui.confirm()
             ui.click('Pause')
             page.wait_for_timeout(1250)
             assert 'Paused.' in ui.text() and not page.evaluate("clicks.length")
             ui.click('Resume')
-            ui.wait('Confirmed')
-            assert 'Confirmed' in ui.text(), ui.text()
+            ui.wait('Confirmed deletions: 1')
+            assert 'Confirmed deletions: 1' in ui.text(), ui.text()
             assert page.evaluate("clicks") == ['More','Delete Message','Delete']
             assert page.locator('ol > li').count() == 1
-            events = isolated("discordWiperExecutionReport().events")
+            events = isolated("discordWiperDiagnostics.latest().executionDiagnostics.events")
             assert any(e['type'] == 'panel covers point' and e['panelHit'] for e in events)
             assert any(e['type'] == 'panel reposition checked' and not e['panelHit'] for e in events)
             # A new scan in this proven scope automatically includes all remaining
@@ -133,11 +152,13 @@ def panel_checks(browser):
                 wire_delete(page, "receipt", message=mid)
             ui.click("Scan again")
             expected = 3 if dm else 2
-            assert ui.evaluate("""function(){return [this.querySelectorAll('#targets p').length,
-                this.querySelectorAll('#targets input').length]}""") == [expected, 0]
-            ui.confirm(trial=False)
+            assert f"{expected} messages ·" in ui.text()
+            assert ui.evaluate("""function(){return !this.querySelector('details,#targets')
+                && this.querySelectorAll('input[type=checkbox]').length===1}""")
+            assert all(mid not in ui.text() for mid in new_ids)
+            ui.confirm()
             ui.wait(f"{expected} of {expected} settled")
-            assert ui.text().count("Confirmed") == expected and page.locator('ol > li').count() == 4 - expected
+            assert f"Confirmed deletions: {expected}" in ui.text() and page.locator('ol > li').count() == 4 - expected
             print("PASS  confirmed trial enables automatic inclusion for " + ("Everything" if dm else "selected dates"))
             passed += 1
             ui.click('Close review')
@@ -150,7 +171,7 @@ def panel_checks(browser):
             wire_delete(page, "receipt")
             frame = ui.cdp.send("Page.getFrameTree")["frameTree"]["frame"]["id"]
             world = ui.cdp.send("Page.createIsolatedWorld", {"frameId":frame,"worldName":"panel-fixture"})["executionContextId"]
-            for script in ("filters","dom","trace","session","panel"):
+            for script in ("filters","dom","diagnostics","trace","session","panel"):
                 isolated((ROOT / "extension/live" / (script + ".js")).read_text())
             assert isolated(launch) == "opened"
             ui.confirm()

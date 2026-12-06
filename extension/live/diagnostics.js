@@ -1,5 +1,30 @@
-// This injected script returns only a sanitized snapshot from the isolated world.
-(() => {
+// Keep the last recorded scan in this isolated document. Standalone snapshots are read-only.
+((inspect) => {
+  'use strict';
+  if (globalThis.discordWiperDiagnostics) return;
+  let recorded;
+  function snapshot() {
+    try { return inspect(); } catch { return {status:'incomplete'}; }
+  }
+
+  function collect() {
+    const passive = snapshot();
+    if (passive.status !== 'complete') return passive;
+    if (recorded?.executionDiagnostics) {
+      recorded.currentSnapshot = passive.report;
+    } else {
+      recorded = {...passive.report, inspection:passive.status, executionDiagnostics:null};
+    }
+    return {status:'complete', report:recorded};
+  }
+  globalThis.discordWiperDiagnostics = Object.freeze({snapshot:collect, latest:() => recorded,
+    begin(trace) {
+      const passive = snapshot();
+      recorded = {...passive.report, schemaVersion:2, inspection:passive.status, executionDiagnostics:trace.report};
+      return recorded;
+    }
+  });
+})(() => {
   'use strict';
   const d = globalThis.DiscordWiperDOM;
   if (globalThis.discordWiperActionInProgress?.()) return {status:'busy'};
@@ -9,6 +34,8 @@
 
   const sampleLimit = 12;
   const rowLimit = 24;
+  const nodeLimit = 512;
+  let omittedNodeVisits = 0;
   const graph = [];
   const references = new WeakMap();
   const relationships = [];
@@ -41,7 +68,8 @@
     'Public Thread', 'Private Thread', 'Thread', 'Forum', 'Forum Channel', 'Voice', 'Voice Channel', 'Voice Chat',
     'Stage Channel', 'More', 'More Options', 'More message actions', 'Edit Message', 'Delete Message', 'Delete',
     'Message deleted', 'Message deleted.', 'Message deleted!', 'Add Reaction', 'Reply', 'Forward', 'Send a gift',
-    'Mute', 'Deafen'
+    'Mute', 'Deafen', 'Start Voice Call', 'Start Video Call', 'Pinned Messages', 'Add Friends to DM',
+    'Show Member List', 'Hide Member List', 'Search', 'Inbox', 'Help'
   ];
   const roles = new Set(('alert application button checkbox complementary dialog document feed group heading img link list ' +
     'listbox listitem log main menu menuitem menuitemcheckbox menuitemradio navigation none option presentation region ' +
@@ -121,6 +149,10 @@
   function describe(el) {
     if (!el) return null;
     if (references.has(el)) return references.get(el);
+    if (graph.length >= nodeLimit) {
+      omittedNodeVisits++;
+      return null;
+    }
     const ref = graph.length + 1;
     references.set(el, ref);
     const tag = tags.has(el.localName) ? el.localName : '<other>';
@@ -228,6 +260,10 @@
   const mainRegions = select(document, 'main,[role="main"]');
   const historyCandidates = select(document, d.historySelector + ',[data-list-id="chat-messages"],[class*="scrollerInner_"],[role="log"]')
     .concat(mainRegions.flatMap(region => select(region, 'ol,[role="list"]')));
+  const headers = main ? d.headerRegions(main,list) : [];
+  const dmHeader = d.dmHeaderEvidence(main,headers);
+  const headerCandidates = select(document,d.headerSelector);
+  const sampledHeaders = [...new Set([...headers,...headerCandidates])].slice(0,sampleLimit);
   const conversation = {
     check:outcome(scope),
     route:routePattern(location.pathname),
@@ -246,8 +282,21 @@
     matchedHistories:sample(historyMatches),
     composers:sample(select(document, '[role="textbox"],[contenteditable="true"]')),
     matchedComposers:sample(main ? d.writableComposers(main) : []),
-    headerControls:sample(select(document, 'header button,header [role="button"],[role="toolbar"] button,[role="toolbar"] [role="button"]')),
-    matchedDmProfileControls:sample(main ? d.dmProfileControls(main,list) : [])
+    headerCandidates:sample(headerCandidates),
+    matchedHeaderRegions:sample(headers),
+    headerControls:sample(headerCandidates.flatMap(region => select(region,controls + ',a[href],[tabindex]'))),
+    headerEvidence:sampledHeaders.map(region => ({
+      node:describe(region), matched:headers.includes(region), inMain:!!main?.contains(region), children:sample(region.children),
+      controls:sample(select(region,controls + ',a[href],[tabindex]')),
+      buttonLabels:select(region,controls).slice(0,sampleLimit).map(el => ({
+        node:describe(el), visibleText:uiLabel(el.innerText), title:uiLabel(el.getAttribute('title'))
+      })),
+      artwork:sample(select(region,'svg,[role="img"],img')),
+      identitySources:sample(select(region,'img,a[href^="/users/"]')),
+      headings:sample(select(region,'h1,h2,h3,[role="heading"]'))
+    })),
+    primaryHeader:describe(dmHeader.primary),
+    matchedDmProfileControls:sample(dmHeader.toggles)
   };
 
   const exactRows = select(document, d.rows);
@@ -373,10 +422,9 @@
   return {
     status:'complete',
     report:{
-      schemaVersion:1, limits:{nodesPerSample:sampleLimit, rows:rowLimit},
+      schemaVersion:2, limits:{nodesPerSample:sampleLimit, rows:rowLimit, nodes:nodeLimit}, omittedNodeVisits,
       account, conversation, messages:{candidates:rowCandidates.length, selectorMatches:exactRows.length,
-        excludedInSample:exclusions, rows}, actions, executionDiagnostics:globalThis.discordWiperExecutionReport?.() || null,
-      lastExecutionFailure:globalThis.discordWiperLastFailure?.() || null, nodes:graph
+        omitted:rowCandidates.length - rows.length, excludedInSample:exclusions, rows}, actions, nodes:graph
     }
   };
-})();
+});

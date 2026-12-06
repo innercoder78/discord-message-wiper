@@ -3,23 +3,23 @@
   const $ = id => document.getElementById(id);
   if (location.protocol !== 'chrome-extension:') return;
   let pending = false, report, inspecting = false;
-  const debugging = () => $('debug-mode').checked;
+  const recording = () => $('record-diagnostics').checked;
   function filter() {
     const everything = $('all').checked, fromDate = $('from').value, toDate = $('to').value;
     const {from,to} = ReviewFilters.dateBounds({rangeMode:'date', fromDate, toDate});
-    return {recordExecution:$('record-execution').checked, kind:$('kind').value, displayName:$('display-name').value, everything, fromDate, toDate, from:everything ? null : from, to:everything ? null : to,
+    return {recordDiagnostics:recording(), kind:$('kind').value, displayName:$('display-name').value, everything, fromDate, toDate, from:everything ? null : from, to:everything ? null : to,
       messages:$('messages').checked, reactions:$('reactions').checked, zone:Intl.DateTimeFormat().resolvedOptions().timeZone};
   }
   function refresh() {
     const f = filter();
-    $('settings').disabled = debugging() || pending;
-    $('debug-mode').disabled = pending || inspecting;
-    $('run-diagnostics').disabled = !debugging() || inspecting;
-    $('export-diagnostics').disabled = !debugging() || !report || inspecting;
+    $('settings').disabled = inspecting || pending;
+    $('record-diagnostics').disabled = pending || inspecting;
+    $('run-diagnostics').disabled = !recording() || inspecting || pending;
+    $('export-diagnostics').disabled = !recording() || !report || inspecting || pending;
     $('from').disabled = f.everything;
     $('to').disabled = f.everything;
     const valid = ['one-to-one','server-text'].includes(f.kind) && (!f.messages || f.displayName.trim()) && (f.everything || f.from <= f.to) && (f.messages || f.reactions);
-    $('scan').disabled = debugging() || pending || !valid;
+    $('scan').disabled = inspecting || pending || !valid;
   }
   $('settings').addEventListener('input', () => {
     const f = filter();
@@ -42,7 +42,7 @@
         func:() => !!globalThis.launchDiscordWiper});
       const target = {tabId:tab.id,documentIds:[probe.documentId]};
       if (!probe.result) await chrome.scripting.executeScript({target,
-        files:['live/filters.js','live/dom.js','live/trace.js','live/session.js','live/panel.js']});
+        files:['live/filters.js','live/dom.js','live/diagnostics.js','live/trace.js','live/session.js','live/panel.js']});
       const [{result}] = await chrome.scripting.executeScript({target,
         func:(settings,url) => globalThis.launchDiscordWiper(settings,url), args:[filter(),tab.url]});
       if (result === 'opened') return window.close();
@@ -55,18 +55,18 @@
       refresh();
     }
   };
-  $('debug-mode').addEventListener('change', () => {
-    $('diagnostics').hidden = !debugging();
-    $('operation').hidden = debugging();
+  $('record-diagnostics').addEventListener('change', () => {
+    $('diagnostics').hidden = !recording();
     report = null;
-    $('status').textContent = debugging() ? 'Ready to inspect the open Discord view.' : '';
     refresh();
+    if (recording()) inspect(false);
   });
-  $('run-diagnostics').onclick = async () => {
-    if (!debugging() || inspecting || pending) return;
+  $('run-diagnostics').onclick = () => inspect(true);
+  async function inspect(collect) {
+    if (!recording() || inspecting || pending) return;
     inspecting = true;
     report = null;
-    $('status').textContent = 'Inspecting the open Discord view…';
+    $('status').textContent = collect ? 'Inspecting the open Discord view…' : 'Checking for a recorded report…';
     refresh();
     try {
       const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
@@ -75,15 +75,22 @@
         return;
       }
       const [probe] = await chrome.scripting.executeScript({target:{tabId:tab.id,frameIds:[0]},
-        func:() => !!globalThis.DiscordWiperDOM});
+        func:() => !!globalThis.discordWiperDiagnostics});
       const target = {tabId:tab.id,documentIds:[probe.documentId]};
-      if (!probe.result) await chrome.scripting.executeScript({target,files:['live/dom.js']});
-      const [{result}] = await chrome.scripting.executeScript({target,files:['live/diagnostics.js']});
+      if (!probe.result && collect) await chrome.scripting.executeScript({target,files:['live/dom.js','live/diagnostics.js']});
+      const [{result}] = await chrome.scripting.executeScript({target, args:[collect], func:fresh => {
+        if (globalThis.discordWiperActionInProgress?.()) return {status:'busy'};
+        if (fresh) return discordWiperDiagnostics.snapshot();
+        const report = globalThis.discordWiperDiagnostics?.latest();
+        return report ? {status:'complete', report} : {status:'empty'};
+      }});
       if (result?.status === 'busy') {
         $('status').textContent = 'Stop or finish the active Discord run before inspecting this tab.';
       } else if (result?.status === 'complete') {
         report = {...result.report, extensionVersion:chrome.runtime.getManifest().version};
         $('status').textContent = 'Diagnostics complete. Export the sanitized JSON report.';
+      } else if (result?.status === 'empty') {
+        $('status').textContent = 'Ready to record a review or collect a snapshot.';
       } else {
         $('status').textContent = 'Reopen the extension from the active Discord Web channels view and try again.';
       }
@@ -93,9 +100,9 @@
       inspecting = false;
       refresh();
     }
-  };
+  }
   $('export-diagnostics').onclick = () => {
-    if (!debugging() || !report || inspecting) return;
+    if (!recording() || !report || inspecting) return;
     const file = new Blob([JSON.stringify(report,null,2) + '\n'], {type:'application/json'});
     const link = $('diagnostic-download');
     const url = URL.createObjectURL(file);

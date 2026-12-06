@@ -4,7 +4,7 @@ The adapters target the English desktop Discord Web layout. The previous impleme
 
 | Surface | Evidence required in the open tab | Live status |
 | --- | --- | --- |
-| One-on-one DM | DM route, selected conversation link with one peer identity, profile toggle in the chat header, identifiable operator, writable composer, unique primary history and channel-qualified message IDs | Experimental controlled test. No signed-in observation recorded |
+| One-on-one DM | DM route, selected conversation link with one peer identity, profile toggle in the chat header, identifiable operator, writable composer, unique primary history and channel-qualified message IDs | Test 9 stopped at header verification in an owner-reported one-on-one DM |
 | Ordinary server text | Guild and channel route, selected link for that exact guild and channel, positively labelled text-channel icon, operator, writable composer and unique primary history with matching channel-qualified rows | Owner observed Test 8 stop at a hidden More. End-to-end actions unverified |
 | Group DM, announcement, thread, forum or voice chat | No adapter | Unavailable |
 | Extra histories, unknown types and conflicting identity | Scan stops when it cannot bind a single supported scope | Unavailable |
@@ -35,7 +35,7 @@ A row needs its own message ID, row-specific original timestamp with a UTC offse
 
 ### What the version 1.1 ZIP establishes
 
-The owner-supplied DM release contains the popup, content script and overlay CSS. The comparison below uses the archived `content/content.js`, especially lines 336–401. The archive SHA-256 is `a1d3cb9fd2439321db0fe167bb0398e8906b8031dd35edcd0e79731f26d76a9c`. The ZIP is outside the repository.
+The owner-supplied DM release contains the popup, content script and overlay CSS. The comparison uses the supplied findings about archived `content/content.js`, especially lines 336–401. The archive SHA-256 is `a1d3cb9fd2439321db0fe167bb0398e8906b8031dd35edcd0e79731f26d76a9c`. The ZIP is outside the repository.
 
 | Step | Version 1.1 DM executor | Revised in-page executor |
 | --- | --- | --- |
@@ -101,22 +101,47 @@ The next technical observation is a **human, non-destructive keyboard walkthroug
 
 Discord forbids automating normal user accounts outside its OAuth2/bot API and says this can result in account termination. Its terms restrict unauthorized software designed to modify the service and scraping without written consent. The linked terms page lists a December 15, 2026 effective date for its next version. The September 2025 terms also contain these restrictions. Owner consent covers the owner's test only. Before considering another executor, the project needs Discord authorization covering the proposed automation, an evidenced automatic mechanism available under the existing permissions, and independently verified target-specific confirmation and outcome handling. Without those, retain the publication hold. A different workflow or architecture would require an explicit owner decision. [Self-bot policy](https://support.discord.com/hc/en-us/articles/115002192352-Automated-User-Accounts-Self-Bots) · [September 2025 terms](https://discord.com/terms/terms-of-service-september-2025) · [Terms of Service](https://discord.com/terms)
 
+## Test 9 and one-on-one DM recognition
+
+The owner reported a scan stopping after 2 ms in a one-on-one DM. The diagnostic found the account, one selected navigation link with a distinct peer, one matching history, one writable composer and a visible section labelled Channel header. It matched zero profile controls. Five rows were candidates and three ordinary rows had verified authors, including one matching the operator. There were zero action clicks or attempted deletions.
+
+The reported markup places `main.chatContent_*` directly inside `div.content_*`. Its parent `div.chat_*` also contains a separate wrapper for the labelled section and toolbar.
+
+```text
+div.chat_*
+  div[class="<redacted>"]
+    section[aria-label="Channel header"]
+      div[class="<redacted>"]
+        div.toolbar_*
+  div.content_*
+    main.chatContent_*
+      message history
+```
+
+At `4a6b6db`, header discovery started inside `main.parentElement`, the content branch. That search could never reach the sibling section. At `794d7f6`, the sibling search required the outer wrapper to have no class and the toolbar to be a direct child of the section. The graph records class attributes on both wrappers, with their values redacted. The offline reproduction with invented class values failed even with a known Show User Profile toggle. The actual profile-toggle label remains unknown.
+
+The supplied findings for version 1.1 (lines 49–95) describe a route, selected navigation and header check that excluded explicit group-DM wording. Its review emphasized settings, counts, duration and the irreversible action.
+
+For this sibling layout, the adapter anchors discovery to the active history's main, its direct content parent and that parent's chat container. It requires one visible main and one direct content pane in that chat. The labelled section must be a direct child of the wrapper immediately before the content pane. Wrapper class values play no part in discovery. The adapter accepts a toolbar directly inside the bound section or beneath one intervening div. Across both paths, exactly one eligible visible toolbar must own the toggle. Competing toolbars block verification. Diagnostics distinguish failure to bind a unique header from a bound header with missing or ambiguous toggle evidence.
+
+Positive one-on-one verification still requires a distinct sidebar peer and one recognized Show/Hide User Profile control. The control can use an explicit label, visible button text, or a unique visible descendant referenced by the button. Text-derived names require a toolbar and a corroborating expanded state. Conflicting header identity or group-DM evidence blocks the scan. The fixture verifies header location and these decisions. Recognition of the actual Test 9 toggle remains unverified.
+
 ## Diagnostic evidence
 
-[Debug Mode](../README.md#collect-a-debug-mode-report) runs the current rendered-interface checks and records the first blocking account or scope result alongside independent evidence for navigation, histories, composers, loaded rows, reactions, and action controls. When scope is blocked, a row can show valid structural evidence while its ownership and eligibility remain unverified. The current snapshot describes surfaces present at collection time. The separate `lastExecutionFailure` record preserves the checks made on the failed target, including surfaces that have since closed. Debug Mode performs no interaction to reveal additional controls.
+**Record Diagnostics** captures a read-only snapshot before the scan and retains its execution timeline in the same report. A failed scope check can coexist with individually verified row evidence. The popup can export the report after the panel closes or collect a standalone snapshot. [Recording and export](../README.md#record-diagnostics)
 
-The separate **Record Execution Diagnostics** option begins with the scan. The completed trace can be exported from the panel or recovered in the Debug Mode report after closure. Relative timestamps, report-local node numbers and allowlisted tag, role and class patterns identify changes across phases. Node numbers belong to the individual trace and start over with the next recorded scan. The Debug Mode snapshot uses its own numbering. Hit tests record sampled ancestry, viewport and scroll geometry, focus and extension-host interference. The trace stores up to six More candidates per observation and 384 events per recorded scan. The first 32 events and the latest events survive truncation. The omission count reports lost events.
+Relative timestamps and report-local references describe execution. The passive node graph and timeline each number their own elements. Hit tests capture ancestry, viewport and scroll geometry, focus and panel overlap. The timeline retains up to six More candidates per observation and 384 events, preserving the first 32 and the latest entries with an omission count.
 
 The `action surfaces` entries capture a baseline before each message-action click, changes during the wait, and a snapshot at the end of the phase. They include recognized overlay and feedback hints as well as recently added, removed, or changed elements. Each entry contains up to five roots, eight sampled descendants per root, and four ID references per relationship attribute. Relationship entries give match counts, report-local node numbers, and a flag for references to the reviewed row, including after detachment. The trace records fixed UI vocabulary only. Other labels, CSS suffixes and IDs are redacted. Sampling and timing limits can leave some elements unrecorded. Observed structure is diagnostic evidence. The original executor checks determine whether to proceed or confirm an outcome.
 
-The JSON includes up to 24 rows in document order. The collector reserves up to six slots each for reaction strips and labelled continuations, then fills the remaining slots from the start of the loaded history. Each selector sample includes up to 12 elements and the full candidate count. The report follows ancestry to the body, records duplicate accessibility targets, and uses report-local numbers to show when two nodes carry the same identity. It includes reaction-group children and state-bearing elements even when the adapter cannot identify a chip. The collector emits reviewed class stems and attribute patterns, replaces other values with placeholders, and drops raw text, IDs, timestamps, URLs, and CSS hashes. Each report describes one snapshot of the current tab. Run it again after switching views or loading a different portion of history.
+The JSON includes up to 24 rows in document order. The collector reserves up to six slots each for reaction strips and labelled continuations, then fills the remaining slots from the start of the loaded history. Each selector sample includes up to 12 elements and the full candidate count. The graph records up to 512 nodes and counts omitted node visits. Within that limit it follows ancestry to the body, records duplicate accessibility targets, and uses report-local numbers to show when two nodes carry the same identity. It includes reaction-group children and state-bearing elements even when the adapter cannot identify a chip. The collector emits reviewed class stems and attribute patterns, replaces other values with placeholders, and drops raw text, IDs, timestamps, URLs, and CSS hashes. After a recorded scan, an explicit read-only refresh replaces only the optional `currentSnapshot` field. Each snapshot has its own bounded graph and reference numbers.
 
 ## Ordinary-use validation
 
-Use the [unpacked installation and test steps](../README.md#install-for-a-controlled-test). Scan first in a controlled DM. Compare the displayed channel, author IDs and times against the expected messages, including a peer message with the same visible name if available. Repeat separately in an ordinary server text channel. Check unsupported views, navigation during pause, a missing date and a one-day interval. Each destructive test requires fresh consent in the in-page panel for its selected target.
+Use the [unpacked installation and test steps](../README.md#install-for-a-controlled-test). Scan first in a controlled DM. Compare the conversation, selected operations, dates and aggregate counts against the expected matches, including a peer message with the same visible name if available. Repeat separately in an ordinary server text channel. Check unsupported views, navigation during pause, a missing date and a one-day interval. Each destructive test requires fresh consent in the in-page panel for its selected target.
 
-When execution stops, run Debug Mode and include the exported JSON and the diagnostic sentence. When it opens a review, the evidence counts can explain why only some rows qualified. An unrecognized reaction variant blocks the reaction scan. Turning off reaction removal allows a message-only scan. If a menu or dialog fails verification, dismiss it in Discord. An Unknown outcome requires manual reconciliation. The panel's diagnostic wording and aggregate counts can be shared without copying the target list.
+After a recorded run stops, export the retained report from the toolbar. When it opens a review, the evidence counts can explain why only some rows qualified. An unrecognized reaction variant blocks the reaction scan. Turning off reaction removal allows a message-only scan. If a menu or dialog fails verification, dismiss it in Discord. An Unknown outcome requires manual reconciliation. The panel's diagnostic wording and aggregate counts can be shared directly.
 
 Record the browser version, locale, conversation type, selected operation and the wording of any block or outcome. A report can say that a peer row was excluded, a target-specific dialog could not be identified, or the remaining reaction became unselected. Omit actual identifiers and message text. No developer tools are required.
 
-The code has no globally enabled conversation types or persistent compatibility flags. A confirmed controlled test permits further selections for that operation only while the same runtime conversation binding is valid. Offline regression results exercise code paths and do not establish live compatibility. Release, installed accessibility, and broader client compatibility remain open. The prior [safety audit](pre-beta-safety-audit.md) records the publication hold.
+The code has no globally enabled conversation types or persistent compatibility flags. A confirmed controlled test permits further reviewed matches for that operation only while the same runtime conversation binding is valid. Offline regression results exercise code paths and do not establish live compatibility. Release, installed accessibility, and broader client compatibility remain open. The prior [safety audit](pre-beta-safety-audit.md) records the publication hold.

@@ -17,12 +17,11 @@
       section { color-scheme: light dark; background: Canvas; color: CanvasText; border: 1px solid GrayText;
         border-radius: 8px; box-shadow: 0 3px 20px #0004; padding: 14px; overflow: auto;
         max-height: min(72vh, 640px); overflow-wrap: anywhere; font: 14px/1.4 system-ui, sans-serif; }
-      h2, h3, p, details, label, progress { margin: 0 0 8px; }
+      h2, h3, p, label, progress { margin: 0 0 8px; }
       h2 { font-size: 19px; } h3 { font-size: 16px; }
       label, input[type=text], progress { display: block; } input[type=text], progress { width: 100%; }
       input, button { font: inherit; } button { padding: 5px 9px; margin: 2px; }
-      #targets, ul { overflow: auto; max-height: 9em; } ul { padding-left: 1.5em; }
-      summary, button:enabled { cursor: pointer; } [hidden] { display: none !important; }
+      button:enabled { cursor: pointer; } [hidden] { display: none !important; }
     `);
     root.adoptedStyleSheets = [sheet];
     function add(parent, tag, text = '') {
@@ -62,42 +61,28 @@
     const review = add(panel,'div');
     const scope = add(review,'h3');
     const counts = add(review,'p');
-    const details = add(review,'details');
-    const summary = add(details,'summary');
-    const list = add(details,'div');
-    list.id = 'targets';
-    const selectionCount = add(review,'p');
-    const trial = checkbox(review,'This is a controlled test conversation. Test one selected target.');
-    const ack = checkbox(review,'I confirm this conversation and understand the selected actions cannot be undone by the extension.');
+    const warning = add(review,'p');
+    add(review,'p','Deleted messages are permanently removed.');
+    const ack = checkbox(review,'I understand these actions are irreversible.');
     const typed = add(add(review,'label','Type DELETE to confirm'),'input');
     typed.type = 'text';
     typed.autocomplete = 'off';
     typed.spellcheck = false;
-    let choices = [], revision;
-    function selected() { return choices.filter(c => !c.input || c.input.checked); }
-    const start = button(review,'Act on reviewed targets', () => {
-      const keys = selected().map(c => c.target.key);
-      const msg = {cmd:'start',keys,revision,ack:ack.checked,trial:trial.checked,typed:typed.value};
+    let keys = [], revision, blocked;
+    const start = button(review,'Start', () => {
+      const msg = {cmd:'start',keys,revision,ack:ack.checked,typed:typed.value};
       resetConsent();
       session.command(msg);
     });
     function refreshConsent() {
-      const chosen = selected();
-      selectionCount.textContent = chosen.length + ' of ' + choices.length + ' reviewed targets included.';
-      const needsTrial = chosen.some(c => !c.proven);
-      trial.parentElement.hidden = !needsTrial;
-      start.disabled = !chosen.length || !ack.checked || typed.value !== 'DELETE' ||
-        (needsTrial && (chosen.length !== 1 || !trial.checked));
+      start.disabled = blocked || !keys.length || !ack.checked || typed.value !== 'DELETE';
     }
     function resetConsent() {
-      trial.checked = ack.checked = false;
+      ack.checked = false;
       typed.value = '';
       refreshConsent();
     }
-    review.addEventListener('input', e => {
-      if (list.contains(e.target)) resetConsent();
-      else refreshConsent();
-    });
+    review.addEventListener('input', refreshConsent);
     const progress = add(panel,'div');
     add(progress,'h3','Progress');
     const meter = add(progress,'progress');
@@ -107,26 +92,15 @@
     for (const cmd of ['pause','resume','skip','stop']) {
       commands[cmd] = button(progress,cmd[0].toUpperCase() + cmd.slice(1), () => session.command({cmd}));
     }
-    const outcomes = add(progress,'ul');
+    const outcomes = add(progress,'p');
     const status = add(panel,'p');
     status.setAttribute('role','status');
     const scan = button(panel,'Scan again', () => session.command({cmd:'scan',filter:settings}));
-    const exportTrace = button(panel,'Export Execution Diagnostics', () => {
-      const report = session.report();
-      if (!report) return;
-      const link = document.createElement('a');
-      const url = URL.createObjectURL(new Blob([JSON.stringify(report,null,2)], {type:'application/json'}));
-      link.href = url;
-      link.download = 'discord-wiper-execution.json';
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url),1000);
-    });
     button(panel,'Close review', () => session.close());
 
     function render(msg) {
       const busy = ['paused','running'].includes(msg.state);
       scan.disabled = busy;
-      exportTrace.hidden = msg.state !== 'ended' || !session.report();
       review.hidden = msg.state !== 'review';
       progress.hidden = !msg.total;
       unknown.replaceChildren();
@@ -145,7 +119,7 @@
       }
       if (msg.state === 'review') {
         revision = msg.revision;
-        scope.textContent = msg.kind + ' · ' + msg.title + ' · ' + msg.channel;
+        scope.textContent = msg.kind + ' · ' + msg.title;
         const messages = msg.targets.filter(t => t.kind === 'message').length;
         const reactions = msg.targets.length - messages;
         counts.textContent = messages + (messages === 1 ? ' message · ' : ' messages · ') +
@@ -153,34 +127,25 @@
           msg.loaded + ' loaded rows inspected. ' + msg.excluded + ' rows lacked usable evidence.';
         for (const [reason,count] of Object.entries(msg.exclusions)) counts.textContent += ' ' + reason + ' (' + count + ').';
         if (msg.incompleteReactionRows) counts.textContent += ' Unverified reaction controls on ' + msg.incompleteReactionRows + ' row(s).';
-        list.replaceChildren();
-        const trialNeeded = msg.targets.some(t => !msg.proven.includes(t.capability));
-        summary.textContent = trialNeeded ? 'Inspect targets and choose one for a controlled test' : 'Inspect included targets';
-        choices = msg.targets.map(target => {
-          const proven = msg.proven.includes(target.capability);
-          const action = target.kind === 'message' ? 'Delete message' : 'Remove ' + target.variant + ' reaction ' + target.emojiName + ' (' + target.emoji + ')';
-          const description = action + ' · ' + target.name + ' (' + target.author + ') · ' +
-            new Date(target.time).toLocaleString() + ' · message ' + target.id;
-          let input;
-          if (trialNeeded) {
-            input = checkbox(list,description);
-            input.checked = msg.targets.length === 1 || proven;
-          } else {
-            add(list,'p',description);
-          }
-          return {input, target, proven};
-        });
-        details.open = choices.length > 1 && choices.some(c => !c.proven);
+        keys = msg.targets.map(t => t.key);
+        const needsTest = msg.targets.some(t => !msg.proven.includes(t.capability));
+        blocked = needsTest && keys.length !== 1;
+        ack.nextSibling.textContent = needsTest ? ' I confirm this is a controlled test conversation and understand these actions are irreversible.' :
+          ' I confirm this conversation and understand these actions are irreversible.';
+        warning.textContent = blocked ? 'Start requires exactly one eligible target for an experimental operation. Use a disposable conversation or a narrower date range.' :
+          needsTest ? 'Experimental single-target test. Confirm only in a controlled conversation with a disposable target.' : '';
+        if (keys.length) counts.textContent += ' Allow at least ' + keys.length +
+          (keys.length === 1 ? ' second' : ' seconds') + ' for pacing, plus Discord response time.';
         resetConsent();
-        status.textContent = choices.length ? 'Review the matches. Each unverified operation requires a single-target test.' :
-          'No matching targets with sufficient evidence.';
+        status.textContent = keys.length ? '' : 'No matching targets with sufficient evidence.';
       } else {
         meter.max = msg.total || 1;
         meter.value = msg.results.length;
         done.textContent = msg.results.length + ' of ' + msg.total + ' settled · ' + (msg.total - msg.results.length) +
           (msg.state === 'ended' ? ' unattempted' : ' remaining');
-        outcomes.replaceChildren();
-        for (const r of msg.results) add(outcomes,'li',r.outcome + ' · ' + r.key);
+        const totals = msg.outcomes;
+        outcomes.textContent = 'Confirmed deletions: ' + totals.messages + ' · Confirmed reaction removals: ' + totals.reactions +
+          ' · Skipped: ' + totals.Skipped + ' · Failed: ' + totals.Failed + ' · Unknown: ' + totals.Unknown;
         commands.pause.disabled = msg.state !== 'running';
         commands.resume.disabled = msg.state !== 'paused';
         commands.skip.disabled = !msg.canSkip;

@@ -5,9 +5,7 @@
   // Keep unresolved actions for this tab document, across in-page reviews.
   const unresolved = new Map();
   let attemptId = 0;
-  let active, lastFailure, retainedReport;
-  globalThis.discordWiperExecutionReport = () => retainedReport;
-  globalThis.discordWiperLastFailure = () => lastFailure;
+  let active;
   globalThis.discordWiperActionInProgress = () => active?.isActing() === true;
   // Called only inside the extension's isolated world. The page has no message or event command bridge.
   globalThis.createDiscordWiperSession = (render, unmount, panelHost, uncover) => {
@@ -18,7 +16,7 @@
     let results = [], existingSurfaces, previousReceipts, unselectedSince, dialogId;
     // One bounded record per target. Only fixed vocabulary, counts and booleans
     // enter the retained report. Never keep elements, target keys or exceptions.
-    let evidence, trace, revealAfter, traceFinished;
+    let evidence, trace, report, revealAfter, traceFinished;
     function log(type, collect) { if (!traceFinished) trace?.event(type,collect); }
     function clearPanel(el) {
       if (!uncover || !el) return false;
@@ -40,7 +38,7 @@
     function retainFailure(reason) {
       if (!evidence) return;
       log('execution failure', () => ({phase, reason, outcome:outstanding ? 'Unknown' : 'Failed', evidence}));
-      lastFailure = {...evidence, phase, reason, outcome:outstanding ? 'Unknown' : 'Failed'};
+      if (report) report.lastExecutionFailure = {...evidence, phase, reason, outcome:outstanding ? 'Unknown' : 'Failed'};
       evidence = null;
     }
     const safeReason = error => error instanceof d.EvidenceError ? error.message : 'An execution check failed.';
@@ -52,7 +50,12 @@
       render({...message, unresolved:pending.map(({attempt,key,rowId}) => ({attempt,key,rowId}))});
     }
     function update(note) {
-      post({state, note, revision, index, total: queue.length, results: [...results],
+      const outcomes = {messages:0, reactions:0, Failed:0, Skipped:0, Unknown:0};
+      results.forEach(({outcome},i) => {
+        if (outcome === 'Confirmed') outcomes[queue[i].kind === 'message' ? 'messages' : 'reactions']++;
+        else outcomes[outcome]++;
+      });
+      post({state, note, outcomes, revision, index, total: queue.length, results: [...results],
         canSkip: state === 'paused' && phase === 'ready', proven: [...proven]});
     }
     function markUnknown() {
@@ -128,16 +131,20 @@
           (ReviewFilters.boundary(filter.fromDate,false) !== filter.from || ReviewFilters.boundary(filter.toDate,true) !== filter.to))) d.reject('Local date rules changed. Scan again.');
     }
     function scan(settings) {
+      queue = [];
+      results = [];
+      index = 0;
+      evidence = null;
       traceFinished = false;
-      trace = settings?.recordExecution === true ? createDiscordWiperTrace(panelHost) : null;
-      if (trace) retainedReport = trace.report;
+      trace = settings?.recordDiagnostics === true ? createDiscordWiperTrace(panelHost) : null;
+      report = trace ? discordWiperDiagnostics.begin(trace) : null;
       log('scan', () => ({everything:settings.everything === true, messages:settings.messages === true, reactions:settings.reactions === true}));
       clearTimeout(timer);
       if (!['one-to-one','server-text'].includes(settings?.kind)) d.reject('Choose an available conversation type before scanning.');
       const next = d.scope(settings.kind);
       if (!bound || !d.sameScope(bound,next)) proven.clear();
       bound = next;
-      filter = settings;
+      filter = Object.freeze({...settings});
       log('scope verified', () => ({kind:bound.peer ? 'one-to-one' : 'server-text', history:trace.ref(bound.list), accountControl:trace.ref(bound.self)}));
       if (typeof filter.everything !== 'boolean' || !filter.messages && !filter.reactions ||
           (!filter.everything && !(Number.isFinite(filter.from) && Number.isFinite(filter.to) && filter.from <= filter.to))) d.reject('Select valid dates or everything currently loaded.');
@@ -183,15 +190,13 @@
           }
         }
       }
+      plan = Object.freeze(plan.map(t => Object.freeze(t)));
       log('scan complete', () => ({loaded:nodes.length, excluded, eligible:plan.length, incompleteReactionRows}));
       revision++;
       state = 'review';
-      results = [];
-      queue = [];
-      index = 0;
-      post({state, revision, title:bound.title, channel:bound.channel, kind:bound.peer ? 'One-on-one DM' : 'Server text channel',
+      post({state, revision, title:bound.title, kind:bound.peer ? 'One-on-one DM' : 'Server text channel',
         excluded, exclusions, incompleteReactionRows, loaded:nodes.length, proven:[...proven],
-        targets:plan.map(({key,kind,capability,id,author,time,name,emoji,emojiName,variant}) => ({key,kind,capability,id,author,time,name,emoji,emojiName,variant}))});
+        targets:plan.map(({key,kind,capability,id,emoji,variant}) => ({key,kind,capability,id,emoji,variant}))});
     }
     function hostFor(t) {
       if (unresolved.has(t.rowId)) d.reject('Manually reconcile this message before acting on it.');
@@ -435,9 +440,13 @@
         if (msg.cmd === 'start' && state === 'review' && msg.revision === revision) {
           checkScope();
           if (msg.typed !== 'DELETE' || msg.ack !== true || !Array.isArray(msg.keys)) d.reject('Confirmation is incomplete.');
-          queue = plan.filter(t => msg.keys.includes(t.key));
-          if (!queue.length || queue.length !== msg.keys.length ||
-              (queue.some(t => !proven.has(t.capability)) && (queue.length !== 1 || msg.trial !== true))) d.reject('First verify one selected target in a controlled conversation.');
+          if (!plan.length || msg.keys.length !== plan.length || plan.some((t,i) => msg.keys[i] !== t.key)) {
+            d.reject('The command does not match the complete reviewed set. Scan again.');
+          }
+          if (plan.length !== 1 && plan.some(t => !proven.has(t.capability))) {
+            d.reject('An experimental operation requires exactly one eligible target. Use a disposable conversation or narrower date range.');
+          }
+          queue = plan.slice();
           for (const t of queue) {
             const host = hostFor(t);
             if (t.kind === 'reaction' && chipFor(t,host).pressed !== 'true') d.reject('Reaction selection changed.');
@@ -468,6 +477,6 @@
         }
       } catch (error) { expire(safeReason(error)); }
     }
-    return {command, close, report:() => trace?.report};
+    return {command, close};
   };
 })();
