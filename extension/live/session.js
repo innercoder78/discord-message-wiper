@@ -4,6 +4,9 @@
   const d = globalThis.DiscordWiperDOM;
   // Keep unresolved actions for this tab document, across in-page reviews.
   const unresolved = new Map();
+  // A rescan or panel reopen in the same document cannot promote a known
+  // dynamic target to the experimental exact-control execution path.
+  const heldIdentities = new Set();
   let attemptId = 0;
   let active;
   globalThis.discordWiperActionInProgress = () => active?.isBusy() === true;
@@ -13,7 +16,10 @@
     const signal = new AbortController();
     let bound, filter, plan = [], queue = [], index = 0, revision = 0;
     let state = 'settings', phase, timer, deadline, remaining, opener, menu, dialog, outstanding;
-    let observation;
+    let observation, reviewSummary;
+    const bindings = new Map();
+    const held = t => t.kind === 'reaction' && heldIdentities.has(t.scopedKey);
+
     let results = [], existingSurfaces, previousReceipts, unselectedSince, dialogId;
     // One bounded record per target. Only fixed vocabulary, counts and booleans
     // enter the retained report. Never keep elements, target keys or exceptions.
@@ -79,6 +85,7 @@
       update(note);
     }
     function expire(note) {
+      log('review invalidated', () => ({state,reason:note}));
       retainFailure(note);
       proven.clear();
       bound = null;
@@ -89,6 +96,8 @@
       if (signal.signal.aborted) return;
       clearTimeout(timer);
       const previousState = state;
+      if (observation) log('scan cancelled', () => ({stage:observation.stage}));
+      observation = null;
       trace?.finishAction();
       if (outstanding) retainFailure('Review closed during an outstanding action.');
       markUnknown();
@@ -112,7 +121,7 @@
       unselectedSince = null;
     }
     const reactionObserver = new MutationObserver(breakStability);
-    const observer = new MutationObserver(records => {
+    function mutations(records) {
       if (!bound) return;
       const anchors = [bound.list,bound.main,bound.nav,bound.panel,bound.self,bound.composer];
       if (records.some(r => Array.from(r.removedNodes).some(n => anchors.some(a => n.contains(a))))) {
@@ -135,33 +144,64 @@
               expire('A loaded scan row was replaced. Scan again.');
               return;
             }
-            for (const t of plan) {
-              if (t.control && node.contains(t.control)) observation.invalidControls.add(t.control);
-            }
           }
         }
       }
-      const watched = state === 'review' ? plan :
+      // A write and reversal can share one observer delivery. Current DOM
+      // alone cannot prove what ownership or permission the intermediate UI showed.
+      const writes = new Map();
+      const rewrites = records.filter(r => {
+        if (r.type !== 'attributes') return false;
+        let names = writes.get(r.target);
+        if (!names) writes.set(r.target,names = new Set());
+        if (names.has(r.attributeName)) return true;
+        names.add(r.attributeName);
+        return false;
+      });
+      const reviewing = state === 'review' || !!observation;
+      const watched = reviewing ? plan :
         ['paused','running'].includes(state) ? queue.slice(index + (phase === 'outcome' && !checkingReaction ? 1 : 0)) : [];
-      if (records.some(r => watched.some(t => Array.from(r.removedNodes).some(n => n.contains(t.row) || (t.control && n.contains(t.control))) ||
-          (r.type === 'attributes' && r.attributeName === 'id' && r.target === t.row)))) {
+      const removed = records.flatMap(r => [...r.removedNodes]);
+      if ((observation || watched.some(t => t.kind === 'reaction')) && rewrites.some(r =>
+          ['href','src','contenteditable','aria-current','aria-readonly','aria-disabled'].includes(r.attributeName) &&
+          [bound.composer,bound.nav,bound.self,bound.panel].some(el => el.contains(r.target)))) {
+        expire('Conversation, account or access evidence changed during verification. Scan again.');
+        return;
+      }
+      if (watched.some(t => {
+        const anchors = t.kind === 'reaction' ? [t.row,t.authorRow,t.header,t.wrapper,t.authorWrapper,t.stamp,...(t.groupPath || [])] : [t.row];
+        if (!reviewing && t.control) anchors.push(t.control,t.group,t.strip,t.accessories);
+        return removed.some(n => anchors.some(a => a && n.contains(a))) ||
+          records.some(r => r.type === 'attributes' && r.attributeName === 'id' && anchors.includes(r.target));
+      })) {
         expire('A reviewed row or reaction was replaced. Scan again.');
         return;
       }
       try {
         checkScope();
-        if (state === 'review' || observation) {
+        if (reviewing) {
+          let changed = false;
           for (const t of plan) {
-            if (!t.control || !records.some(r => t.row.contains(r.target) || r.target.contains(t.row) ||
-                t.authorRow.contains(r.target))) continue;
-            const chip = exactChip(t,d.reactions(hostFor(t)));
-            if (chip?.pressed === 'true') continue;
-            if (!observation) d.reject('Reviewed reaction control changed or disappeared.');
-            observation.invalidControls.add(t.control);
+            if (t.kind !== 'reaction') continue;
+            const related = records.some(r => t.row.contains(r.target) || r.target.contains(t.row) ||
+              t.authorRow.contains(r.target) || t.groupPath?.some(row => row.contains(r.target)));
+            if (!related) continue;
+            const live = hostFor(t);
+            const old = bindings.get(t);
+            if (rewrites.some(r => ['href','datetime','aria-labelledby','aria-describedby','data-author-id',
+                'src','data-id','data-name','alt','aria-pressed','aria-selected','aria-checked','aria-label'].includes(r.attributeName) &&
+                (old?.group.contains(r.target) || t.header.contains(r.target) || r.target === t.stamp || r.target === t.wrapper))) {
+              d.reject('Reviewed identity or selection evidence changed repeatedly. Scan again.');
+            }
+            const detached = old && removed.some(n => n.contains(old.control));
+            if (refreshBinding(t,d.reactions(live),detached)) changed = true;
           }
+          if (observation) observation.discover(records);
+          if (changed && state === 'review') publishReview();
         }
       } catch (error) { expire(safeReason(error)); }
-    });
+    }
+    const observer = new MutationObserver(mutations);
     observer.observe(document.documentElement, {subtree:true, childList:true, attributes:true, characterData:true});
     function navigation() { if (bound) expire('Conversation or tab changed. Scan again.'); }
     window.navigation?.addEventListener('navigate', navigation, {signal:signal.signal});
@@ -186,48 +226,95 @@
       }
       return null;
     }
-    function observeSimplified(pending, scroller, observed, finish) {
+    // Each pass visits at most eight original hosts, once, within five seconds.
+    // Reading after the scroll is always a separate turn, even on a warm row.
+    function visitRows(hosts, scroller, visit, finish) {
+      const pass = observation;
       const until = performance.now() + 5000;
-      let cursor = 0, rowDeadline;
+      let index = 0, rowDeadline;
       function inspect(first) {
+        if (!pass || observation !== pass || state !== 'scanning') return;
         try {
           checkScope();
           if (historyScroller() !== scroller || d.visible(document,d.surfaces).length) {
             d.reject('The message viewport or active surface changed. Scan again.');
           }
-          if (cursor >= Math.min(pending.length,8) || performance.now() >= until) return finish();
-          const host = pending[cursor];
+          if (index >= Math.min(hosts.length,8) || performance.now() >= until) {
+            if (index < hosts.length) log('viewport budget reached', () => ({stage:pass.stage,remaining:hosts.length-index}));
+            return finish();
+          }
+          const host = hosts[index];
           const reading = d.reactions(hostFor(host));
           if (first) {
-            observed.visited++;
             rowDeadline = performance.now() + 500;
-            const presentation = reading.simplified[0];
-            if (presentation) {
-              const rect = presentation.getBoundingClientRect(), pane = scroller.getBoundingClientRect();
+            const anchor = reading.boundStrip || reading.simplified[0];
+            if (anchor) {
+              const rect = anchor.getBoundingClientRect(), pane = scroller.getBoundingClientRect();
               if (rect.top < pane.top + scroller.clientTop || rect.bottom > pane.top + scroller.clientTop + scroller.clientHeight) {
                 scroller.scrollTo({top:scroller.scrollTop + rect.top + rect.height/2 - pane.top -
                   scroller.clientTop - scroller.clientHeight/2, behavior:'instant'});
               }
             }
           }
-          const interactive = !reading.simplified.length && !reading.reasons.size && reading.verified.length > 0;
-          if (!interactive && performance.now() < rowDeadline) {
-            timer = setTimeout(() => inspect(false),100);
-          } else {
-            if (interactive) {
-              observed.rows++;
-              for (const chip of reading.verified.filter(c => c.enabled && c.pressed === 'true')) {
-                if (chip.variant === 'super') observed.selectedSuper++;
-                else observed.selectedNormal++;
-              }
-              log('interactive reactions observed', () => ({row:trace.ref(host.row)}));
-            }
-            cursor++;
+          const done = visit(host,reading,first);
+          if (!first && (done || performance.now() >= rowDeadline)) {
+            if (!done) log('viewport visit timed out', () => ({row:trace.ref(host.row),stage:pass.stage}));
+            index++;
             timer = setTimeout(() => inspect(true),0);
+          } else {
+            timer = setTimeout(() => inspect(false),100);
           }
         } catch (error) { expire(safeReason(error)); }
       }
       inspect(true);
+    }
+
+    function publishReview() {
+      revision++;
+      post({...reviewSummary, state, revision, proven:[...proven], targets:plan.map(t => {
+        const {key,kind,capability,id,emoji,variant} = t;
+        const target = {key,kind,capability,id,emoji,variant,held:held(t)};
+        if (kind === 'reaction') {
+          const binding = bindings.get(t);
+          target.controlState = binding ? d.clickability(binding.control) : 'simplified';
+        }
+        return target;
+      })});
+    }
+    function refreshBinding(t,reading,detached = false) {
+      if (outstanding || unresolved.has(t.rowId)) d.reject('An unsettled action prevents reaction binding.');
+      const old = bindings.get(t);
+      if (!detached && old && exactChip({...t,...old},reading)?.pressed === 'true' &&
+          (!held(t) || (!reading.reasons.size && reading.boundStrip))) return false;
+      if (!t.messageStrip) {
+        if (observation) {
+          observation.excluded.add(t);
+          return false;
+        }
+        d.reject('Reviewed reaction control changed or disappeared.');
+      }
+      const strip = reading.boundStrip;
+      let current;
+      if (strip && reading.simplified.length && reading.reasons.size === 1 &&
+          reading.reasons.has(d.reactionReason.unavailable) && !reading.readings.size) {
+        current = null;
+      } else {
+        current = d.single(reading.verified.filter(c => c.emoji === t.emoji && c.variant === t.variant));
+        if (!strip || reading.reasons.size || !current?.enabled || current.pressed !== 'true' ||
+            current.strip !== strip || current.countedLabel !== t.countedLabel) {
+          log('reaction verification failed', () => ({row:trace.ref(t.row),variant:t.variant,
+            reasons:[...reading.reasons],stripVerified:!!strip,uniqueMatch:!!current,selected:current?.pressed === 'true'}));
+          d.reject('Reviewed reaction identity, ownership or message strip changed. Scan again.');
+        }
+      }
+      if (!old && !current) return false;
+      heldIdentities.add(t.scopedKey);
+      bindings.set(t,current);
+      log('reaction presentation changed', () => ({row:trace.ref(t.row),variant:t.variant,
+        from:old ? 'interactive' : 'simplified',to:current ? 'interactive' : 'simplified'}));
+      if (current) log('reaction rebound', () => ({row:trace.ref(t.row),chip:trace.ref(current.control),
+        variant:t.variant,hit:d.clickability(current.control),executionHeld:true}));
+      return true;
     }
     function scan(settings) {
       queue = [];
@@ -256,12 +343,33 @@
       const exclusions = {};
       const reasonsByHost = new Map();
       const reactionHosts = [], pending = [];
+      let initialRows = 0;
       const observed = {visited:0, rows:0, selectedNormal:0, selectedSuper:0};
       function exclude(reason) {
         exclusions[reason] = (exclusions[reason] || 0) + 1;
         return null;
       }
       plan = [];
+      bindings.clear();
+      const recognized = new Set();
+      function recognize(host,reading,dynamic) {
+        const strip = reading.boundStrip;
+        for (const chip of reading.verified) {
+          if (!chip.enabled || chip.pressed !== 'true') continue;
+          const messageStrip = chip.countedLabel === true && !!strip && chip.strip === strip;
+          if (dynamic && (!messageStrip || reading.reasons.size)) continue;
+          const key = host.id + '/' + chip.emoji + '/' + chip.variant;
+          if (recognized.has(key)) continue;
+          const t = Object.freeze({...host,kind:'reaction',key,scopedKey:[bound.operator,bound.guild,bound.channel,key].join('/'),
+            capability:'reaction/' + chip.variant, emoji:chip.emoji,variant:chip.variant,countedLabel:chip.countedLabel,messageStrip});
+          if (dynamic) heldIdentities.add(t.scopedKey);
+          recognized.add(key);
+          bindings.set(t,chip);
+          plan.push(t);
+          log('reaction eligible', () => ({row:trace.ref(host.row),chip:trace.ref(chip.control),
+            variant:t.variant,identity:chip.identityClass,source:dynamic ? 'viewport' : 'initial',executionHeld:held(t)}));
+        }
+      }
       for (const row of nodes) {
         if (ids.has(row.id)) d.reject('Two loaded rows have the same identity. Scan stopped.');
         ids.add(row.id);
@@ -283,39 +391,34 @@
           plan.push({...host, kind:'message', capability:'message', rowId:row.id, key:host.id});
         } else if (filter.reactions) {
           host.rowId = row.id;
-          const {verified, reasons, simplified} = d.reactions(host);
+          const reading = d.reactions(host);
           reactionHosts.push(host);
-          reasonsByHost.set(row,reasons);
-          if (simplified.length) pending.push(host);
-          for (const chip of verified.filter(c => c.enabled && c.pressed === 'true')) {
-            log('reaction eligible', () => ({row:trace.ref(row), chip:trace.ref(chip.control), variant:chip.variant}));
-            plan.push({...host, kind:'reaction', key:host.id + '/' + chip.emoji + '/' + chip.variant, rowId:row.id,
-              capability:'reaction/' + chip.variant, emoji:chip.emoji, variant:chip.variant,
-              countedLabel:chip.countedLabel, control:chip.control, group:chip.group, strip:chip.strip, accessories:chip.accessories});
+          reasonsByHost.set(row,reading.reasons);
+          if (reading.simplified.length) {
+            initialRows++;
+            if (reading.reasons.size === 1 && reading.boundStrip) pending.push(host);
           }
+          recognize(host,reading,false);
         }
       }
       function finish() {
         const reactionExclusions = {};
         if (observation) {
-          // Intersect the original bindings with the final evidence. A newly
-          // interactive control contributes recognition counts only.
-          const finalReadings = new Map();
+          const readings = new Map();
           for (const host of reactionHosts) {
             const reading = d.reactions(hostFor(host));
             reasonsByHost.set(host.row,reading.reasons);
-            finalReadings.set(host.row,reading);
+            readings.set(host.row,reading);
+            recognize(host,reading,true);
           }
-          plan = plan.filter(t => {
-            if (!t.control) {
-              hostFor(t);
-              return true;
-            }
-            const chip = exactChip(t,finalReadings.get(t.row));
-            if (!observation.invalidControls.has(t.control) && chip?.pressed === 'true') return true;
+          for (const t of plan) {
+            hostFor(t);
+            if (t.kind === 'reaction') refreshBinding(t,readings.get(t.row));
+          }
+          for (const t of observation.excluded) {
             reasonsByHost.get(t.row).add('An initially verified reaction control changed during scanning.');
-            return false;
-          });
+          }
+          plan = plan.filter(t => !observation.excluded.has(t));
           observation = null;
         }
         for (const [row,reasons] of reasonsByHost) {
@@ -326,27 +429,68 @@
           }
         }
         plan = Object.freeze(plan.map(t => Object.freeze(t)));
-        const dynamic = {initialRows:pending.length,...observed};
-        log('scan complete', () => ({loaded:nodes.length, excluded, eligible:plan.length, incompleteReactionRows, dynamic}));
-        revision++;
+        const dynamic = {initialRows,...observed};
+        log('scan complete', () => ({loaded:nodes.length, excluded, eligible:plan.length,
+          held:plan.filter(held).length, admitted:plan.filter(t => !held(t)).length,incompleteReactionRows,dynamic}));
         state = 'review';
-        post({state, revision, title:bound.title, kind:bound.peer ? 'One-on-one DM' : 'Server text channel',
-          excluded, exclusions, reactionExclusions, incompleteReactionRows, dynamic, loaded:nodes.length, proven:[...proven],
-          targets:plan.map(({key,kind,capability,id,emoji,variant}) => ({key,kind,capability,id,emoji,variant}))});
+        reviewSummary = {title:bound.title,kind:bound.peer ? 'One-on-one DM' : 'Server text channel',
+          excluded,exclusions,reactionExclusions,incompleteReactionRows,dynamic,loaded:nodes.length};
+        publishReview();
       }
       const scroller = pending.length && historyScroller();
       if (!scroller) return finish();
       state = 'scanning';
-      const rows = new Set([...reactionHosts,...plan].flatMap(host => [host.row,host.authorRow]));
-      observation = {rows, invalidControls:new Set()};
+      const rows = new Set([...reactionHosts,...plan].flatMap(host => [host.row,host.authorRow,...(host.groupPath || [])]));
+      // Only this initial host list may contribute targets and only until the
+      // review is published. A newly loaded row can never enter recognition.
+      function discover(records) {
+        for (const host of reactionHosts) {
+          if (records.some(r => host.row.contains(r.target))) {
+            recognize(host,d.reactions(hostFor(host)),true);
+          }
+        }
+      }
+      observation = {rows,excluded:new Set(),stage:'recognition',discover};
       update('Checking reaction controls on already-loaded messages. Close review to cancel.');
-      observeSimplified(pending,scroller,observed,finish);
+      visitRows(pending,scroller,(host,reading,first) => {
+        if (first) { observed.visited++; return false; }
+        if (reading.reasons.size || !reading.verified.length || !reading.boundStrip) return false;
+        observed.rows++;
+        recognize(host,reading,true);
+        for (const c of reading.verified.filter(c => c.enabled && c.pressed === 'true')) {
+          if (c.variant === 'super') observed.selectedSuper++;
+          else observed.selectedNormal++;
+        }
+        log('interactive reactions observed', () => ({row:trace.ref(host.row)}));
+        return true;
+      },() => {
+        observation.stage = 'rebinding';
+        const revisit = reactionHosts.filter(host => plan.some(t => t.row === host.row && held(t)));
+        visitRows(revisit,scroller,(host,reading,first) => {
+          if (first) return false;
+          const targets = plan.filter(t => t.row === host.row && held(t));
+          for (const t of targets) refreshBinding(t,reading);
+          if (targets.some(t => !bindings.get(t))) {
+            log('revisit unavailable', () => ({row:trace.ref(host.row),reason:'simplified presentation'}));
+            return false;
+          }
+          for (const t of targets) {
+            const chip = bindings.get(t);
+            log('revisit verified', () => ({row:trace.ref(t.row),chip:trace.ref(chip.control),
+              variant:t.variant,hit:d.clickability(chip.control),executionHeld:true}));
+          }
+          return true;
+        },finish);
+      });
     }
     function hostFor(t) {
       if (unresolved.has(t.rowId)) d.reject('Manually reconcile this message before acting on it.');
       const row = d.single(d.all(bound.list,'[id="' + t.rowId + '"]'));
       const live = row === t.row && d.rowInfo(row,bound);
       if (!live || ['id','time','author','name','authorRow','authorRowId','header','wrapper','stamp'].some(key => live[key] !== t[key]) ||
+          (t.kind !== 'message' && t.groupPath && (live.authorWrapper !== t.authorWrapper || live.groupPath?.length !== t.groupPath.length ||
+            t.groupPath.some((row,i) => row !== live.groupPath[i]))) ||
+          (!filter.everything && !ReviewFilters.inDateRange(live.time,filter)) ||
           (t.kind === 'message' && (live.author !== bound.operator || live.name !== filter.displayName))) d.reject('Reviewed row, author or timestamp changed. Scan again.');
       return live;
     }
@@ -611,15 +755,20 @@
         if (msg.cmd === 'scan' && !isBusy()) return scan(msg.filter);
         if (msg.cmd === 'reconcile' && !isBusy()) return reconcile(msg);
         if (msg.cmd === 'start' && state === 'review' && msg.revision === revision) {
+          const pending = observer.takeRecords();
+          if (pending.length) mutations(pending);
+          if (state !== 'review' || msg.revision !== revision) return;
           checkScope();
           if (msg.typed !== 'DELETE' || msg.ack !== true || !Array.isArray(msg.keys)) d.reject('Confirmation is incomplete.');
-          if (!plan.length || msg.keys.length !== plan.length || plan.some((t,i) => msg.keys[i] !== t.key)) {
+          const admitted = plan.filter(t => !held(t));
+          if (!admitted.length || msg.keys.length !== admitted.length || admitted.some((t,i) => msg.keys[i] !== t.key)) {
             d.reject('The command does not match the complete reviewed set. Scan again.');
           }
-          if (plan.length !== 1 && plan.some(t => !proven.has(t.capability))) {
+          if (admitted.length !== 1 && admitted.some(t => !proven.has(t.capability))) {
             d.reject('An experimental operation requires exactly one eligible target. Use a disposable conversation or narrower date range.');
           }
-          queue = plan.slice();
+          // Pin the exact controls once. No recognition or rebind runs in the queue.
+          queue = admitted.map(t => t.kind === 'message' ? t : Object.freeze({...t,...bindings.get(t)}));
           for (const t of queue) {
             const host = hostFor(t);
             if (t.kind === 'reaction' && chipFor(t,host).pressed !== 'true') d.reject('Reaction selection changed.');

@@ -13,8 +13,9 @@
   <h1>Discord Message Wiper</h1>
   <p>Scan the messages currently loaded in your active Discord conversation.</p>
   <label><input id="record-diagnostics" type="checkbox"> Record Diagnostics</label>
+  <button id="recover-diagnostics">Recover recorded scan</button>
   <section id="diagnostics" aria-label="Diagnostics" hidden>
-    <p>Export the last recorded review, or collect a read-only snapshot of the current view.</p>
+    <p>Enable recording before opening review to capture a scan timeline. After closing review, recover it in this same tab before reloading. Collect snapshot adds a read-only inspection to the same JSON file.</p>
     <div class="diagnostic-buttons">
       <button id="run-diagnostics" disabled>Collect snapshot</button>
       <button id="export-diagnostics" disabled>Export Diagnostic Report</button>
