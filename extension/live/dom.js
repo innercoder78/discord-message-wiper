@@ -467,6 +467,34 @@
     return {...reactionIdentity(control,group,pressed), control, group, strip:control.closest(stripIdSelector),
       accessories:control.closest(accessorySelector), enabled:enabled(control), pressed};
   }
+  // Walk the bound strip down to the recognized chips. A wrapper can contain
+  // both an understood control and a second, unreadable sibling.
+  function simplifiedStripComplete(strip, simplified, controls) {
+    const chips = new Set([...simplified, ...controls.map(control => control.closest(chipSelector))]);
+    function understood(el) {
+      if (chips.has(el)) return true;
+      if (el.matches(addReaction) && el.matches('button,[role="button"]')) {
+        // The Add button can have an SVG icon, but cannot hide another toggle or chip.
+        const state = '[aria-pressed],[aria-checked],[aria-selected]';
+        return !el.matches(state + ',' + chipSelector + ',' + innerSelector) &&
+          (!el.hasAttribute('aria-label') || el.matches('[aria-label="Add Reaction" i]')) &&
+          !el.querySelector(state + ',[role="button"],[tabindex]') &&
+          all(el,'*').every(node => node instanceof SVGElement && node.matches('svg,g,path,title'));
+      }
+      if (!el.matches('div,span') || !el.getAttributeNames().every(name =>
+          ['class','style','id','hidden','aria-hidden','dir','aria-label'].includes(name)) ||
+          ![...el.classList].every(name => /^(?:container|hiddenVisually)_/.test(name))) return false;
+      const label = el.getAttribute('aria-label');
+      if (label !== null && (label !== 'Add Reaction' || el.childElementCount)) return false;
+      if (!el.childElementCount) {
+        const text = el.textContent.trim();
+        return !text || text === 'Add Reaction';
+      }
+      return [...el.childNodes].every(node => node.nodeType === Node.ELEMENT_NODE ? understood(node) :
+        node.nodeType === Node.COMMENT_NODE || !node.textContent.trim());
+    }
+    return [...strip.children].every(understood);
+  }
   function reactions(host) {
     const localGroups = all(host.row, reactionSelector).filter(el =>
       el.closest(rows) === host.row && !el.closest(reactionContent + ',' + addReaction));
@@ -480,11 +508,7 @@
     const missing = groups.length !== localGroups.length || groups.some(group => {
       if (simplified.includes(group)) return false;
       if (group.matches(stripIdSelector) && simplified.some(chip => chip.parentElement === group)) {
-        return [...group.children].some(child => {
-          if (simplified.includes(child) || controls.some(control => child.contains(control))) return false;
-          const leaves = child.childElementCount ? all(child,'*').filter(el => !el.childElementCount) : [child];
-          return leaves.some(el => !el.closest(addReaction));
-        });
+        return !simplifiedStripComplete(group,simplified,controls);
       }
       if (controls.some(control => group.contains(control))) return false;
       const leaves = all(group, '*').filter(el => !el.childElementCount);

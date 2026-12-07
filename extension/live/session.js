@@ -6,7 +6,7 @@
   const unresolved = new Map();
   let attemptId = 0;
   let active;
-  globalThis.discordWiperActionInProgress = () => active?.isActing() === true;
+  globalThis.discordWiperActionInProgress = () => active?.isBusy() === true;
   // Called only inside the extension's isolated world. The page has no message or event command bridge.
   globalThis.createDiscordWiperSession = (render, unmount, panelHost, uncover) => {
     if (active) return null;
@@ -101,7 +101,8 @@
       if (active?.close === close) active = null;
       unmount();
     }
-    active = {close, isActing: () => ['running','paused'].includes(state)};
+    const isBusy = () => ['scanning','running','paused'].includes(state);
+    active = {close, isBusy};
     // An interruption can begin and end between two timer ticks. Observe the
     // reviewed row only while waiting for a reaction outcome.
     function breakStability() {
@@ -166,7 +167,7 @@
     window.navigation?.addEventListener('navigate', navigation, {signal:signal.signal});
     window.addEventListener('popstate', navigation, {signal:signal.signal});
     window.addEventListener('blur', () => {
-      if (['scanning','running','paused'].includes(state)) expire('The Discord tab lost focus. Review the conversation again.');
+      if (isBusy()) expire('The Discord tab lost focus. Review the conversation again.');
     }, {signal:signal.signal});
     window.addEventListener('pagehide', close, {signal:signal.signal});
     document.addEventListener('visibilitychange', navigation, {signal:signal.signal});
@@ -607,8 +608,8 @@
       if (signal.signal.aborted) return;
       if (['start','pause','resume','skip','stop'].includes(msg.cmd)) log('command', () => ({command:msg.cmd,state}));
       try {
-        if (msg.cmd === 'scan' && !['scanning','running','paused'].includes(state)) return scan(msg.filter);
-        if (msg.cmd === 'reconcile' && !['scanning','running','paused'].includes(state)) return reconcile(msg);
+        if (msg.cmd === 'scan' && !isBusy()) return scan(msg.filter);
+        if (msg.cmd === 'reconcile' && !isBusy()) return reconcile(msg);
         if (msg.cmd === 'start' && state === 'review' && msg.revision === revision) {
           checkScope();
           if (msg.typed !== 'DELETE' || msg.ack !== true || !Array.isArray(msg.keys)) d.reject('Confirmation is incomplete.');

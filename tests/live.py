@@ -661,7 +661,17 @@ def live_checks(browser):
     unavailable = "Reaction controls are temporarily unavailable in the simplified presentation."
 
     def dynamic_scene(rows=1):
-        wrapped_chip(simple)
+        # Keep the empty neutral container, wrapped Add Reaction button and its
+        # separate, noninteractive label in the strip through both presentations.
+        wrapped_chip('<div></div>' + simple)
+        wrapper.locator(".reactionBtn_fixture").evaluate("""button => {
+            const label = document.createElement('span');
+            label.className = 'hiddenVisually_fixture';
+            label.id = 'fixture-add-label-' + button.closest('li').id;
+            label.textContent = 'Add Reaction';
+            button.setAttribute('aria-labelledby',label.id);
+            button.after(label);
+        }""")
         target.evaluate("""(row,[mid,total]) => {
             const list = row.parentElement;
             list.style.cssText = 'overflow-y:auto;height:100px;scroll-behavior:auto';
@@ -679,6 +689,33 @@ def live_checks(browser):
           snapshot["messages"]["rows"][-1]["reactions"]["reasons"] == [unavailable] and
           snapshot["messages"]["rows"][-1]["reactions"]["simplifiedPresentations"] == 1 and
           page.evaluate("moves===0 && !gestures.length"))
+    for label, markup in (
+        ("unrecognized text", "<span>Different label</span>"),
+        ("focusable label", '<span tabindex="0">Add Reaction</span>'),
+        ("selected neutral wrapper", '<div aria-pressed="true"><div></div></div>'),
+        ("unreadable chip", '<div class="reaction_fixture"></div>'),
+        ("unbound artwork", '<span><img alt="Add Reaction"></span>'),
+        ("reaction count", '<span class="reactionCount_fixture">Add Reaction</span>'),
+        ("label containing a control", '<span>Add Reaction<button></button></span>'),
+    ):
+        dynamic_scene()
+        wrapper.locator(".reactionBtn_fixture").evaluate("(el,html)=>el.insertAdjacentHTML('afterend',html)",markup)
+        reading = page.evaluate("discordWiperDiagnostics.snapshot().report.messages.rows.at(-1).reactions")
+        check("ambiguous sibling alongside the Add Reaction button: " + label,
+              set(reading["reasons"]) == {unavailable,structure_reason} and page.evaluate("!moves && !gestures.length"))
+    # Also check siblings when a neutral wrapper contains a
+    # real interactive chip. Recognizing that chip must not exempt the wrapper.
+    wrapped_chip('<div></div>' + simple + NORMAL_CHIP + '<span>Add Reaction</span>')
+    current = page.evaluate("discordWiperDiagnostics.snapshot().report.messages.rows.at(-1).reactions")
+    check("direct neutral and label siblings preserve simplified uncertainty on a mixed strip",
+          current["reasons"] == [unavailable] and current["chips"][0]["reason"] == "Reaction uniqueness could not be verified.")
+    wrapper.locator('[aria-pressed="true"]').evaluate("""el => {
+        el.parentElement.after(Object.assign(document.createElement('span'),{tabIndex:0,textContent:'Add Reaction'}));
+    }""")
+    current = page.evaluate("discordWiperDiagnostics.snapshot().report.messages.rows.at(-1).reactions")
+    check("ambiguous sibling of a verified chip inside the same wrapper still contributes a structure failure",
+          set(current["reasons"]) == {unavailable,structure_reason})
+    dynamic_scene()
     # A forged button on the combined-class element cannot borrow a sibling's label.
     chip.evaluate("el=>{el.setAttribute('role','button');el.ariaPressed='true';el.ariaLabel='👀, normal reaction'}")
     check("partially interactive combined classes are malformed and never scrolled",
@@ -698,6 +735,12 @@ def live_checks(browser):
             };
         }""", [NORMAL_CHIP,unselected(custom_chip(asset,"gif")),OWN,later])
         initial = scan(recordDiagnostics=recording)
+        check("diagnostic inspection is busy throughout scrolling, recording " + str(recording),
+              page.evaluate("""() => {
+                  const before=JSON.stringify(discordWiperDiagnostics.latest());
+                  return discordWiperActionInProgress() && discordWiperDiagnostics.snapshot().status==='busy' &&
+                      JSON.stringify(discordWiperDiagnostics.latest())===before && moves===1 && gestures.length===0;
+              }"""))
         page.clock.run_for(185)
         # Allow the intercepted image response to decode on real browser I/O
         # before advancing the virtual observation clock.
@@ -709,6 +752,8 @@ def live_checks(browser):
               result["dynamic"] == dict(initialRows=1,visited=1,rows=1,selectedNormal=1,selectedSuper=0) and
               result["loaded"] == 3 and page.evaluate("moves===1 && !gestures.length && document.querySelectorAll('li').length===4"))
 
+        check("diagnostic inspection available after scrolling, recording " + str(recording),
+              page.evaluate("!discordWiperActionInProgress() && discordWiperDiagnostics.snapshot().status==='complete' && moves===1"))
     dynamic_scene()
     scan_day(continuation,messages=False)
     page.clock.run_for(800)
