@@ -2,7 +2,7 @@
 
 This unpacked Chrome extension inspects messages loaded in the active Discord Web tab. It can use Discord’s visible controls to delete an identified message of yours or remove your selected reaction on a retained message. **One-on-one DMs and ordinary server text channels have experimental adapters. A passive server-channel diagnostic informed the structural checks. End-to-end actions in a signed-in client remain unverified.** Group DMs, announcements, threads, forum posts and voice chat remain unavailable.
 
-In Test 13, a one-on-one DM scan recognized three own messages, two selected normal reactions and one selected Super Reaction. English counted chips use the artwork’s full Unicode sequence or a verified custom asset ID. Shared removal requires the original control to remain verifiably unselected. Custom and animated chip layouts and automatic removal of either variant still need live validation. [Reaction compatibility and next controlled tests](docs/live-compatibility.md#test-13-and-shared-reactions)
+Test 14 found two presentations of reactions in loaded messages. A normal scan can scroll the verified message pane to inspect simplified rows. The review reports how many rows exposed interactive controls and how many selected normal and Super Reactions it observed. Those observations cannot authorize removal. Counted custom emoji now require the rendered asset ID and both artwork sources to agree. [Test 14 findings and next recognition test](docs/live-compatibility.md#test-14-and-dynamic-reaction-rendering)
 
 ## Install for a controlled test
 
@@ -21,7 +21,7 @@ Check **Record Diagnostics** in the toolbar before opening a review. It starts u
 
 To save the most recent recorded review, reopen the toolbar in the same tab, check **Record Diagnostics**, then click **Export Diagnostic Report**. This saves `discord-wiper-diagnostics.json` locally. Closing the panel preserves the report. The next recorded scan replaces it. Reloading or closing the tab clears it.
 
-For a read-only inspection, choose **Collect snapshot** and use the same export button. If the document already has a recorded scan, the report adds the current snapshot alongside the original scan and timeline. This works on a Discord channels view even when scanning is unavailable. Standalone inspection reads visible structure without interacting with Discord and is blocked during running and paused actions. The report uses relative times, structural samples, omission counts and local references. It omits names, message text, Discord IDs and private URLs.
+For a read-only inspection, choose **Collect snapshot** and use the same export button. If the document already has a recorded scan, the report adds the current snapshot alongside the original scan and timeline. This works on a Discord channels view even when scanning is unavailable. Standalone inspection reads visible structure without interacting with Discord and is blocked during scrolling scans and during running or paused actions. The report uses relative times, structural samples, omission counts and local references. It omits names, message text, Discord IDs and private URLs.
 
 ## Report a bug
 

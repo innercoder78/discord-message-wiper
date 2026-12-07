@@ -313,6 +313,7 @@
     count:'Reaction count could not be verified.',
     state:'Reaction selected state could not be verified.',
     conflict:'Reaction selection signals conflict.',
+    unavailable:'Reaction controls are temporarily unavailable in the simplified presentation.',
     structure:'Reaction structure or row binding could not be verified.',
     ownership:'Both reaction variants claim current-account ownership.',
     animation:'Reaction artwork is temporarily animating.',
@@ -321,14 +322,14 @@
   const animationSelector = ['shakeReaction','effectsWrapper','effect','hideEmoji'].map(stem =>
     '[class^="' + stem + '_"],[class*=" ' + stem + '_"]').join(',');
   const unicodeEmoji = /^\p{RGI_Emoji}$/v;
-  const customAsset = /^\/emojis\/(\d{15,22})\.(?:webp|png|gif|jpe?g)$/;
+  const customAsset = /^\/emojis\/([1-9]\d{14,19})\.(?:webp|png|gif|jpe?g)$/;
   function artworkKey(source, glyph, counted) {
     if (!source || !URL.canParse(source, location.href)) return;
     const url = new URL(source, location.href);
     if (url.username || url.password) return;
     if (url.origin === 'https://cdn.discordapp.com') {
       const id = customAsset.exec(url.pathname)?.[1];
-      if (id) return 'custom/' + id;
+      if (id && BigInt(id) <= 0xffffffffffffffffn) return 'custom/' + id;
     }
     if (url.origin === location.origin && url.pathname.startsWith('/assets/') &&
         (!counted || url.pathname.endsWith('.svg')) && unicodeEmoji.test(glyph)) return glyph;
@@ -337,7 +338,7 @@
     const name = img.alt;
     if (!description.trim() || !img.matches('.emoji[data-type="emoji"][draggable="false"]') ||
         !img.complete || !img.naturalWidth || !img.currentSrc ||
-        img.matches('[aria-labelledby],[data-id],[data-emoji-id]') || img.closest('[hidden],[aria-hidden="true"],[inert]') ||
+        img.hasAttribute('aria-labelledby') || img.closest('[hidden],[aria-hidden="true"],[inert]') ||
         (img.parentElement !== control && img.parentElement.parentElement !== control)) return false;
     for (const attr of ['title','aria-label']) {
       const hint = img.getAttribute(attr);
@@ -368,6 +369,11 @@
       return {reason:reactionReason.identity};
     }
     const custom = emoji.startsWith('custom/');
+    // A rendered asset ID must agree byte-for-byte with both URL identities.
+    if (img.hasAttribute('data-emoji-id') ||
+        (custom ? !img.currentSrc || emoji !== 'custom/' + img.dataset.id : img.hasAttribute('data-id'))) {
+      return {reason:reactionReason.identity};
+    }
     const identityClass = custom ? 'custom asset' : 'Unicode sequence';
     if (!custom && img.hasAttribute('data-name') && img.dataset.name !== name) return {reason:reactionReason.identity};
     if (!counted) {
@@ -408,7 +414,8 @@
   const accessorySelector = '[id^="message-accessories-"]';
   const stripIdSelector = '[id^="message-reactions-"]';
   const reactionContent = '[id^="message-content-"],blockquote,article,[class*="repliedMessage_"],' +
-    '[class*="markup_"],[class*="embed_"],[class*="forwardedMessage_"],[contenteditable="true"],' + surfaces;
+    '[class*="markup_"],[class*="embed_"],[class*="forwardedMessage_"],[contenteditable="true"],' +
+    'video,audio,picture,[role="toolbar"],[class*="buttonContainer_"],[class*="buttons_"],' + surfaces;
   function reactionRegion(el, host) {
     if (el.closest(rows) !== host.row || el.closest(reactionContent)) return false;
     const strip = el.closest(stripIdSelector);
@@ -422,9 +429,21 @@
   }
   const addReaction = '[class^="reactionBtn_"],[class*=" reactionBtn_"],[aria-label="Add Reaction" i]';
   const nestedReactionEvidence = [rows, reactionContent, accessorySelector, reactionSelector, addReaction].join(',');
+  const innerSelector = '[class^="reactionInner_"],[class*=" reactionInner_"]';
+  function simplifiedGroup(group) {
+    const strip = group.parentElement;
+    if (!strip?.matches(stripIdSelector) || !strip.closest(accessorySelector) || group.closest('[hidden],[inert],[aria-hidden="true"]') ||
+        !strip.matches('[class^="reactions_"],[class*=" reactions_"]') ||
+        !group.matches('div:is(' + chipSelector + '):is(' + innerSelector + ')') ||
+        group.matches('[role],[tabindex],[aria-label],[aria-labelledby],[aria-pressed],[aria-disabled],[aria-expanded]') ||
+        group.querySelector(nestedReactionEvidence + ',[role],button,a,[tabindex],[aria-pressed],video,svg,canvas')) return false;
+    const img = single(all(group,'img'));
+    const count = single(all(group,'[class^="reactionCount_"],[class*=" reactionCount_"]'));
+    return shown(img) && img.matches('.emoji') && shown(count) && count.parentElement === group && !count.contains(img);
+  }
   function reactionPlacement(host, control) {
     const group = control.closest(reactionSelector);
-    if (!group || !host.row.contains(group) || !reactionRegion(control,host) || control.closest(addReaction)) return false;
+    if (!group || group.matches(innerSelector) || !host.row.contains(group) || !reactionRegion(control,host) || control.closest(addReaction)) return false;
     if (!control.closest(accessorySelector)) return true;
     const strip = control.closest(stripIdSelector);
     const container = group.parentElement;
@@ -448,15 +467,49 @@
     return {...reactionIdentity(control,group,pressed), control, group, strip:control.closest(stripIdSelector),
       accessories:control.closest(accessorySelector), enabled:enabled(control), pressed};
   }
+  // Walk the bound strip down to the recognized chips. A wrapper can contain
+  // both an understood control and a second, unreadable sibling.
+  function simplifiedStripComplete(strip, simplified, controls) {
+    const chips = new Set([...simplified, ...controls.map(control => control.closest(chipSelector))]);
+    function understood(el) {
+      if (chips.has(el)) return true;
+      if (el.matches(addReaction) && el.matches('button,[role="button"]')) {
+        // The Add button can have an SVG icon, but cannot hide another toggle or chip.
+        const state = '[aria-pressed],[aria-checked],[aria-selected]';
+        return !el.matches(state + ',' + chipSelector + ',' + innerSelector) &&
+          (!el.hasAttribute('aria-label') || el.matches('[aria-label="Add Reaction" i]')) &&
+          !el.querySelector(state + ',[role="button"],[tabindex]') &&
+          all(el,'*').every(node => node instanceof SVGElement && node.matches('svg,g,path,title'));
+      }
+      if (!el.matches('div,span') || !el.getAttributeNames().every(name =>
+          ['class','style','id','hidden','aria-hidden','dir','aria-label'].includes(name)) ||
+          ![...el.classList].every(name => /^(?:container|hiddenVisually)_/.test(name))) return false;
+      const label = el.getAttribute('aria-label');
+      if (label !== null && (label !== 'Add Reaction' || el.childElementCount)) return false;
+      if (!el.childElementCount) {
+        const text = el.textContent.trim();
+        return !text || text === 'Add Reaction';
+      }
+      return [...el.childNodes].every(node => node.nodeType === Node.ELEMENT_NODE ? understood(node) :
+        node.nodeType === Node.COMMENT_NODE || !node.textContent.trim());
+    }
+    return [...strip.children].every(understood);
+  }
   function reactions(host) {
-    const localGroups = visible(host.row, reactionSelector).filter(el =>
+    const localGroups = all(host.row, reactionSelector).filter(el =>
       el.closest(rows) === host.row && !el.closest(reactionContent + ',' + addReaction));
     const groups = localGroups.filter(el => reactionRegion(el,host));
     const controls = visible(host.row, 'button,[role="button"]').filter(control => reactionPlacement(host,control));
     const readings = new Map(controls.map(control => [control,readReaction(control)]));
     const candidates = [...readings.values()];
     const reasons = new Set(candidates.map(chip => chip.reason).filter(Boolean));
+    const simplified = groups.filter(group => shown(group) && simplifiedGroup(group));
+    if (simplified.length) reasons.add(reactionReason.unavailable);
     const missing = groups.length !== localGroups.length || groups.some(group => {
+      if (simplified.includes(group)) return false;
+      if (group.matches(stripIdSelector) && simplified.some(chip => chip.parentElement === group)) {
+        return !simplifiedStripComplete(group,simplified,controls);
+      }
       if (controls.some(control => group.contains(control))) return false;
       const leaves = all(group, '*').filter(el => !el.childElementCount);
       return !leaves.length || leaves.some(el => !el.closest(addReaction));
@@ -481,13 +534,13 @@
         chip.blockedReason = reactionReason.duplicate;
         reasons.add(reactionReason.duplicate);
         if (chip.enabled && chip.pressed === 'true') ambiguousSelectedIdentity = true;
-      } else if (missing || candidates.some(other => other.reason && (!other.emoji || other.emoji === chip.emoji))) {
+      } else if (missing || simplified.length || candidates.some(other => other.reason && (!other.emoji || other.emoji === chip.emoji))) {
         chip.blockedReason = 'Reaction uniqueness could not be verified.';
       } else {
         verified.push(chip);
       }
     }
-    return {verified, groups, readings, reasons, ambiguousSelectedIdentity};
+    return {verified, groups, readings, reasons, simplified, ambiguousSelectedIdentity};
   }
   const feedback = '[role="alert"],[role="status"]';
   const content = nested + ',[contenteditable="true"],[class*="markup_"],[class*="embed_"],[class*="forwardedMessage_"]';
