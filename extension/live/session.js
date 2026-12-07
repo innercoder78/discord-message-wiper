@@ -74,7 +74,7 @@
       outstanding = null;
     }
     function finishObservation() {
-      if (observation) for (const pin of observation.prepared.values()) pin?.close();
+      observation?.trial?.pin?.close();
       observation = null;
     }
     function end(note) {
@@ -90,6 +90,9 @@
       update(note);
     }
     function expire(note) {
+      const trial = observation?.trial;
+      if (trial?.pin) preparationEvent('reaction preparation checked',trial.target,trial.pin.control,
+        {ready:false,reason:'verification invalidated'});
       log('review invalidated', () => ({state,reason:note}));
       retainFailure(note);
       proven.clear();
@@ -220,8 +223,32 @@
       }
       return null;
     }
-    // Each pass visits at most eight original hosts, once, within five seconds.
-    // Reading after the scroll is always a separate turn, even on a warm row.
+    function positionInHistory(el, scroller) {
+      if (!el || !scroller) return false;
+      const rect = el.getBoundingClientRect(), pane = scroller.getBoundingClientRect();
+      const top = Math.max(0,pane.top + scroller.clientTop);
+      const bottom = Math.min(innerHeight,pane.top + scroller.clientTop + scroller.clientHeight);
+      const left = Math.max(0,pane.left + scroller.clientLeft);
+      const right = Math.min(innerWidth,pane.left + scroller.clientLeft + scroller.clientWidth);
+      if (top >= bottom || left >= right) return false;
+      const options = {behavior:'instant'};
+      if (rect.top < top || rect.bottom > bottom) options.top = scroller.scrollTop + (rect.top+rect.bottom-top-bottom)/2;
+      if (rect.left < left || rect.right > right) options.left = scroller.scrollLeft + (rect.left+rect.right-left-right)/2;
+      if (options.top === undefined && options.left === undefined) return false;
+      scroller.scrollTo(options);
+      return true;
+    }
+    function preparationEvent(type,t,el,details,sample) {
+      log(type, () => {
+        const hit = sample || (el && d.reactionHit(el,panelHost));
+        const {hit:hitAncestry,...position} = trace.position(el,hit) || {};
+        return {row:trace.ref(t.row),chip:trace.ref(el),variant:t.variant,executionHeld:true,
+          hit:hit?.state || 'simplified',hitAncestry,clip:trace.scrollport(hit?.clip),
+          historyScroll:trace.scrollport(historyScroller()),...position,...details};
+      });
+    }
+    // Callers supply only targets on the first eight original hosts. Both passes
+    // share the same cancellation, context checks and five-second wall clock bound.
     function visitRows(hosts, scroller, visit, finish) {
       const pass = observation;
       const until = performance.now() + 5000;
@@ -233,25 +260,15 @@
           if (historyScroller() !== scroller || d.visible(document,d.surfaces).length) {
             d.reject('The message viewport or active surface changed. Scan again.');
           }
-          if (index >= Math.min(hosts.length,8) || performance.now() >= until) {
+          if (index >= hosts.length || (first && performance.now() >= until)) {
             if (index < hosts.length) log('viewport budget reached', () => ({stage:pass.stage,remaining:hosts.length-index}));
             return finish();
           }
           const host = hosts[index];
-          const reading = d.reactions(hostFor(host));
-          if (first) {
-            rowDeadline = performance.now() + 500;
-            const anchor = reading.boundStrip || reading.simplified[0];
-            if (anchor) {
-              const rect = anchor.getBoundingClientRect(), pane = scroller.getBoundingClientRect();
-              if (rect.top < pane.top + scroller.clientTop || rect.bottom > pane.top + scroller.clientTop + scroller.clientHeight) {
-                scroller.scrollTo({top:scroller.scrollTop + rect.top + rect.height/2 - pane.top -
-                  scroller.clientTop - scroller.clientHeight/2, behavior:'instant'});
-              }
-            }
-          }
-          const done = visit(host,reading,first);
-          if (!first && (done || performance.now() >= rowDeadline)) {
+          if (first) rowDeadline = Math.min(until,performance.now() + 500);
+          const expired = performance.now() >= rowDeadline;
+          const done = visit(host,d.reactions(hostFor(host)),first,expired,scroller);
+          if (done || expired) {
             if (!done) log('viewport visit timed out', () => ({row:trace.ref(host.row),stage:pass.stage}));
             index++;
             timer = setTimeout(() => inspect(true),0);
@@ -263,6 +280,54 @@
       inspect(true);
     }
 
+    function prepareVisit(t,reading,first,expired,scroller) {
+      if (first) observation.trial = {target:t,pin:null,positioned:false,panelChecked:false};
+      const trial = observation.trial;
+      refreshBinding(t,reading);
+      const chip = bindings.get(t);
+      const el = trial.pin?.control || chip?.control;
+      const hit = el && d.reactionHit(el,panelHost);
+      function complete(ready,reason) {
+        preparationEvent('reaction preparation checked',t,el,{ready,reason},hit);
+        trial.pin?.close();
+        observation.trial = null;
+        return true;
+      }
+      if (expired) return complete(false,'timeout');
+      if (!chip && !trial.pin) {
+        if (first) {
+          const anchor = reading.boundStrip || reading.simplified[0];
+          const anchorPosition = () => ({row:trace.ref(t.row),anchor:trace.ref(anchor),
+            variant:t.variant,reason:'simplified presentation',...trace.position(anchor)});
+          log('revisit unavailable',anchorPosition);
+          if (positionInHistory(anchor,scroller)) log('revisit positioned',anchorPosition);
+        }
+        return false;
+      }
+      if (trial.pin) {
+        if (el !== chip?.control) return complete(false,'presentation replaced');
+        if (!trial.pin.verified()) return complete(false,'verification invalidated');
+      } else {
+        trial.pin = d.prepareReaction(t,chip,bound,{inspectionOnly:true});
+        if (!trial.pin) return complete(false,'verification invalidated');
+        preparationEvent('revisit verified',t,el,{},hit);
+      }
+      if (hit.state === 'extension-panel' && !trial.panelChecked) {
+        trial.panelChecked = true;
+        preparationEvent('reaction positioning requested',t,el,{adjustment:'panel'},hit);
+        if (clearPanel(el)) preparationEvent('reaction positioning checked',t,el,{adjustment:'panel'});
+      } else if (['outside-viewport','viewport-clipped','scrollport-clipped'].includes(hit.state) && !trial.positioned) {
+        trial.positioned = true;
+        preparationEvent('reaction positioning requested',t,el,{adjustment:'history'},hit);
+        if (positionInHistory(el,scroller)) preparationEvent('reaction positioning checked',t,el,{adjustment:'history'});
+      } else if (hit.state === 'available' && trial.settled) {
+        const ready = trial.pin.ready();
+        return complete(ready,ready ? 'verified' : 'verification invalidated');
+      }
+      trial.settled = true;
+      return false;
+    }
+
     function publishReview() {
       revision++;
       post({...reviewSummary, state, revision, proven:[...proven], targets:plan.map(t => {
@@ -270,7 +335,7 @@
         const target = {key,kind,capability,id,emoji,variant,held:held(t)};
         if (kind === 'reaction') {
           const binding = bindings.get(t);
-          target.controlState = binding ? d.clickability(binding.control) : 'simplified';
+          target.controlState = binding ? d.reactionHit(binding.control,panelHost).state : 'simplified';
         }
         return target;
       })});
@@ -307,7 +372,7 @@
       log('reaction presentation changed', () => ({row:trace.ref(t.row),variant:t.variant,
         from:old ? 'interactive' : 'simplified',to:current ? 'interactive' : 'simplified'}));
       if (current) log('reaction rebound', () => ({row:trace.ref(t.row),chip:trace.ref(current.control),
-        variant:t.variant,hit:d.clickability(current.control),executionHeld:true}));
+        variant:t.variant,hit:d.reactionHit(current.control,panelHost).state,executionHeld:true}));
       return true;
     }
     function scan(settings) {
@@ -430,8 +495,9 @@
           excluded,exclusions,reactionExclusions,incompleteReactionRows,dynamic,loaded:nodes.length};
         publishReview();
       }
-      const scroller = (pending.length || plan.some(held)) && historyScroller();
-      if (!scroller) return finish();
+      if (!pending.length && !plan.some(held)) return finish();
+      const scroller = historyScroller();
+      if (!scroller && !plan.some(held)) return finish();
       state = 'scanning';
       const rows = new Set([...reactionHosts,...plan].flatMap(host => [host.row,host.authorRow,...(host.groupPath || [])]));
       // Only this initial host list may contribute targets and only until the
@@ -444,10 +510,17 @@
           }
         }
       }
-      observation = {rows,prepared:new Map(),excluded:new Set(),stage:'recognition',discover};
+      observation = {rows,trial:null,excluded:new Set(),stage:'recognition',discover};
       update('Checking reaction controls on already-loaded messages. Close review to cancel.');
-      visitRows(pending,scroller,(host,reading,first) => {
-        if (first) { observed.visited++; return false; }
+      const recognitionHosts = scroller ? pending.slice(0,8) : [];
+      if (pending.length > recognitionHosts.length) log('viewport budget reached', () => ({
+        stage:'recognition',remaining:pending.length-recognitionHosts.length}));
+      visitRows(recognitionHosts,scroller,(host,reading,first) => {
+        if (first) {
+          observed.visited++;
+          positionInHistory(reading.boundStrip || reading.simplified[0],scroller);
+          return false;
+        }
         if (reading.reasons.size || !reading.verified.length || !reading.boundStrip) return false;
         observed.rows++;
         recognize(host,reading,true);
@@ -459,41 +532,13 @@
         return true;
       },() => {
         observation.stage = 'rebinding';
-        const revisit = reactionHosts.map(host => ({...host,targets:plan.filter(t => t.row === host.row && held(t))}))
-          .filter(host => host.targets.length);
-        const prepared = observation.prepared;
-        visitRows(revisit,scroller,(host,reading,first) => {
-          if (first) return false;
-          let waiting = false;
-          for (const t of host.targets) {
-            if (prepared.has(t)) {
-              const pin = prepared.get(t);
-              if (pin) {
-                const ready = pin.ready();
-                log('reaction preparation checked', () => ({row:trace.ref(t.row),chip:trace.ref(pin.control),
-                  variant:t.variant,ready,executionHeld:true}));
-                pin.close();
-                prepared.set(t,null);
-              }
-              continue;
-            }
-            refreshBinding(t,reading);
-            const chip = bindings.get(t);
-            if (!chip) {
-              log('revisit unavailable', () => ({row:trace.ref(t.row),reason:'simplified presentation'}));
-              waiting = true;
-              continue;
-            }
-            const pin = d.prepareReaction(t,chip,bound);
-            prepared.set(t,pin);
-            log('revisit verified', () => ({row:trace.ref(t.row),chip:trace.ref(chip.control),
-              variant:t.variant,hit:d.clickability(chip.control),executionHeld:true}));
-            if (pin) waiting = true;
-            else log('reaction preparation checked', () => ({row:trace.ref(t.row),chip:trace.ref(chip.control),
-              variant:t.variant,ready:false,executionHeld:true}));
-          }
-          return !waiting;
-        },finish);
+        const heldTargets = plan.filter(held);
+        const heldRows = new Set(heldTargets.map(t => t.row));
+        const rows = new Set([...heldRows].slice(0,8));
+        const targets = heldTargets.filter(t => rows.has(t.row));
+        if (targets.length < heldTargets.length) log('viewport budget reached', () => ({
+          stage:'rebinding',remaining:heldTargets.length-targets.length}));
+        visitRows(targets,scroller,prepareVisit,finish);
       });
     }
     function hostFor(t) {
@@ -514,8 +559,9 @@
     }
     function click(el, target) {
       if (target?.kind === 'reaction' && held(target)) d.reject('Rebound reactions are held from execution.');
-      clearPanel(el);
-      const state = d.clickability(el);
+      const reaction = target?.kind === 'reaction';
+      if (!reaction) clearPanel(el);
+      const state = reaction ? d.reactionHit(el,panelHost).state : d.clickability(el);
       log('click check', () => ({phase,state, ...trace.position(el)}));
       evidence.clicks[phase] = state;
       if (state === 'obstructed') d.reject('The required Discord control is covered or outside the viewport.');
@@ -624,6 +670,11 @@
       } else if (phase === 'controls') {
         if (layers.length) d.reject('An unexpected menu or dialog opened.');
         if (chip) {
+          if (!evidence.panelAdjustment && d.reactionHit(chip.control,panelHost).state === 'extension-panel' &&
+              clearPanel(chip.control)) {
+            evidence.panelAdjustment = true;
+            return;
+          }
           click(chip.control,t);
           nextPhase('outcome');
         } else {

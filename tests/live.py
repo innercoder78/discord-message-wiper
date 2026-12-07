@@ -867,6 +867,96 @@ def live_checks(browser):
     check("complete recognition set cannot inject held reactions into execution",
           page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
 
+    # A freshly rebound control is held across the panel close. On the next scan
+    # no strip scroll is necessary to materialize it. Exercise the exact geometry
+    # of this button and the observation after positioning, using real browser hits.
+    def held_scene():
+        wrapped_chip(NORMAL_CHIP)
+        scan_day(continuation,messages=False)
+        chip.evaluate("el=>el.replaceWith(el.cloneNode(true))")
+        assert page.evaluate("sent.at(-1).targets[0].held")
+        page.evaluate("disconnect()")
+        reconnect()
+
+    for label,setup,hit_state,ready in (
+        ("outside viewport","el.style.transform='translateY(200vh)'",'outside-viewport',False),
+        ("partly outside viewport","el.style.cssText='position:fixed;top:-4px;left:200px;width:36px'",'viewport-clipped',False),
+        ("nested scrollport","el.parentElement.style.cssText='overflow:hidden;height:4px'",'scrollport-clipped',False),
+        ("unrelated overlay","cover()",'other-element',False),
+        ("transient overlay","const blocker=cover();setTimeout(()=>blocker.remove(),250)",'other-element',True),
+        ("original history scrollport","const l=el.closest('ol'); l.style.cssText='overflow:auto;height:90px';"
+         "for (const r of l.children) r.style.minHeight='155px'",'scrollport-clipped',True),
+    ):
+        held_scene()
+        chip.evaluate("""el=>{
+            function cover() {
+                const overlay=document.createElement('div');
+                overlay.style.cssText='position:fixed;inset:0;z-index:999';
+                overlay.id='private-obstruction-id';
+                overlay.textContent='Private overlay text';
+                document.body.append(overlay);
+                return overlay;
+            }
+        """ + setup + "}")
+        scan_day(continuation,messages=False,recordDiagnostics=True)
+        page.clock.run_for(900)
+        events = page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics.events")
+        first = next(e for e in events if e["type"]=="revisit verified")
+        end = next(e for e in events if e["type"]=="reaction preparation checked")
+        check("held preparation classifies " + label,
+              first["hit"]==hit_state and end["ready"]==ready and first["chip"]==end["chip"] and
+              end["reason"]==("verified" if ready else "timeout") and end["executionHeld"] and
+              first["ancestry"] and first["viewport"] and ("focus" in first) and
+              (hit_state!="scrollport-clipped" or first["clip"]) and
+              all(value not in str(events) for value in ("private-obstruction-id","Private overlay text",
+                  continuation, "👀","https://","Same name")) and
+              page.evaluate("sent.at(-1).targets[0].held && !gestures.length"))
+
+    held_scene()
+    chip.evaluate("""el=>{
+        const history=el.closest('ol');
+        history.style.cssText='height:90px;overflow:auto';
+        for (const row of history.children) row.style.minHeight='150px';
+        history.scrollTo=options=>{
+            Element.prototype.scrollTo.call(history,options);
+            el.replaceWith(el.cloneNode(true));
+        };
+    }""")
+    scan_day(continuation,messages=False,recordDiagnostics=True)
+    page.clock.run_for(900)
+    events = page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics.events")
+    before = next(e for e in events if e["type"]=="revisit verified")
+    moved = next(e for e in events if e["type"]=="reaction positioning checked")
+    end = next(e for e in events if e["type"]=="reaction preparation checked")
+    check("replacement during automatic history positioning cannot inherit the original pin",
+          before["hit"]=="scrollport-clipped" and moved["adjustment"]=="history" and
+          before["chip"]==moved["chip"]==end["chip"] and end["hit"]=="presentation-replaced" and
+          not end["ready"] and end["reason"]=="presentation replaced" and
+          page.evaluate("sent.at(-1).targets[0].held && !gestures.length"))
+
+    for label,mutation in (
+        ("presentation replaced","el.replaceWith(el.cloneNode(true))"),
+        ("disabled","el.ariaDisabled='true'"),
+        ("hidden","el.hidden=true"),
+        ("changed ownership","el.ariaPressed='false'"),
+        ("changed identity","el.querySelector('img').alt='🐾'"),
+        ("changed conversation","history.replaceState(null,'','/channels/@me')"),
+        ("cancelled","disconnect()"),
+    ):
+        held_scene()
+        scan_day(continuation,messages=False,recordDiagnostics=True)
+        chip.evaluate("el=>{" + mutation + "}")
+        page.clock.run_for(900)
+        events = page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics.events")
+        ends = [e for e in events if e["type"]=="reaction preparation checked"]
+        check("preparation stops on " + label,
+              any(e["type"]=="revisit verified" for e in events) and
+              not any(e["ready"] for e in ends) and not any(e["type"]=="dispatch" for e in events) and
+              (label not in ("hidden","disabled") or any(e["hit"]==label for e in ends)) and
+              (label!="presentation replaced" or any(e["reason"]==label for e in ends)) and
+              (label!="cancelled" or any(e["type"]=="scan cancelled" for e in events)) and
+              page.evaluate("!gestures.length"))
+
     # Exercise the shipped one-use pin in isolation. The fixture models an
     # outcome by editing the exact selected control. It never calls click().
     def remember_reaction(row, emoji, variant):
@@ -876,12 +966,22 @@ def live_checks(browser):
             window.reviewedReaction=Object.freeze({...d.rowInfo(row,reviewScope),
                 rowId:row.id,kind:'reaction',emoji,variant,countedLabel:true,messageStrip:true});
             window.simulated=0;
-            window.prepare=() => {
+            window.prepare=(inspectionOnly=false) => {
                 const reading=d.reactions(d.reviewedHost(reviewedReaction,reviewScope));
                 const chip=reading.verified.find(chip=>chip.emoji===emoji && chip.variant===variant);
-                return d.prepareReaction(reviewedReaction,chip,reviewScope);
+                return d.prepareReaction(reviewedReaction,chip,reviewScope,{inspectionOnly});
             };
         }""", [emoji,variant])
+
+    wrapped_chip(NORMAL_CHIP)
+    remember_reaction(target,"👀","normal")
+    check("a ready inspection-only pin cannot claim even its exact verified control",
+          page.evaluate("""() => {
+              const pin=prepare(true);
+              const inspectionOnly=pin?.ready() && !pin.claim() && !gestures.length;
+              pin?.close();
+              return inspectionOnly;
+          }"""))
 
     cycling_scene()
     last_row = page.locator("ol li").last
@@ -936,6 +1036,9 @@ def live_checks(browser):
     for label,mutation in (
         ("cancel or skip before dispatch","pin.close()"),
         ("obstructed", "const o=document.createElement('div');o.style.cssText='position:fixed;inset:0;z-index:999';document.body.append(o)"),
+        ("clipped around an exposed center", "const l=pin.control.closest('ol');"
+         "const r=pin.control.getBoundingClientRect();l.style.overflow='hidden';"
+         "l.style.height=(r.bottom-l.getBoundingClientRect().top-3)+'px'"),
         ("hidden","pin.control.hidden=true"),
         ("duplicate","const group=pin.control.parentElement;group.after(group.cloneNode(true))"),
         ("ownership changed then restored","pin.control.ariaPressed='false';pin.control.ariaPressed='true'"),
@@ -1040,8 +1143,10 @@ def live_checks(browser):
           restored["targets"][0]["controlState"] == "available")
     page.evaluate("disconnect()")
     reconnect()
+    scan_day(continuation,messages=False)
+    page.clock.run_for(700)
     check("closing and rescanning cannot promote a previously rebound identity",
-          scan_day(continuation,messages=False)["targets"][0]["held"])
+          page.evaluate("sent.at(-1).targets[0].held"))
     start([super_key])
     check("typed confirmation cannot dispatch a single held target", page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
 
@@ -1071,7 +1176,7 @@ def live_checks(browser):
     }""")
     check("obstructed replacement is recognized but cannot pass the hit test or enter Start",
           page.evaluate("sent.at(-1).state==='review' && sent.at(-1).targets[0].held && "
-                        "sent.at(-1).targets[0].controlState==='obstructed' && !gestures.length"))
+                        "sent.at(-1).targets[0].controlState==='other-element' && !gestures.length"))
 
     wrapped_chip(NORMAL_CHIP + unselected(custom_chip(asset,"webp")))
     target.evaluate("""(row,[decoy,gif])=>{

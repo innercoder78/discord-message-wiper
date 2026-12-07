@@ -208,4 +208,40 @@ def panel_checks(browser):
                     [...this.querySelectorAll('button')].find(b=>b.textContent==='Start').disabled}""")
                 print("PASS  panel discloses the rebound hold and clears pending typed consent")
                 passed += 1
+
+                # Keep the rebound identity and the original loaded host across panel reopens.
+                # Its fixed fixture control sits under the actual closed-shadow panel.
+                ui.click("Close review")
+                page.locator('.reactionInner_fixture').evaluate("""el=>{
+                    el.style.cssText='position:fixed;bottom:34px;right:32px;width:44px;height:38px';
+                    const list=el.closest('ol');
+                    list.style.cssText='overflow:auto;height:90px';
+                    for (const row of list.children) row.style.minHeight='150px';
+                    window.reactionClicks=0;
+                    el.onclick=()=>reactionClicks++;
+                }""")
+                for recording in (False, True):
+                    options = {**reaction_only,"recordDiagnostics":recording}
+                    assert isolated("launchDiscordWiper(" + json.dumps(options) + ",location.href)") == "opened"
+                    ui.wait("1 reaction(s) held for recognition only.")
+                    assert ui.evaluate("""function(){
+                        const close=[...this.querySelectorAll('button')].find(b=>b.textContent==='Close review');
+                        const r=close.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+                        return document.elementFromPoint(x,y)===this.host && this.elementFromPoint(x,y)===close &&
+                            this.host.getBoundingClientRect().left < 20;
+                    }""")
+                    assert "1 reaction control(s) passed hit testing" in ui.text()
+                    if recording:
+                        events = isolated("discordWiperDiagnostics.latest().executionDiagnostics.events")
+                        before = next(e for e in events if e['type']=='revisit verified')
+                        after = next(e for e in events if e['type']=='reaction positioning checked')
+                        final = next(e for e in events if e['type']=='reaction preparation checked')
+                        assert before['hit']=='extension-panel' and before['hitAncestry'][0]['panel']
+                        assert after['adjustment']=='panel' and after['containsHit']
+                        assert final['hit']=='available' and final['ready'] and final['executionHeld']
+                        assert before['chip']==after['chip']==final['chip'] and final['ms']>after['ms']
+                    ui.click("Close review")
+                    assert not ui.root() and page.evaluate("reactionClicks===0")
+                    print("PASS  verified reaction under review panel is cleared with cancellation accessible · recording",recording)
+                    passed += 1
     return passed
