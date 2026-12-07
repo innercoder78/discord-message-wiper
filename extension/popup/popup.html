@@ -13,13 +13,13 @@
   <h1>Discord Message Wiper</h1>
   <p>Scan the messages currently loaded in your active Discord conversation.</p>
   <label><input id="record-diagnostics" type="checkbox"> Record Diagnostics</label>
-  <button id="recover-diagnostics">Recover recorded scan</button>
-  <section id="diagnostics" aria-label="Diagnostics" hidden>
-    <p>Enable recording before opening review to capture a scan timeline. After closing review, recover it in this same tab before reloading. Collect snapshot adds a read-only inspection to the same JSON file.</p>
+  <section id="diagnostics" aria-label="Diagnostics">
+    <p>Enable recording before opening review for a scan timeline. Export from this tab before reloading, or collect a read-only snapshot.</p>
     <div class="diagnostic-buttons">
       <button id="run-diagnostics" disabled>Collect snapshot</button>
-      <button id="export-diagnostics" disabled>Export Diagnostic Report</button>
+      <button id="export-diagnostics">Export Diagnostic Report</button>
     </div>
+    <p id="diagnostic-status" role="status" hidden></p>
     <a id="diagnostic-download" download="discord-wiper-diagnostics.json" hidden></a>
   </section>
   <div id="operation">

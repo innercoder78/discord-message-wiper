@@ -9,7 +9,9 @@ python -m json.tool extension/manifest.json > /dev/null
 git diff --check origin/main
 ```
 
-The diagnostics checks verify supported and unsupported layouts, account failures, row exclusions, relationships, report limits, and privacy using synthetic sensitive values. They record Discord-side events, DOM mutations, and requests during collection and verify that each remains at zero. The live-adapter regressions also check that diagnostics are blocked while an action is running or paused.
+The diagnostics checks verify supported and unsupported layouts, account failures, row exclusions, relationships, report limits, and privacy using synthetic sensitive values. They record Discord-side events, DOM mutations, and requests during collection and verify that each remains at zero. The popup fixtures download the JSON after completed and cancelled scrolling reviews, with recording unchecked in a fresh popup. They also exercise document replacement, busy sessions and retrieval and download-start failures. Chrome tab and scripting transport are stubbed in those fixtures. The installed-toolbar test exercises the native handoff separately.
+
+Reaction preparation tests revisit original hosts, compare control references across timer turns and exercise a single-use binding through a fixture-simulated dispatch. The fixture changes selection on the exact pinned chip, checks shared ownership evidence after pause and resume, and counts Discord-side clicks independently.
 
 The runner exits nonzero on an assertion, unexpected browser request or page error. The browser context is offline with service workers blocked. Playwright fulfills an allowlist of fixture assets from disk and supplies inert HTML for intercepted Discord navigation. No request is forwarded. The production check reads the manifest and its declared popup, then deliberately loads each conversation fixture on three intercepted Discord origins and checks both the document click count and the fixture ledger. The installed manifest has no path to those scripts.
 

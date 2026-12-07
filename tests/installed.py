@@ -203,7 +203,7 @@ def run():
 
             wait_for("document.readyState==='complete'")
             bind_fields()
-            assert evaluate("!field('record-diagnostics').checked && document.querySelectorAll('label:has(input[type=checkbox])').length === 4 && field('diagnostics').hidden")
+            assert evaluate("!field('record-diagnostics').checked && document.querySelectorAll('label:has(input[type=checkbox])').length === 4 && !field('diagnostics').hidden && !field('export-diagnostics').disabled")
             page.locator(".container_test").evaluate("""el => {
                 const wrapper = document.createElement('div');
                 el.replaceWith(wrapper);
@@ -217,11 +217,11 @@ def run():
             before_debug = page.evaluate("document.body.outerHTML")
             evaluate("field('record-diagnostics').click()")
             assert evaluate("""!field('diagnostics').hidden && !field('operation').hidden &&
-                field('scan').disabled && !field('start') && field('export-diagnostics').disabled""")
+                field('scan').disabled && !field('start') && !field('export-diagnostics').disabled""")
             wait_for("!field('run-diagnostics').disabled")
             evaluate("field('run-diagnostics').click()")
             wait_for("!field('export-diagnostics').disabled")
-            assert evaluate("field('status').textContent.includes('Passive snapshot only')")
+            assert evaluate("field('diagnostic-status').textContent.includes('Passive snapshot only')")
             assert page.evaluate("window.clicks === 0 && window.diagnosticClicks === 0")
             assert page.evaluate("document.body.outerHTML") == before_debug
             downloads = Path(tmp) / "downloads"
@@ -242,7 +242,7 @@ def run():
             assert page.evaluate("document.body.outerHTML") == before_debug
             assert len(requests) == before_requests
             evaluate("field('record-diagnostics').click()")
-            assert evaluate("field('diagnostics').hidden && !field('operation').hidden && field('export-diagnostics').disabled")
+            assert evaluate("!field('diagnostics').hidden && !field('operation').hidden && !field('export-diagnostics').disabled")
             page.locator(".container_test").evaluate("el => el.parentElement.replaceWith(el)")
             print("PASS  installed diagnostics and local JSON download after account detection failure, zero fixture actions")
             check_layout("#scan")
@@ -349,14 +349,14 @@ def run():
                 assert page.evaluate("actions") == expected_actions
                 ui.click("Close review")
                 reopen()
-                evaluate("field('recover-diagnostics').click()")
                 wait_for("!field('export-diagnostics').disabled")
-                assert evaluate("!field('record-diagnostics').checked && field('status').textContent.includes('Recorded scan timeline')")
+                assert evaluate("!field('record-diagnostics').checked && !field('recover-diagnostics')")
                 report_file.unlink(missing_ok=True)
                 evaluate("field('export-diagnostics').click()")
                 deadline = monotonic() + 8
                 while not report_file.exists() and monotonic() < deadline:
                     page.wait_for_timeout(50)
+                assert evaluate("field('diagnostic-status').textContent.includes('Recorded scan timeline')")
                 execution = report_file.read_text(encoding="utf-8")
                 assert not any(s in execution for s in SECRETS + ("Same name","https://","<div"))
                 recorded = json.loads(execution)
@@ -420,7 +420,7 @@ def run():
                 print("PASS  installed pending-action cancellation via " + cancel)
 
             assert not unexpected, unexpected
-            print("PASS  installed popup focus handoff and recorded report recovery after panel closure")
+            print("PASS  installed popup focus handoff and direct recorded export after panel closure")
             print("11 installed checks, 0 failures")
 
 
