@@ -353,6 +353,7 @@
       reactions:{
         groups:sample(select(row, reactionCandidates)),
         matchedGroups:sample(reactions.groups),
+        simplifiedPresentations:reactions.simplified.length,
         groupContents:select(row, reactionCandidates).slice(0, sampleLimit).map(group => ({
           node:describe(group), children:sample(group.children),
           stateAndArtwork:sample(select(group, '[role],[aria-label],[aria-pressed],[aria-checked],img,svg'))

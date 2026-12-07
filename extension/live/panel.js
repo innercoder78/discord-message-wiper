@@ -99,7 +99,7 @@
     button(panel,'Close review', () => session.close());
 
     function render(msg) {
-      const busy = ['paused','running'].includes(msg.state);
+      const busy = ['scanning','paused','running'].includes(msg.state);
       scan.disabled = busy;
       review.hidden = msg.state !== 'review';
       progress.hidden = !msg.total;
@@ -129,6 +129,13 @@
         if (msg.incompleteReactionRows) counts.textContent += ' Unverified reaction controls on ' + msg.incompleteReactionRows + ' row(s).';
         for (const [reason,count] of Object.entries(msg.reactionExclusions)) {
           counts.textContent += ' ' + reason + ' (' + count + (count === 1 ? ' row)' : ' rows)');
+        }
+        if (msg.dynamic.initialRows) {
+          const {initialRows,visited,rows,selectedNormal,selectedSuper} = msg.dynamic;
+          counts.textContent += ' Initially simplified: ' + initialRows + ' row(s). Checked in the message viewport: ' + visited +
+            '. Fully verified during observation: ' +
+            rows + ' row(s), ' + selectedNormal + ' selected normal and ' + selectedSuper +
+            ' selected Super Reactions. Reactions on initially simplified rows are withheld from Start.';
         }
         keys = msg.targets.map(t => t.key);
         const needsTest = msg.targets.some(t => !msg.proven.includes(t.capability));

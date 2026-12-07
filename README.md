@@ -2,7 +2,7 @@
 
 This unpacked Chrome extension inspects messages loaded in the active Discord Web tab. It can use Discord’s visible controls to delete an identified message of yours or remove your selected reaction on a retained message. **One-on-one DMs and ordinary server text channels have experimental adapters. A passive server-channel diagnostic informed the structural checks. End-to-end actions in a signed-in client remain unverified.** Group DMs, announcements, threads, forum posts and voice chat remain unavailable.
 
-In Test 13, a one-on-one DM scan recognized three own messages, two selected normal reactions and one selected Super Reaction. English counted chips use the artwork’s full Unicode sequence or a verified custom asset ID. Shared removal requires the original control to remain verifiably unselected. Custom and animated chip layouts and automatic removal of either variant still need live validation. [Reaction compatibility and next controlled tests](docs/live-compatibility.md#test-13-and-shared-reactions)
+Test 14 found two presentations of reactions in loaded messages. A normal scan can scroll the verified message pane to inspect simplified rows. The review reports how many rows exposed interactive controls and how many selected normal and Super Reactions it observed. Those observations cannot authorize removal. Counted custom emoji now require the rendered asset ID and both artwork sources to agree. [Test 14 findings and next recognition test](docs/live-compatibility.md#test-14-and-dynamic-reaction-rendering)
 
 ## Install for a controlled test
 

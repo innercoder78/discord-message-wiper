@@ -637,7 +637,8 @@ def live_checks(browser):
         check("preserves complete Unicode sequence " + glyph, reviewed_reactions() == [continuation + "/" + glyph + "/normal"])
     asset = 10**17 + randbelow(10**17)
     def custom_chip(asset_id, suffix):
-        return (NORMAL_CHIP.replace("eyes", "PrivateEmoji").replace("👀", ":PrivateEmoji:")
+        return (NORMAL_CHIP.replace('data-name="👀"', f'data-id="{asset_id}"')
+                .replace("eyes", "PrivateEmoji").replace("👀", "PrivateEmoji")
                 .replace("/assets/emoji.svg", f"https://cdn.discordapp.com/emojis/{asset_id}.{suffix}"))
     for suffix in ("png", "jpeg", "gif", "webp?animated=true&amp;size=32"):
         wrapped_chip(custom_chip(asset, suffix) + custom_chip(asset + 1, "webp"))
@@ -651,6 +652,169 @@ def live_checks(browser):
     wrapped_chip(custom_chip(asset, "png") + custom_chip(asset, "gif"))
     check("presentation format cannot split one custom identity", excluded_reaction(
         scan_day(continuation, messages=False), duplicate_reason))
+
+    # Both presentations were seen by the owner. The scrollport, transition
+    # triggers, latencies, media and all asset IDs below are synthetic.
+    simple = ('<div class="reaction_fixture reactionInner_fixture reactionMe_fixture">'
+              '<img class="emoji" src="/assets/emoji.svg" alt="👀" width="16" height="16">'
+              '<div class="reactionCount_fixture">1</div></div>')
+    unavailable = "Reaction controls are temporarily unavailable in the simplified presentation."
+
+    def dynamic_scene(rows=1):
+        wrapped_chip(simple)
+        target.evaluate("""(row,[mid,total]) => {
+            const list = row.parentElement;
+            list.style.cssText = 'overflow-y:auto;height:100px;scroll-behavior:auto';
+            for (const el of list.children) el.style.minHeight='150px';
+            for (let i=1;i<total;i++) row.insertAdjacentHTML('afterend',
+                row.outerHTML.replaceAll(mid,String(BigInt(mid)+BigInt(i))));
+            list.scrollTop=0;
+            window.moves=0;
+            list.scrollTo=(options)=>{ moves++; Element.prototype.scrollTo.call(list, options); };
+        }""", [continuation, rows])
+
+    dynamic_scene()
+    snapshot = page.evaluate("discordWiperDiagnostics.snapshot().report")
+    check("passive snapshot identifies simplified presentation without scrolling or selection",
+          snapshot["messages"]["rows"][-1]["reactions"]["reasons"] == [unavailable] and
+          snapshot["messages"]["rows"][-1]["reactions"]["simplifiedPresentations"] == 1 and
+          page.evaluate("moves===0 && !gestures.length"))
+    # A forged button on the combined-class element cannot borrow a sibling's label.
+    chip.evaluate("el=>{el.setAttribute('role','button');el.ariaPressed='true';el.ariaLabel='👀, normal reaction'}")
+    check("partially interactive combined classes are malformed and never scrolled",
+          excluded_reaction(scan_day(continuation,messages=False),structure_reason) and page.evaluate("moves===0"))
+
+    for recording in (False, True):
+        dynamic_scene()
+        target.evaluate("""(row,[normal,peer,mid,newId]) => {
+            const list=row.parentElement;
+            const scroll=list.scrollTo;
+            list.scrollTo=options=>{
+                scroll(options);
+                setTimeout(()=>{
+                    row.querySelector('.reaction_fixture').outerHTML=normal+peer;
+                    list.insertAdjacentHTML('beforeend',list.firstElementChild.outerHTML.replaceAll(mid,newId));
+                },180);
+            };
+        }""", [NORMAL_CHIP,unselected(custom_chip(asset,"gif")),OWN,later])
+        initial = scan(recordDiagnostics=recording)
+        page.clock.run_for(185)
+        # Allow the intercepted image response to decode on real browser I/O
+        # before advancing the virtual observation clock.
+        target.locator(".reaction_fixture img").evaluate_all("imgs=>Promise.all(imgs.map(img=>img.decode()))")
+        page.clock.run_for(1000)
+        result = page.evaluate("sent.at(-1)")
+        check("bounded transition with recording " + str(recording) + " keeps new history and observations outside consent",
+              initial["state"] == "scanning" and [t["key"] for t in result["targets"]] == [OWN,reaction] and
+              result["dynamic"] == dict(initialRows=1,visited=1,rows=1,selectedNormal=1,selectedSuper=0) and
+              result["loaded"] == 3 and page.evaluate("moves===1 && !gestures.length && document.querySelectorAll('li').length===4"))
+
+    dynamic_scene()
+    scan_day(continuation,messages=False)
+    page.clock.run_for(800)
+    late_review = page.evaluate("sent.at(-1)")
+    chip.evaluate("(el,html)=>el.outerHTML=html",SUPER_CHIP)
+    page.clock.run_for(1000)
+    check("rendering after the observation deadline cannot amend a frozen review",
+          late_review["reactionExclusions"] == {unavailable:1} and not late_review["targets"] and
+          late_review == page.evaluate("sent.at(-1)") and page.evaluate("!gestures.length"))
+    wrapped_chip(simple)
+    result = scan_day(continuation,messages=False)
+    check("no safe history scrollport keeps the simplified row out of review",
+          excluded_reaction(result,unavailable) and result["dynamic"]["visited"] == 0)
+
+    dynamic_scene(10)
+    scan()
+    page.clock.run_for(6000)
+    result = page.evaluate("sent.at(-1)")
+    check("failed transitions stop at the row budget and retain distinct temporary exclusions",
+          result["state"] == "review" and result["dynamic"] == dict(initialRows=10,visited=8,rows=0,selectedNormal=0,selectedSuper=0)
+          and result["reactionExclusions"] == {unavailable:10} and page.evaluate("moves<=8 && !gestures.length"))
+
+    for change, mutation in (
+        ("cancel", "disconnect()"),
+        ("navigation", "window.dispatchEvent(new PopStateEvent('popstate'))"),
+        ("account", "document.querySelector('aside a').href='/users/'+" + repr(PEER)),
+        ("permission", "document.querySelector('[contenteditable]').contentEditable='false'"),
+        ("author", "document.querySelectorAll('a[id^=message-username-]')[1].href='/users/'+" + repr(ACCOUNT)),
+        ("timestamp", "document.querySelector('li:last-child time').dateTime='2020-01-01T00:00:00Z'"),
+        ("reverted row ID", "const row=document.querySelector('li:last-child');const id=row.id;row.id+='0';row.id=id"),
+        ("replaced row", "const row=document.querySelector('li:last-child');row.replaceWith(row.cloneNode(true))"),
+    ):
+        dynamic_scene(2)
+        scan()
+        before = page.evaluate("moves")
+        page.evaluate("() => {" + mutation + "}")
+        page.clock.run_for(6000)
+        check("observation stops on " + change,
+              page.evaluate("moves=== " + str(before) + " && !gestures.length && !sent.some(m=>m.state==='review')"))
+
+    dynamic_scene()
+    scan()
+    page.locator("li").nth(1).locator(".reaction_test button").evaluate("el=>el.replaceWith(el.cloneNode(true))")
+    page.clock.run_for(1500)
+    check("control replacement during scrolling withholds only the lost binding",
+          [t["key"] for t in page.evaluate("sent.at(-1).targets")] == [OWN] and page.evaluate("!gestures.length"))
+
+    wrapped_chip(SUPER_CHIP)
+    scan_day(continuation,messages=False)
+    chip.evaluate("(el,html)=>el.parentElement.parentElement.outerHTML=html",simple)
+    start([continuation+"/👀/super"])
+    page.clock.run_for(1500)
+    check("interactive to simplified during review expires consent", page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
+
+    wrapped_chip(NORMAL_CHIP + unselected(custom_chip(asset,"webp")))
+    target.evaluate("""(row,[decoy,gif])=>{
+        const content=row.querySelector('[id^=message-content]');
+        content.innerHTML='<img alt="PrivatePhoto" src="/assets/emoji.svg"><img alt="PrivateGif">' +
+            '<video controls preload="none"><source src="data:video/webm," type="video/webm"></video>';
+        content.querySelector('[alt=PrivateGif]').src='data:image/gif;base64,'+gif;
+        const accessories=row.querySelector('[id^=message-accessories]');
+        accessories.insertAdjacentHTML('afterbegin','<article class="embed_fixture">'+decoy+'</article>');
+        row.insertAdjacentHTML('beforeend','<div role="toolbar">'+decoy+'</div>');
+    }""",[SUPER_CHIP,CUSTOM_ARTWORK["gif"]])
+    check("grouped media host ignores embedded and toolbar decoys while verifying mixed ownership",
+          reviewed_reactions() == [eyes_normal])
+    report = str(page.evaluate("discordWiperDiagnostics.snapshot().report"))
+    check("passive media diagnostics omit artwork, names and sources",
+          all(secret not in report for secret in ("PrivatePhoto","PrivateGif","PrivateEmoji",CUSTOM_ARTWORK["gif"],str(asset))))
+    wrapped_chip(NORMAL_CHIP + unselected(custom_chip(asset,"png")))
+    wrapper.locator(".reaction_fixture").last.evaluate("el=>el.hidden=true")
+    check("hidden sibling cannot establish uniqueness for a selected control",
+          excluded_reaction(scan_day(continuation,messages=False),structure_reason))
+    wrapped_chip(custom_chip(asset,"png").replace('alt="PrivateEmoji"', 'alt=":PrivateEmoji:" data-name="PrivateEmoji"'))
+    check("corroborating custom name and colon-wrapped alt are supported",
+          reviewed_reactions() == [f"{continuation}/custom/{asset}/normal"])
+    chip.locator("img").evaluate("img=>img.dataset.id+='0'")
+    check("in-place identity conflict expires review before confirmation", page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
+    for invalid_id in ("", "123", "123456789012345x", str(asset+1)):
+        bad = custom_chip(asset,"webp").replace(f'data-id="{asset}"', f'data-id="{invalid_id}"')
+        wrapped_chip(NORMAL_CHIP + unselected(bad))
+        check("invalid custom ID withholds a potentially duplicate sibling " + repr(invalid_id),
+              excluded_reaction(scan_day(continuation,messages=False),identity_reason))
+    for malformed in ("0"+str(asset),str(2**64)):
+        wrapped_chip(custom_chip(malformed,"webp"))
+        check("matching malformed custom IDs are still rejected " + malformed,
+              excluded_reaction(scan_day(continuation,messages=False),identity_reason))
+    wrapped_chip(custom_chip(asset,"webp").replace(f'data-id="{asset}"',""))
+    check("counted custom artwork requires the rendered asset ID", excluded_reaction(scan_day(continuation,messages=False),identity_reason))
+    wrapped_chip(custom_chip(asset,"webp"))
+    chip.locator("img").evaluate("""(img,id)=>Object.defineProperty(img,'currentSrc',
+        {get:()=> 'https://cdn.discordapp.com/emojis/'+id+'.png'})""",str(asset+1))
+    check("conflicting displayed asset fails identity", excluded_reaction(scan_day(continuation,messages=False),identity_reason))
+    wrapped_chip(SUPER_CHIP.replace('data-name="👀"',f'data-id="{asset}"').replace("👀","PrivateEmoji")
+                 .replace("eyes","PrivateEmoji").replace("/assets/emoji.svg",f"https://cdn.discordapp.com/emojis/{asset}.gif"))
+    check("animated custom Super Reaction uses its verified asset ID",
+          reviewed_reactions() == [f"{continuation}/custom/{asset}/super"])
+    scan_day(continuation,messages=False)
+    page.evaluate("""() => {
+        const cover=document.createElement('div');
+        cover.style.cssText='position:fixed;inset:0;background:gray;z-index:9999';
+        document.body.append(cover);
+    }""")
+    start([f"{continuation}/custom/{asset}/super"])
+    page.clock.run_for(5100)
+    check("obstructed custom control cannot dispatch", page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
 
     # Synthetic CDN presentations use the same bound control and numeric asset.
     custom_key = f"{continuation}/custom/{asset}/normal"
@@ -1037,8 +1201,8 @@ def live_checks(browser):
     scene()
     chip.evaluate("""e=>{
         e.setAttribute('aria-label',':sample:, normal reaction');
-        const img=e.querySelector('img'); img.alt=':sample:'; img.src='https://cdn.discordapp.com/emojis/100000000000006.webp';
-        const other=e.cloneNode(true); other.querySelector('img').src='https://cdn.discordapp.com/emojis/100000000000007.webp'; e.after(other);
+        const img=e.querySelector('img'); img.alt=':sample:'; img.dataset.id='100000000000006'; img.src='https://cdn.discordapp.com/emojis/100000000000006.webp';
+        const other=e.cloneNode(true); other.querySelector('img').dataset.id='100000000000007'; other.querySelector('img').src='https://cdn.discordapp.com/emojis/100000000000007.webp'; e.after(other);
     }""")
     page.wait_for_load_state("networkidle")
     check("same custom emoji name retains distinct asset IDs",
