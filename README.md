@@ -2,7 +2,7 @@
 
 This unpacked Chrome extension inspects messages loaded in the active Discord Web tab. It can use Discord’s visible controls to delete an identified message of yours or remove your selected reaction on a retained message. **One-on-one DMs and ordinary server text channels have experimental adapters. A passive server-channel diagnostic informed the structural checks. End-to-end actions in a signed-in client remain unverified.** Group DMs, announcements, threads, forum posts and voice chat remain unavailable.
 
-The owner’s Test 15 observed automatic scrolling and recognition of standard and custom emoji. The review now counts each verified standalone reaction once across presentation changes. It shows how many controls passed hit testing and how many reactions Start will include. Reactions discovered through scrolling or rebound to replacement controls are held for recognition only. [Test 15 findings and next controlled test](docs/live-compatibility.md#test-15-and-logical-reaction-binding)
+In the owner’s Test 16, the review counted six own messages and six standalone reactions. Two reactions stayed held, and the experimental gate blocked Start. The owner’s export contained a passive snapshot. The sequence of live control replacements and the outcome of removal remain unverified. [Test 16 and the next controlled test](docs/live-compatibility.md#test-16-and-diagnostic-export)
 
 ## Install for a controlled test
 
@@ -19,7 +19,9 @@ The owner’s Test 15 observed automatic scrolling and recognition of standard a
 
 Check **Record Diagnostics** in the toolbar before opening a review. It starts unchecked each time the popup opens. The report captures the rendered interface at scan time, including account and conversation checks, the header and toolbar, and row evidence. A timeline follows eligibility decisions, focus, scrolling, hit tests, menus, confirmation, outcomes and cancellation. A blocked scan still has a report.
 
-To save the most recent recorded review, reopen the toolbar in the same tab, choose **Recover recorded scan**, then **Export Diagnostic Report**. Recovery works with recording switched off. The popup identifies a recorded timeline or a passive snapshot. This saves `discord-wiper-diagnostics.json` locally. Closing the panel preserves the report. The next recorded scan replaces it. Reloading or closing the tab clears it.
+Look for **Recording scan diagnostics in this tab** in the review panel. Close the panel, reopen the toolbar in the same tab and click **Export Diagnostic Report**. Leave recording unchecked. Export reads the latest report directly from that document and requests a local download of `discord-wiper-diagnostics.json`. The toolbar identifies a recorded timeline or a passive snapshot without a timeline. If the report is missing, an operation is active, or the download could not start, the toolbar explains what happened.
+
+Closing the panel preserves a completed or cancelled timeline. The next recorded scan replaces it. Reloading or closing the Discord document clears its in-memory report.
 
 For a read-only inspection, choose **Collect snapshot** and use the same export button. If the document already has a recorded scan, the report adds the current snapshot alongside the original scan and timeline. This works on a Discord channels view even when scanning is unavailable. Standalone inspection reads visible structure without interacting with Discord and is blocked during scrolling scans and during running or paused actions. The report uses relative times, structural samples, omission counts and local references. It omits names, message text, Discord IDs and private URLs.
 

@@ -20,7 +20,7 @@
     const bindings = new Map();
     const held = t => t.kind === 'reaction' && heldIdentities.has(t.scopedKey);
 
-    let results = [], existingSurfaces, previousReceipts, unselectedSince, dialogId;
+    let results = [], existingSurfaces, previousReceipts, reactionAttempt, dialogId;
     // One bounded record per target. Only fixed vocabulary, counts and booleans
     // enter the retained report. Never keep elements, target keys or exceptions.
     let evidence, trace, report, revealAfter, traceFinished;
@@ -54,7 +54,7 @@
       if (signal.signal.aborted) return;
       const path = location.pathname;
       const pending = [...unresolved.values()].filter(t => path === t.path || path.startsWith(t.path + '/'));
-      render({...message, unresolved:pending.map(({attempt,key,rowId}) => ({attempt,key,rowId}))});
+      render({...message, recording:!!report, unresolved:pending.map(({attempt,key,rowId}) => ({attempt,key,rowId}))});
     }
     function update(note) {
       const outcomes = {messages:0, reactions:0, Failed:0, Skipped:0, Unknown:0};
@@ -73,9 +73,14 @@
       results.push({key:outstanding.key, outcome:'Unknown'});
       outstanding = null;
     }
-    function end(note) {
+    function finishObservation() {
+      if (observation) for (const pin of observation.prepared.values()) pin?.close();
       observation = null;
-      reactionObserver.disconnect();
+    }
+    function end(note) {
+      finishObservation();
+      reactionAttempt?.close();
+      reactionAttempt = null;
       clearTimeout(timer);
       trace?.finishAction();
       markUnknown();
@@ -97,7 +102,7 @@
       clearTimeout(timer);
       const previousState = state;
       if (observation) log('scan cancelled', () => ({stage:observation.stage}));
-      observation = null;
+      finishObservation();
       trace?.finishAction();
       if (outstanding) retainFailure('Review closed during an outstanding action.');
       markUnknown();
@@ -105,22 +110,14 @@
       traceFinished = true;
       state = 'ended';
       observer.disconnect();
-      reactionObserver.disconnect();
+      reactionAttempt?.close();
+      reactionAttempt = null;
       signal.abort();
       if (active?.close === close) active = null;
       unmount();
     }
     const isBusy = () => ['scanning','running','paused'].includes(state);
     active = {close, isBusy};
-    // An interruption can begin and end between two timer ticks. Observe the
-    // reviewed row only while waiting for a reaction outcome.
-    function breakStability() {
-      if (unselectedSince !== null && evidence) {
-        evidence.stabilityRestarts = (evidence.stabilityRestarts || 0) + 1;
-      }
-      unselectedSince = null;
-    }
-    const reactionObserver = new MutationObserver(breakStability);
     function mutations(records) {
       if (!bound) return;
       const anchors = [bound.list,bound.main,bound.nav,bound.panel,bound.self,bound.composer];
@@ -130,9 +127,6 @@
       }
       const target = queue[index];
       const checkingReaction = outstanding && phase === 'outcome' && target?.kind === 'reaction';
-      if (checkingReaction && records.some(r => r.type === 'attributes' && r.target.contains(target.row))) {
-        breakStability();
-      }
       if (observation) {
         for (const r of records) {
           if (r.type === 'attributes' && r.attributeName === 'id' && observation.rows.has(r.target)) {
@@ -284,7 +278,7 @@
     function refreshBinding(t,reading,detached = false) {
       if (outstanding || unresolved.has(t.rowId)) d.reject('An unsettled action prevents reaction binding.');
       const old = bindings.get(t);
-      if (!detached && old && exactChip({...t,...old},reading)?.pressed === 'true' &&
+      if (!detached && old && d.exactChip({...t,...old},reading)?.pressed === 'true' &&
           (!held(t) || (!reading.reasons.size && reading.boundStrip))) return false;
       if (!t.messageStrip) {
         if (observation) {
@@ -409,7 +403,6 @@
             const reading = d.reactions(hostFor(host));
             reasonsByHost.set(host.row,reading.reasons);
             readings.set(host.row,reading);
-            recognize(host,reading,true);
           }
           for (const t of plan) {
             hostFor(t);
@@ -419,7 +412,7 @@
             reasonsByHost.get(t.row).add('An initially verified reaction control changed during scanning.');
           }
           plan = plan.filter(t => !observation.excluded.has(t));
-          observation = null;
+          finishObservation();
         }
         for (const [row,reasons] of reasonsByHost) {
           if (reasons.size) incompleteReactionRows++;
@@ -437,20 +430,21 @@
           excluded,exclusions,reactionExclusions,incompleteReactionRows,dynamic,loaded:nodes.length};
         publishReview();
       }
-      const scroller = pending.length && historyScroller();
+      const scroller = (pending.length || plan.some(held)) && historyScroller();
       if (!scroller) return finish();
       state = 'scanning';
       const rows = new Set([...reactionHosts,...plan].flatMap(host => [host.row,host.authorRow,...(host.groupPath || [])]));
       // Only this initial host list may contribute targets and only until the
-      // review is published. A newly loaded row can never enter recognition.
+      // recognition finishes. Preparation cannot expand the reviewed set.
       function discover(records) {
+        if (observation.stage !== 'recognition') return;
         for (const host of reactionHosts) {
           if (records.some(r => host.row.contains(r.target))) {
             recognize(host,d.reactions(hostFor(host)),true);
           }
         }
       }
-      observation = {rows,excluded:new Set(),stage:'recognition',discover};
+      observation = {rows,prepared:new Map(),excluded:new Set(),stage:'recognition',discover};
       update('Checking reaction controls on already-loaded messages. Close review to cancel.');
       visitRows(pending,scroller,(host,reading,first) => {
         if (first) { observed.visited++; return false; }
@@ -465,32 +459,47 @@
         return true;
       },() => {
         observation.stage = 'rebinding';
-        const revisit = reactionHosts.filter(host => plan.some(t => t.row === host.row && held(t)));
+        const revisit = reactionHosts.map(host => ({...host,targets:plan.filter(t => t.row === host.row && held(t))}))
+          .filter(host => host.targets.length);
+        const prepared = observation.prepared;
         visitRows(revisit,scroller,(host,reading,first) => {
           if (first) return false;
-          const targets = plan.filter(t => t.row === host.row && held(t));
-          for (const t of targets) refreshBinding(t,reading);
-          if (targets.some(t => !bindings.get(t))) {
-            log('revisit unavailable', () => ({row:trace.ref(host.row),reason:'simplified presentation'}));
-            return false;
-          }
-          for (const t of targets) {
+          let waiting = false;
+          for (const t of host.targets) {
+            if (prepared.has(t)) {
+              const pin = prepared.get(t);
+              if (pin) {
+                const ready = pin.ready();
+                log('reaction preparation checked', () => ({row:trace.ref(t.row),chip:trace.ref(pin.control),
+                  variant:t.variant,ready,executionHeld:true}));
+                pin.close();
+                prepared.set(t,null);
+              }
+              continue;
+            }
+            refreshBinding(t,reading);
             const chip = bindings.get(t);
+            if (!chip) {
+              log('revisit unavailable', () => ({row:trace.ref(t.row),reason:'simplified presentation'}));
+              waiting = true;
+              continue;
+            }
+            const pin = d.prepareReaction(t,chip,bound);
+            prepared.set(t,pin);
             log('revisit verified', () => ({row:trace.ref(t.row),chip:trace.ref(chip.control),
               variant:t.variant,hit:d.clickability(chip.control),executionHeld:true}));
+            if (pin) waiting = true;
+            else log('reaction preparation checked', () => ({row:trace.ref(t.row),chip:trace.ref(chip.control),
+              variant:t.variant,ready:false,executionHeld:true}));
           }
-          return true;
+          return !waiting;
         },finish);
       });
     }
     function hostFor(t) {
       if (unresolved.has(t.rowId)) d.reject('Manually reconcile this message before acting on it.');
-      const row = d.single(d.all(bound.list,'[id="' + t.rowId + '"]'));
-      const live = row === t.row && d.rowInfo(row,bound);
-      if (!live || ['id','time','author','name','authorRow','authorRowId','header','wrapper','stamp'].some(key => live[key] !== t[key]) ||
-          (t.kind !== 'message' && t.groupPath && (live.authorWrapper !== t.authorWrapper || live.groupPath?.length !== t.groupPath.length ||
-            t.groupPath.some((row,i) => row !== live.groupPath[i]))) ||
-          (!filter.everything && !ReviewFilters.inDateRange(live.time,filter)) ||
+      const live = d.reviewedHost(t,bound);
+      if ((!filter.everything && !ReviewFilters.inDateRange(live.time,filter)) ||
           (t.kind === 'message' && (live.author !== bound.operator || live.name !== filter.displayName))) d.reject('Reviewed row, author or timestamp changed. Scan again.');
       return live;
     }
@@ -499,17 +508,12 @@
       const reading = reactions.readings.get(t.control);
       if (observeAnimation && reading?.animating && reading.group === t.group &&
           reading.strip === t.strip && reading.accessories === t.accessories) return reading;
-      const chip = exactChip(t,reactions);
+      const chip = d.exactChip(t,reactions);
       if (!chip) d.reject('Reviewed reaction control changed or disappeared.');
       return chip;
     }
-    function exactChip(t,reactions) {
-      const chip = d.single(reactions.verified.filter(c => c.emoji === t.emoji && c.variant === t.variant));
-      return chip?.enabled && chip.control === t.control &&
-        chip.countedLabel === t.countedLabel && chip.group === t.group && chip.strip === t.strip &&
-        chip.accessories === t.accessories ? chip : null;
-    }
     function click(el, target) {
+      if (target?.kind === 'reaction' && held(target)) d.reject('Rebound reactions are held from execution.');
       clearPanel(el);
       const state = d.clickability(el);
       log('click check', () => ({phase,state, ...trace.position(el)}));
@@ -517,8 +521,9 @@
       if (state === 'obstructed') d.reject('The required Discord control is covered or outside the viewport.');
       if (state !== 'available') d.reject('The required Discord control is unavailable.');
       if (target?.kind === 'reaction') {
-        if (chipFor(target,hostFor(target)).pressed !== 'true') d.reject('The reviewed reaction is no longer selected.');
-        reactionObserver.observe(target.row, {subtree:true, attributes:true, characterData:true, childList:true});
+        hostFor(target);
+        reactionAttempt = d.prepareReaction(target,target,bound,{requireCompleteStrip:false,evidence});
+        if (!reactionAttempt?.claim()) d.reject('The reviewed reaction is no longer available or selected.');
       }
       if (target) {
         outstanding = {attempt:++attemptId, rowId:target.rowId, key:target.key, operator:bound.operator,
@@ -543,12 +548,12 @@
       evidence = {kind:queue[index].kind, clicks:{}};
       opener = menu = dialog = null;
       revealAfter = 0;
-      unselectedSince = null;
       nextPhase('ready');
       timer = setTimeout(tick,1000);
     }
     function settle(t,outcome) {
-      reactionObserver.disconnect();
+      reactionAttempt?.close();
+      reactionAttempt = null;
       trace?.finishAction();
       log('target settled', () => ({outcome, row:trace.ref(t.row), evidence}));
       evidence = null;
@@ -568,19 +573,7 @@
       if (phase === 'outcome') {
         if (t.kind === 'reaction') {
           if (layers.length) d.reject('An unexpected Discord surface opened.');
-          const chip = chipFor(t,hostFor(t),true);
-          if (chip.animating) {
-            evidence.animationObserved = true;
-            unselectedSince = null;
-            return;
-          }
-          const pressed = chip.pressed;
-          evidence.reactionPressed = pressed === 'true';
-          if (pressed === 'true' && !evidence.observedUnselected) return;
-          if (pressed !== 'false') d.reject('Discord did not retain the unselected reaction state.');
-          evidence.observedUnselected = true;
-          if (unselectedSince === null) unselectedSince = performance.now();
-          if (performance.now() - unselectedSince < 750) return;
+          if (!reactionAttempt.confirmed()) return;
         } else {
           if (layers.length && (layers.length !== 1 || layers[0] !== dialog)) d.reject('An unexpected Discord surface opened.');
           const receipts = d.visible(document,d.feedback).filter(el => !previousReceipts.has(el) &&
@@ -778,7 +771,7 @@
           update('Waiting for the first target.');
         } else if (msg.cmd === 'pause' && state === 'running') {
           clearTimeout(timer);
-          unselectedSince = null;
+          reactionAttempt?.pause();
           remaining = Math.max(0,deadline - performance.now());
           state = 'paused';
           update('Paused.');
@@ -786,6 +779,7 @@
           checkScope();
           state = 'running';
           deadline = performance.now() + remaining;
+          reactionAttempt?.resume();
           timer = setTimeout(tick,200);
           update('Resuming the same target.');
         } else if (msg.cmd === 'skip' && state === 'paused' && phase === 'ready') {

@@ -858,9 +858,102 @@ def live_checks(browser):
           {e["variant"] for e in timeline if e["type"] == "revisit verified"} == {"normal","super"} and
           len([e for e in timeline if e["type"] == "reaction rebound"]) >= 2 and
           all(token not in str(timeline) for token in [str(asset),continuation,OTHER,"PrivateEmoji","👀"]))
+    pins = [e for e in timeline if e["type"] == "reaction preparation checked"]
+    check("the readiness check retains the same hit-tested chip across timer turns on both original hosts",
+          len(pins) == 2 and all(e["ready"] and e["executionHeld"] for e in pins) and
+          {(e["row"],e["chip"],e["variant"]) for e in pins} ==
+          {(e["row"],e["chip"],e["variant"]) for e in timeline if e["type"] == "revisit verified"})
     start([t["key"] for t in reviewed["targets"]])
     check("complete recognition set cannot inject held reactions into execution",
           page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
+
+    # Exercise the shipped one-use pin in isolation. The fixture models an
+    # outcome by editing the exact selected control. It never calls click().
+    def remember_reaction(row, emoji, variant):
+        row.evaluate("""(row,[emoji,variant]) => {
+            const d=DiscordWiperDOM;
+            window.reviewScope=d.scope('one-to-one');
+            window.reviewedReaction=Object.freeze({...d.rowInfo(row,reviewScope),
+                rowId:row.id,kind:'reaction',emoji,variant,countedLabel:true,messageStrip:true});
+            window.simulated=0;
+            window.prepare=() => {
+                const reading=d.reactions(d.reviewedHost(reviewedReaction,reviewScope));
+                const chip=reading.verified.find(chip=>chip.emoji===emoji && chip.variant===variant);
+                return d.prepareReaction(reviewedReaction,chip,reviewScope);
+            };
+        }""", [emoji,variant])
+
+    cycling_scene()
+    last_row = page.locator("ol li").last
+    remember_reaction(last_row, "custom/"+str(asset), "super")
+    scan(messages=False)
+    page.clock.run_for(4200)
+    check("dynamically discovered custom Super target stays held when an offline pin is claimed",
+          page.evaluate("""() => {
+              const target=sent.at(-1).targets.find(t=>t.id===reviewedReaction.id && t.emoji===reviewedReaction.emoji);
+              window.pin=prepare();
+              const second=prepare();
+              if (!target?.held || !pin?.claim()) return false;
+              simulated++;
+              return !pin.claim() && !second.claim() && !prepare() && simulated===1 && !gestures.length;
+          }"""))
+    last_row.locator("[aria-pressed=true]").evaluate("el=>el.replaceWith(el.cloneNode(true))")
+    check("an outstanding simulated action cannot confirm or repeat on a substituted custom chip",
+          page.evaluate("""() => {
+              try { pin.confirmed(); return false; } catch(e) { return !pin.claim() && !prepare() && simulated===1 && !gestures.length; }
+          }"""))
+
+    for markup,emoji,variant in ((NORMAL_CHIP,"👀","normal"),(custom_super,"custom/"+str(asset),"super")):
+        shared = markup.replace("1 ", "2 ").replace("reaction,", "reactions,").replace(">1<", ">2<")
+        wrapped_chip(shared + unselected(thumb))
+        scan_day(continuation,messages=False)
+        remember_reaction(target,emoji,variant)
+        chip.first.evaluate("el=>el.replaceWith(el.cloneNode(true))")
+        assert page.evaluate("sent.at(-1).targets.length===1 && sent.at(-1).targets[0].held")
+        assert page.evaluate("""() => {
+            window.pin=prepare();
+            if (!pin?.claim()) return false;
+            simulated++;
+            const el=pin.control;
+            el.ariaPressed='false';
+            el.parentElement.classList.remove('reactionMe_fixture');
+            el.ariaLabel=el.ariaLabel.replace('2 ', '1 ').replace('reactions,','reaction,')
+                .replace('remove your super reaction','super react').replace('remove your reaction','react');
+            el.querySelector('.reactionCount_fixture').textContent='1';
+            return !pin.claim() && !pin.confirmed();
+        }""")
+        page.clock.run_for(500)
+        page.evaluate("pin.pause()")
+        page.clock.run_for(5000)
+        page.evaluate("pin.resume()")
+        assert not page.evaluate("pin.confirmed()")
+        page.clock.run_for(740)
+        assert not page.evaluate("pin.confirmed()")
+        page.clock.run_for(11)
+        check("same rebound shared chip requires sustained ownership loss after resume: " + variant,
+              page.evaluate("pin.confirmed() && !pin.claim() && simulated===1 && !gestures.length"))
+
+    for label,mutation in (
+        ("cancel or skip before dispatch","pin.close()"),
+        ("obstructed", "const o=document.createElement('div');o.style.cssText='position:fixed;inset:0;z-index:999';document.body.append(o)"),
+        ("hidden","pin.control.hidden=true"),
+        ("duplicate","const group=pin.control.parentElement;group.after(group.cloneNode(true))"),
+        ("ownership changed then restored","pin.control.ariaPressed='false';pin.control.ariaPressed='true'"),
+        ("account","reviewScope.self.remove()"),
+        ("access","reviewScope.composer.contentEditable='false'"),
+        ("conversation","history.replaceState(null,'','/channels/@me')"),
+        ("timestamp","reviewedReaction.stamp.dateTime='2020-01-01T00:00:00Z'"),
+        ("author","reviewedReaction.header.href='/users/'+String(123456789012345)"),
+        ("recycled host","const r=reviewedReaction.row;r.replaceWith(r.cloneNode(true))"),
+        ("detached then reattached","const c=pin.control, parent=c.parentElement;c.remove();parent.append(c)"),
+    ):
+        wrapped_chip(NORMAL_CHIP)
+        remember_reaction(target,"👀","normal")
+        page.evaluate("window.pin=prepare()")
+        assert page.evaluate("pin?.ready()")
+        page.evaluate("() => {" + mutation + "}")
+        check("offline pre-dispatch recheck rejects " + label,
+              page.evaluate("!pin.claim() && !pin.claim() && !simulated && !gestures.length"))
 
     # Closing during the second pass cancels its timer and preserves the
     # chronology in the same document without a confirmation or any dispatch.
@@ -896,6 +989,26 @@ def live_checks(browser):
     check("synthetic Start confirms only the exact control in the disclosed executable subset",
           page.evaluate("sent.at(-1).outcomes.reactions===1 && gestures.length===1") and
           chip.get_attribute("aria-pressed") == "true")
+
+    for command in ("skip", "stop", "resume"):
+        wrapped_chip(NORMAL_CHIP)
+        page.locator("li").first.locator(".reaction_test").evaluate("el=>el.remove()")
+        peer_control.evaluate("el=>el.onclick=()=>el.ariaPressed='false'")
+        scan(messages=False)
+        chip.evaluate("el=>el.replaceWith(el.cloneNode(true))")
+        review = page.evaluate("sent.at(-1)")
+        assert [t["key"] for t in review["targets"] if t["held"]] == [eyes_normal]
+        start([reaction])
+        page.evaluate("receiver({cmd:'pause'})")
+        page.clock.run_for(5000)
+        assert page.evaluate("!gestures.length && sent.at(-1).state==='paused'")
+        page.evaluate("cmd=>receiver({cmd})",command)
+        page.clock.run_for(5000)
+        result = page.evaluate("sent.at(-1)")
+        expected = [] if command == "stop" else [{"key":reaction, "outcome":"Skipped" if command == "skip" else "Confirmed"}]
+        check("paused queue " + command + " preserves the held reaction and the exact admitted set",
+              result["state"] == "ended" and result["results"] == expected and
+              page.evaluate("gestures.length") == int(command == "resume") and chip.get_attribute("aria-pressed") == "true")
 
     for label, mutation in (
         ("account", "const link=document.querySelector('aside a'); const href=link.href;"

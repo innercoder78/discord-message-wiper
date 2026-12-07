@@ -243,7 +243,7 @@ A scan captures the account and conversation binding, primary history, selected 
 | Duplicate or malformed evidence, a different emoji or variant, an unselected match or a conflicting group | Invalidate the review. A new scan and consent are required. Legacy controls without a verified counted message strip retain exact-control protections. |
 | Changed host ID, replaced host or provenance, invalid date rules, account, navigation or writable access | Stop the scan or invalidate the review. A row with a similar appearance or matching ID cannot substitute for the original element. |
 | Obstruction or viewport clipping | Report the hit-test result. A current interactive control can still be unreachable. Dispatch always requires a fresh successful hit test. |
-| New history or a reaction on a message scheduled for deletion | Exclude it from the standalone reaction set. Recognition membership freezes when review opens. |
+| New history or a reaction on a message scheduled for deletion | Exclude it from the standalone reaction set. Recognition membership freezes before the preparation pass. |
 | Control changes after confirmation or while an action is outstanding | The queue retains its exact bindings. A pre-dispatch failure stops the action. Uncertain dispatch stops the queue and holds the row for manual reconciliation. Shared removal still requires sustained unselected evidence on the original control. |
 
 The first pass can scroll the bound history to eight originally loaded hosts, with up to 500 ms per host and five seconds total. A second pass has the same limits and revisits original hosts with held targets. It reads the current strip again after scrolling. Timeout leaves unverified controls unavailable. Neither pass clicks a Discord control. Optional diagnostics report recognition, presentation changes, verified revisits, timeouts, cancellation and failures using local references and fixed labels.
@@ -254,7 +254,7 @@ The panel discloses the logical count, the number of controls passing hit testin
 
 A standalone snapshot can produce the existing diagnostic JSON with `executionDiagnostics: null`. Only a scan opened with **Record Diagnostics** enabled creates a timeline. Opening the popup again starts with recording unchecked. Reloading, closing or changing the tab document loses the in-memory recording. The Test 15 file cannot distinguish which of these circumstances applied or establish an execution sequence.
 
-After closing the panel, **Recover recorded scan** retrieves the most recent retained report from that document with recording off. The popup identifies whether a timeline exists. **Collect snapshot** preserves a retained timeline alongside the fresh inspection in the same JSON. A later recorded scan replaces the previous recording. Standalone inspection and recovery are unavailable during scanning, execution and pause.
+PR #42 used a separate recovery button to copy the tab document’s retained report into the popup before download. Test 16 prompted the direct export workflow below.
 
 ### Validation on synthetic conversations
 
@@ -264,12 +264,39 @@ All 16 JavaScript and seven Python files passed syntax checks. The MV3 manifest,
 
 Real viewport timing, partially rendered strips and undecoded artwork can leave a target unverified or invalidate a review. A dry revisit may find the original interactive control still present. Only a presentation-change event followed by verification of a different control supplies evidence of actual replacement. A successful dry revisit supplies no evidence of removal.
 
-### Next controlled live test
+## Test 16 and diagnostic export
 
-1. Use a disposable English desktop DM with already-loaded own and peer rows, grouped media, selected standard and custom emoji, normal and Super Reactions, and peer-only selections. Note the expected counts locally. Enable **Record Diagnostics**, select both operations and open review.
-2. Leave the viewport alone while the two bounded passes run. Compare loaded and absorbed rows, logical targets, hit-test results, held counts and the subset displayed for Start. Check that repeated appearances count once and that every automatically recognized or rebound reaction stays held.
-3. Close the panel without pressing Start. Reopen the toolbar in the same tab, choose **Recover recorded scan**, and export the existing diagnostic JSON locally. Compare local row references across recognition and revisit events. Record zero verified revisits, timeout or invalidation as observed outcomes. Check for zero dispatch events.
-4. Share only sanitized totals, failure categories and the build revision. Keep the export private. Destructive live validation, platform authorization and release remain on hold.
+The owner tested merged PR #42 in the existing controlled DM. The combined review showed 10 loaded rows, six own messages, six standalone reactions and zero unusable message rows. One initially simplified row was automatically inspected and fully verified. It showed two selected normal reactions. Three reaction controls passed hit testing and two reactions were held for recognition. Start included six messages and four reactions. The experimental single-target gate blocked Start.
+
+The owner reported no apparent response from **Recover recorded scan**. The supplied passive snapshot supported recognition counts and contained `executionDiagnostics: null`. Counts alone cannot establish which control was replaced, the full sequence of revisits, or successful removal.
+
+### Recording lifecycle
+
+The former popup kept a report in its own memory, hid Export on reopening and cleared its copy whenever recording was toggled. The same-document baseline fixture retained a recorded timeline after closing the panel. An explicit snapshot with no recorded scan reproduced the null field. The cause in the owner’s installed session remains unknown.
+
+The current popup captures the checkbox and filters at the Open review click, before querying the active tab. Injection and launch target the document ID returned by the top-frame probe. The tab checks the conversation URL before constructing the review. A recorded session creates its timeline and initial passive inspection before checking scope or starting automatic viewport visits. The panel displays recording status through scanning and review. Closing the panel cancels pending work and leaves the report in the document’s extension isolated world. Reopening the popup creates fresh controls with recording unchecked. Replacing the Discord document loses the old report.
+
+**Export Diagnostic Report** retrieves the latest retained report at click time. **Collect snapshot** explicitly reads current structure and preserves an existing timeline in the same JSON. A passive-only export is labelled in the toolbar. An empty document, busy scan or execution, retrieval failure and download-start failure each have feedback. The popup can report that it requested the download. Chrome controls completion and the final file location.
+
+### Reaction preparation in offline fixtures
+
+The bounded revisit returns to an original loaded host. After recognition closes, the set of logical targets is fixed. A candidate pin binds the unique selected control, its group, strip and accessories to the original host, author, grouped provenance, timestamp, account and conversation. The next timer turn checks the same pin again, including its hit point. A later presentation change can invalidate that pin. The scan closes the pin without dispatch. Diagnostics pair the local row and control references with the readiness result. Budget exhaustion can leave a visit incomplete.
+
+Offline tests can claim a pin once, model a selection change on that exact fixture control, and ask the same outcome checker used for eligible reaction actions to verify it. Shared reactions require at least 750 ms of uninterrupted unselected evidence. A pause or relevant mutation resets that interval. A disappearing control leaves the outcome uncertain. Newly discovered and rebound identities stay held in the live controller.
+
+### Validation environment and limits
+
+Baseline `18f4496` passed all 1,038 offline checks. The updated suite passed **1,064 checks with zero failures**, including 412 live-adapter fixture checks and 32 diagnostic checks. The 108 intercepted production-origin scenarios recorded zero automated clicks. The suite ran on Debian 13, headless Chromium 156.0.8078.79, Playwright 1.62.0, Python 3.12.14 and Node 24.22.3. All 16 JavaScript files and seven Python files passed syntax checks. The MV3 entry points and permissions, privacy audit, 16 allowlisted package file byte comparisons, MIT license and Git whitespace checks passed.
+
+The headed installed-toolbar regression stopped before installation when system Chromium rejected its SUID sandbox helper. The popup tests exercised real JSON downloads using a stub for Chrome tab and scripting transport. Native installed-toolbar focus, document handoff and download behavior still need verification. All Discord origins used by the suite served intercepted fixtures.
+
+### Next controlled live test (Test 17)
+
+1. In the existing disposable English desktop DM, keep the already-loaded conversation, including peer-only selections and shared standard or custom reactions. Note expected counts locally. Enable **Record Diagnostics**, select the same operations, open review and verify the panel’s recording indicator.
+2. Leave the viewport alone through automatic inspection. Record the loaded, eligible, hit-tested and held counts and the executable subset. Leave Start untouched.
+3. Close the review and reopen the toolbar in the same Discord document. Leave recording unchecked and click **Export Diagnostic Report** directly. Check the toolbar feedback and open the local JSON. Look for a timeline with scan completion and panel closure. Compare row and chip references across recognition, replacement, revisit and preparation. Record timeouts or missing events as observed. Check for zero dispatch events.
+4. If available, repeat with recording enabled and close during scrolling. Export from the reopened toolbar and check for cancellation and closure. If either export yields a passive-only file, record the exact feedback, whether the recording indicator appeared, and whether the tab or extension reloaded.
+5. Share only the build revision, browser version, sanitized aggregate counts and status categories. Keep screenshots and JSON private. Platform authorization, release and destructive live validation remain on hold.
 
 ## Diagnostic evidence
 

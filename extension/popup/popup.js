@@ -2,7 +2,7 @@
   'use strict';
   const $ = id => document.getElementById(id);
   if (location.protocol !== 'chrome-extension:') return;
-  let pending = false, report, inspecting = false;
+  let pending = false, inspecting = false;
   const recording = () => $('record-diagnostics').checked;
   function filter() {
     const everything = $('all').checked, fromDate = $('from').value, toDate = $('to').value;
@@ -14,9 +14,8 @@
     const f = filter();
     $('settings').disabled = inspecting || pending;
     $('record-diagnostics').disabled = pending || inspecting;
-    $('recover-diagnostics').disabled = inspecting || pending;
-    $('run-diagnostics').disabled = !recording() || inspecting || pending;
-    $('export-diagnostics').disabled = !report || inspecting || pending;
+    $('run-diagnostics').disabled = inspecting || pending;
+    $('export-diagnostics').disabled = inspecting || pending;
     $('from').disabled = f.everything;
     $('to').disabled = f.everything;
     const valid = ['one-to-one','server-text'].includes(f.kind) && (!f.messages || f.displayName.trim()) && (f.everything || f.from <= f.to) && (f.messages || f.reactions);
@@ -32,6 +31,7 @@
   $('scan').onclick = async () => {
     refresh();
     if ($('scan').disabled) return;
+    const settings = filter();
     pending = true;
     refresh();
     try {
@@ -45,7 +45,7 @@
       if (!probe.result) await chrome.scripting.executeScript({target,
         files:['live/filters.js','live/dom.js','live/diagnostics.js','live/trace.js','live/session.js','live/panel.js']});
       const [{result}] = await chrome.scripting.executeScript({target,
-        func:(settings,url) => globalThis.launchDiscordWiper(settings,url), args:[filter(),tab.url]});
+        func:(settings,url) => globalThis.launchDiscordWiper(settings,url), args:[settings,tab.url]});
       if (result === 'opened') return window.close();
       $('status').textContent = result === 'existing' ? 'A review is already open in this tab. Close it before changing settings.' :
         'The conversation changed. Reopen the extension from the intended tab.';
@@ -56,64 +56,74 @@
       refresh();
     }
   };
-  $('record-diagnostics').addEventListener('change', () => {
-    $('diagnostics').hidden = !recording();
-    report = null;
-    refresh();
-    if (recording()) inspect(false);
-  });
-  $('run-diagnostics').onclick = () => inspect(true);
-  $('recover-diagnostics').onclick = () => inspect(false,true);
-  async function inspect(collect,recover = false) {
-    if ((!recording() && !recover) || inspecting || pending) return;
+  function diagnosticStatus(message) {
+    const status = $('diagnostic-status');
+    status.hidden = false;
+    status.textContent = message;
+  }
+  function download(report) {
+    const file = new Blob([JSON.stringify(report,null,2) + '\n'],
+      {type:'application/json'});
+    const link = $('diagnostic-download');
+    const url = URL.createObjectURL(file);
+    try {
+      link.href = url;
+      link.click();
+    } finally {
+      link.removeAttribute('href');
+      setTimeout(() => URL.revokeObjectURL(url),1000);
+    }
+  }
+  async function inspect(collect) {
+    if (inspecting || pending) return;
     inspecting = true;
-    report = null;
-    $('status').textContent = collect ? 'Inspecting the open Discord view…' : 'Checking for a recorded report…';
+    diagnosticStatus(collect ? 'Inspecting the open Discord view…' : 'Retrieving the latest diagnostic report…');
     refresh();
     try {
       const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
       if (!tab?.url || !/^https:\/\/discord\.com\/channels(?:[/?#]|$)/.test(tab.url)) {
-        $('status').textContent = 'Open the extension from a Discord Web channels view.';
+        diagnosticStatus('Open the extension from a Discord Web channels view.');
         return;
       }
       const [probe] = await chrome.scripting.executeScript({target:{tabId:tab.id,frameIds:[0]},
         func:() => !!globalThis.discordWiperDiagnostics});
+      if (!probe?.documentId) throw new Error();
       const target = {tabId:tab.id,documentIds:[probe.documentId]};
       if (!probe.result && collect) await chrome.scripting.executeScript({target,files:['live/dom.js','live/diagnostics.js']});
-      const [{result}] = await chrome.scripting.executeScript({target, args:[collect], func:fresh => {
+      const [{result}] = await chrome.scripting.executeScript({target, args:[collect,tab.url], func:(fresh,url) => {
+        if (location.href !== url || document.hidden) return {status:'changed'};
         if (globalThis.discordWiperActionInProgress?.()) return {status:'busy'};
         if (fresh) return discordWiperDiagnostics.snapshot();
         const report = globalThis.discordWiperDiagnostics?.latest();
         return report ? {status:'complete', report} : {status:'empty'};
       }});
       if (result?.status === 'busy') {
-        $('status').textContent = 'Stop or finish the active Discord run before inspecting this tab.';
-      } else if (result?.status === 'complete') {
-        report = {...result.report, extensionVersion:chrome.runtime.getManifest().version};
-        $('diagnostics').hidden = false;
-        $('status').textContent = report.executionDiagnostics ? 'Recorded scan timeline available. Export the sanitized JSON report.' :
-          'Passive snapshot only. Enable Record Diagnostics before opening review to capture a scan timeline.';
+        diagnosticStatus('A scan or execution is active or paused. Finish or close it before inspecting or exporting.');
+      } else if (result?.status === 'complete' && result.report) {
+        const type = result.report.executionDiagnostics ? 'Recorded scan timeline' : 'Passive snapshot only (no scan timeline)';
+        if (collect) {
+          diagnosticStatus(type + ' available to export.');
+        } else {
+          try {
+            download({...result.report,extensionVersion:chrome.runtime.getManifest().version});
+            diagnosticStatus(type + ' — JSON download requested.');
+          } catch {
+            diagnosticStatus(type + ' retrieved. Could not start the JSON download.');
+          }
+        }
       } else if (result?.status === 'empty') {
-        $('status').textContent = 'No recorded scan in this tab document. Enable Record Diagnostics before opening review.';
+        diagnosticStatus('No diagnostic report is available in this tab document.');
       } else {
-        $('status').textContent = 'Reopen the extension from the active Discord Web channels view and try again.';
+        diagnosticStatus('Could not retrieve diagnostics from this view. Reopen the toolbar in the intended tab.');
       }
     } catch {
-      $('status').textContent = 'Diagnostics could not inspect this tab. Reopen the extension from Discord Web and try again.';
+      diagnosticStatus('Diagnostic retrieval failed. Reopen the toolbar in the intended Discord tab and try again.');
     } finally {
       inspecting = false;
       refresh();
     }
   }
-  $('export-diagnostics').onclick = () => {
-    if (!report || inspecting || pending) return;
-    const file = new Blob([JSON.stringify(report,null,2) + '\n'], {type:'application/json'});
-    const link = $('diagnostic-download');
-    const url = URL.createObjectURL(file);
-    link.href = url;
-    link.click();
-    link.removeAttribute('href');
-    setTimeout(() => URL.revokeObjectURL(url),1000);
-  };
+  $('run-diagnostics').onclick = () => inspect(true);
+  $('export-diagnostics').onclick = () => inspect(false);
   refresh();
 })();

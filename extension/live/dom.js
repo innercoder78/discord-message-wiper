@@ -299,6 +299,14 @@
     }
     return exclude('Group continuity');
   }
+  function reviewedHost(t,bound) {
+    const row = single(all(bound.list,'[id="' + t.rowId + '"]'));
+    const live = row === t.row && rowInfo(row,bound);
+    if (!live || ['id','time','author','name','authorRow','authorRowId','header','wrapper','stamp'].some(key => live[key] !== t[key]) ||
+        (t.kind !== 'message' && t.groupPath && (live.authorWrapper !== t.authorWrapper || live.groupPath?.length !== t.groupPath.length ||
+          t.groupPath.some((row,i) => row !== live.groupPath[i])))) reject('Reviewed row, author or timestamp changed. Scan again.');
+    return live;
+  }
   function rowSelectors(row,id) {
     const owned = el => el.closest(rows) === row && !el.closest(content + ',' + surfaces);
     const headers = visible(row, '[id="message-username-' + id + '"]').filter(owned);
@@ -581,6 +589,114 @@
     const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     return hit && el.contains(hit) ? 'available' : 'obstructed';
   }
+  // Once pinned, only this exact chip, its row and its owning wrappers can supply evidence.
+  function exactChip(t,reactions) {
+    const chip = single(reactions.verified.filter(c => c.emoji === t.emoji && c.variant === t.variant));
+    return chip?.enabled && chip.control === t.control &&
+      chip.countedLabel === t.countedLabel && chip.group === t.group && chip.strip === t.strip &&
+      chip.accessories === t.accessories ? chip : null;
+  }
+  function unselectedInterval(pressed,evidence,since) {
+    if (pressed === 'true' && !evidence.observedUnselected) return null;
+    if (pressed !== 'false') reject('Discord did not retain the unselected reaction state.');
+    evidence.observedUnselected = true;
+    return since ?? performance.now();
+  }
+
+  const consumedReactions = new WeakSet();
+  const outstandingReactionRows = new WeakSet();
+  // This object never dispatches. Claim once, immediately before a gesture.
+  // A scan closes its trial pin without claiming it.
+  function prepareReaction(target,binding,bound,{requireCompleteStrip = true,evidence = {}} = {}) {
+    if (!binding || (requireCompleteStrip && !target.messageStrip) || binding.emoji !== target.emoji ||
+        binding.variant !== target.variant || binding.countedLabel !== target.countedLabel) return null;
+    const pinned = Object.freeze({...target,...binding});
+    let state = 'prepared', since = null, deadline, remaining;
+    const anchors = [bound.main,bound.list,bound.panel,bound.self,bound.composer,bound.nav,
+      target.row,target.authorRow,target.stamp,target.header,target.wrapper,target.authorWrapper,
+      ...(target.groupPath || []),binding.control,binding.group,binding.strip,binding.accessories].filter(Boolean);
+    const observer = new MutationObserver(changes);
+    function close() {
+      if (state === 'outstanding' || state === 'paused') outstandingReactionRows.delete(target.row);
+      state = 'closed';
+      observer.disconnect();
+    }
+    function changes(records) {
+      if (records.some(r => [...r.removedNodes].some(node => anchors.some(a => node.contains(a))) ||
+          (r.type === 'attributes' && r.attributeName === 'id' && anchors.includes(r.target)))) close();
+      if (records.some(r => target.row.contains(r.target) || r.target.contains(target.row))) {
+        if (since !== null) evidence.stabilityRestarts = (evidence.stabilityRestarts || 0) + 1;
+        since = null;
+      }
+      if (state === 'prepared' && records.some(r =>
+          [binding.strip || binding.group,target.header,target.stamp,bound.self,bound.composer,bound.nav]
+            .some(el => el.contains(r.target)) || (r.type === 'attributes' && anchors.includes(r.target)))) close();
+    }
+    function read(outcome = false) {
+      changes(observer.takeRecords());
+      if (state === 'closed' || document.hidden || !sameScope(bound,scope(bound.peer ? 'one-to-one' : 'server-text')) ||
+          visible(document,surfaces).length) reject('Reaction preparation is no longer valid.');
+      const reading = reactions(reviewedHost(target,bound));
+      const current = reading.readings.get(pinned.control);
+      if (outcome && current?.animating && current.group === pinned.group && current.strip === pinned.strip &&
+          current.accessories === pinned.accessories) return current;
+      if (requireCompleteStrip && (reading.reasons.size || reading.boundStrip !== pinned.strip)) return null;
+      return exactChip(pinned,reading);
+    }
+    function ready() {
+      if (state !== 'prepared') return false;
+      try {
+        if (!consumedReactions.has(target) && !outstandingReactionRows.has(target.row) &&
+            read()?.pressed === 'true' && clickability(pinned.control) === 'available') return true;
+      } catch (error) { if (!(error instanceof EvidenceError)) throw error; }
+      close();
+      return false;
+    }
+    if (!ready()) return null;
+    observer.observe(document.documentElement,{subtree:true,childList:true,attributes:true,characterData:true});
+    return Object.freeze({control:pinned.control, ready, close,
+      claim() {
+        if (!ready()) return false;
+        if (!document.hasFocus()) { close(); return false; }
+        consumedReactions.add(target);
+        outstandingReactionRows.add(target.row);
+        state = 'outstanding';
+        deadline = performance.now() + 3500;
+        return true;
+      },
+      pause() {
+        if (state !== 'outstanding') return;
+        remaining = Math.max(0,deadline - performance.now());
+        since = null;
+        state = 'paused';
+      },
+      resume() {
+        if (state !== 'paused') return;
+        deadline = performance.now() + remaining;
+        state = 'outstanding';
+      },
+      confirmed() {
+        if (state !== 'outstanding') reject('No outstanding reaction on this binding.');
+        try {
+          const chip = read(true);
+          if (!chip || performance.now() >= deadline || !document.hasFocus()) reject('Could not confirm the exact prepared reaction.');
+          if (chip.animating) {
+            evidence.animationObserved = true;
+            since = null;
+            return false;
+          }
+          evidence.reactionPressed = chip.pressed === 'true';
+          since = unselectedInterval(chip.pressed,evidence,since);
+          if (since === null || performance.now() - since < 750) return false;
+          close();
+          return true;
+        } catch (error) {
+          close();
+          throw error;
+        }
+      }
+    });
+  }
   function inspectMore(host) {
     const buttons = all(host.row,labeledButton);
     const matches = buttons.filter(el => /^(More|More Options|More message actions)$/i.test(el.getAttribute('aria-label').trim()));
@@ -639,7 +755,7 @@
     return visible(surface, selector).filter(el => !el.closest(content + ',' + rows) && el.closest(surfaces) === surface);
   }
   globalThis.DiscordWiperDOM = Object.freeze({rows, surfaces, all, single, shown, enabled, visible, label, reject,
-    scope, sameScope, rowInfo, reactions, reactionReason, inspectMore, clickability, uniqueId, menuEvidence, boundToRow, surfaceControls, feedback,
+    scope, sameScope, rowInfo, reviewedHost, reactions, exactChip, prepareReaction, reactionReason, inspectMore, clickability, uniqueId, menuEvidence, boundToRow, surfaceControls, feedback,
     EvidenceError, account, currentAccount, accountPanels, profileControls, activeRoute, selectedLinks, writableComposers,
     accountSources, rowSelectors,
     headerSelector, headerRegions, dmHeaderEvidence, channelIconNames, reactionPlacement, controls,

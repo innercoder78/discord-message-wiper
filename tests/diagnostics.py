@@ -460,12 +460,18 @@ def diagnostic_checks(browser):
             popup.goto(fixture_url)
             popup.evaluate("""sources => {
                 const target = globalThis.opener;
+                globalThis.docId = 'fixture-document';
                 const chrome = {
                     tabs:{query:async () => [{id:1, url:target.location.href}]},
-                    scripting:{executeScript:async ({files,func,args}) => {
+                    scripting:{executeScript:async ({files,func,args,target:destination}) => {
+                        if (destination.documentIds && destination.documentIds[0] !== globalThis.docId) throw Error();
+                        if (globalThis.flipRecording) document.getElementById('record-diagnostics').checked = false;
+                        if (globalThis.failRetrieval) throw Error();
                         for (const path of files || []) target.eval(sources[path.split('/').pop()]);
                         const result = func && target.eval('(' + func.toString() + ')')(...(args || []));
-                        return [{documentId:'fixture-document',result}];
+                        const documentId = globalThis.docId;
+                        if (!destination.documentIds && globalThis.replaceDocument) globalThis.docId += '-next';
+                        return [{documentId,result}];
                     }},
                     runtime:{getManifest:() => ({version:'fixture'})}
                 };
@@ -492,10 +498,12 @@ def diagnostic_checks(browser):
             popup.get_by_label("Exact Display Name for message deletion").fill("Same name")
             if recording:
                 popup.get_by_label("Record Diagnostics").check()
+                popup.evaluate("globalThis.flipRecording = true")
             popup.get_by_role("button", name="Open review in Discord").click()
             popup.locator("body[data-closed=true]").wait_for(timeout=5000)
             page.bring_to_front()
             ui.wait("Cannot verify a one-on-one DM")
+            assert ("Scan diagnostics recorded for this tab." in ui.text()) == recording
             ui.click("Close review")
             assert page.evaluate("!!discordWiperDiagnostics.latest()") == recording
         open_popup()
@@ -517,13 +525,14 @@ def diagnostic_checks(browser):
         ui.wait("Confirmed reaction removals: 1")
         ui.click("Close review")
         open_popup()
-        popup.get_by_role("button", name="Recover recorded scan").click()
+        assert popup.get_by_role("button", name="Export Diagnostic Report").is_enabled()
+        assert popup.get_by_role("button", name="Recover recorded scan").count() == 0
         assert not popup.get_by_label("Record Diagnostics").is_checked()
-        assert popup.get_by_role("button", name="Collect snapshot").is_disabled()
+        assert popup.get_by_role("button", name="Collect snapshot").is_enabled()
         completed = download()
-        assert "Recorded scan timeline available" in popup.locator("#status").inner_text()
+        assert "Recorded scan timeline" in popup.locator("#diagnostic-status").inner_text()
         popup.get_by_label("Record Diagnostics").check()
-        record("recovery exports the retained timeline with recording off and no fresh inspection")
+        record("direct export retrieves the retained timeline with recording off and no fresh inspection")
         assert completed["conversation"]["check"]["result"] == "matched"
         assert any(e.get("outcome") == "Confirmed" for e in completed["executionDiagnostics"]["events"])
         popup.get_by_role("button", name="Collect snapshot").click()
@@ -532,4 +541,82 @@ def diagnostic_checks(browser):
         assert refreshed["executionDiagnostics"] == completed["executionDiagnostics"]
         assert page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics.events.length") == len(completed["executionDiagnostics"]["events"])
         record("a read-only refresh exports current structure alongside the complete recorded scan and execution")
+        # Hold the first viewport visit until a trusted Close, or render a full
+        # chip in the scroll handler. Both reopen an unchecked, fresh popup.
+        for cancel in (False, True):
+            scene(dm=True)
+            page.locator("li").last.evaluate("""(head,[html,interactive,cancel]) => {
+                const wrapper = document.createElement('div');
+                wrapper.className='message_fixture groupStart_fixture';
+                wrapper.append(...head.childNodes);
+                head.append(wrapper);
+                const list=head.parentElement;
+                for (let i=0;i<(cancel ? 8 : 1);i++) {
+                    const row=html.replaceAll('100000000000099',String(100000000000099+i));
+                    list.insertAdjacentHTML('beforeend',row);
+                    list.lastElementChild.querySelector('.reaction_fixture').outerHTML =
+                        '<div class="reaction_fixture reactionInner_fixture reactionMe_fixture">' +
+                        '<img class="emoji" src="/assets/emoji.svg" alt="👀" width="16" height="16">' +
+                        '<div class="reactionCount_fixture">1</div></div>';
+                }
+                list.style.cssText='height:100px;overflow-y:auto';
+                for (const row of list.children) row.style.minHeight='150px';
+                if (!cancel) list.scrollTo = options => {
+                    Element.prototype.scrollTo.call(list,options);
+                    const simple=list.querySelector('.reaction_fixture.reactionInner_fixture');
+                    if (simple) simple.outerHTML=interactive;
+                };
+            }""", [grouped_markup("100000000000099", OTHER), NORMAL_CHIP, cancel])
+            open_popup()
+            popup.get_by_label("Record Diagnostics").check()
+            popup.get_by_label("Everything currently loaded").check()
+            popup.get_by_label("Delete my messages").uncheck()
+            popup.get_by_role("button", name="Open review in Discord").click()
+            popup.locator("body[data-closed=true]").wait_for()
+            page.bring_to_front()
+            ui.wait("Recording scan diagnostics in this tab.")
+            ui.wait("Checking reaction controls" if cancel else "Fully verified during observation: 1")
+            ui.click("Close review")
+            open_popup()
+            events = download()["executionDiagnostics"]["events"]
+            assert any(e["type"] == ("scan cancelled" if cancel else "scan complete") for e in events)
+            assert events[-1]["type"] == "review closed" and all(e["type"] != "dispatch" for e in events)
+            record(("cancelled" if cancel else "completed") + " scrolling timeline exports directly after closure")
+
+        # Export must query the document anew even though this popup just downloaded a timeline.
+        page.reload()
+        def status_after_export(expected):
+            button = popup.get_by_role("button", name="Export Diagnostic Report")
+            button.click()
+            popup.locator("#diagnostic-status").filter(has_text=expected).wait_for()
+            assert button.is_enabled()
+
+        unexpected_downloads = []
+        popup.on("download", lambda _: unexpected_downloads.append(True))
+        status_after_export("No diagnostic report")
+        assert not page.evaluate("!!globalThis.discordWiperDiagnostics")
+        record("a new document cannot export a stale timeline or implicitly collect a snapshot")
+        popup.evaluate("window.replaceDocument = true")
+        status_after_export("retrieval failed")
+        popup.evaluate("window.replaceDocument = false")
+        popup.evaluate("window.failRetrieval = true")
+        status_after_export("retrieval failed")
+        popup.evaluate("window.failRetrieval = false")
+        page.evaluate("globalThis.discordWiperActionInProgress = () => true")
+        status_after_export("active or paused")
+        assert not unexpected_downloads
+        record("document replacement during handoff, scripting failure and busy inspection start no downloads")
+
+        page.evaluate("delete globalThis.discordWiperActionInProgress")
+        assert not popup.get_by_label("Record Diagnostics").is_checked()
+        popup.get_by_role("button", name="Collect snapshot").click()
+        popup.locator("#diagnostic-status").filter(has_text="Passive snapshot only").wait_for()
+        passive = download()
+        assert passive["executionDiagnostics"] is None
+        assert "Passive snapshot only" in popup.locator("#diagnostic-status").inner_text()
+        record("explicit read-only collection with recording off exports distinctly labelled passive JSON")
+        popup.evaluate("() => { URL.createObjectURL = () => { throw Error() }; }")
+        status_after_export("Could not start the JSON download")
+        assert len(unexpected_downloads) == 1
+        record("an export failure is visible and leaves the retained report available")
     return checked

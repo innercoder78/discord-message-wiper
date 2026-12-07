@@ -57,6 +57,7 @@
     add(panel,'p',(settings.messages ? 'Delete messages by “' + settings.displayName + '”' : '') +
       (settings.messages && settings.reactions ? ' · ' : '') + (settings.reactions ? 'Remove my reactions' : '') +
       ' · ' + (settings.everything ? 'Everything currently loaded' : settings.fromDate + ' through ' + settings.toDate + ' (' + settings.zone + ')'));
+    const recording = add(panel,'p');
     const unknown = add(panel,'div');
     const review = add(panel,'div');
     const scope = add(review,'h3');
@@ -100,6 +101,8 @@
 
     function render(msg) {
       const busy = ['scanning','paused','running'].includes(msg.state);
+      recording.hidden = !msg.recording;
+      recording.textContent = msg.recording && msg.state === 'ended' ? 'Scan diagnostics recorded for this tab.' : 'Recording scan diagnostics in this tab.';
       scan.disabled = busy;
       review.hidden = msg.state !== 'review';
       progress.hidden = !msg.total;
