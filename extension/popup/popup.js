@@ -14,8 +14,9 @@
     const f = filter();
     $('settings').disabled = inspecting || pending;
     $('record-diagnostics').disabled = pending || inspecting;
+    $('recover-diagnostics').disabled = inspecting || pending;
     $('run-diagnostics').disabled = !recording() || inspecting || pending;
-    $('export-diagnostics').disabled = !recording() || !report || inspecting || pending;
+    $('export-diagnostics').disabled = !report || inspecting || pending;
     $('from').disabled = f.everything;
     $('to').disabled = f.everything;
     const valid = ['one-to-one','server-text'].includes(f.kind) && (!f.messages || f.displayName.trim()) && (f.everything || f.from <= f.to) && (f.messages || f.reactions);
@@ -62,8 +63,9 @@
     if (recording()) inspect(false);
   });
   $('run-diagnostics').onclick = () => inspect(true);
-  async function inspect(collect) {
-    if (!recording() || inspecting || pending) return;
+  $('recover-diagnostics').onclick = () => inspect(false,true);
+  async function inspect(collect,recover = false) {
+    if ((!recording() && !recover) || inspecting || pending) return;
     inspecting = true;
     report = null;
     $('status').textContent = collect ? 'Inspecting the open Discord view…' : 'Checking for a recorded report…';
@@ -88,9 +90,11 @@
         $('status').textContent = 'Stop or finish the active Discord run before inspecting this tab.';
       } else if (result?.status === 'complete') {
         report = {...result.report, extensionVersion:chrome.runtime.getManifest().version};
-        $('status').textContent = 'Diagnostics complete. Export the sanitized JSON report.';
+        $('diagnostics').hidden = false;
+        $('status').textContent = report.executionDiagnostics ? 'Recorded scan timeline available. Export the sanitized JSON report.' :
+          'Passive snapshot only. Enable Record Diagnostics before opening review to capture a scan timeline.';
       } else if (result?.status === 'empty') {
-        $('status').textContent = 'Ready to record a review or collect a snapshot.';
+        $('status').textContent = 'No recorded scan in this tab document. Enable Record Diagnostics before opening review.';
       } else {
         $('status').textContent = 'Reopen the extension from the active Discord Web channels view and try again.';
       }
@@ -102,7 +106,7 @@
     }
   }
   $('export-diagnostics').onclick = () => {
-    if (!recording() || !report || inspecting) return;
+    if (!report || inspecting || pending) return;
     const file = new Blob([JSON.stringify(report,null,2) + '\n'], {type:'application/json'});
     const link = $('diagnostic-download');
     const url = URL.createObjectURL(file);

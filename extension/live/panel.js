@@ -135,10 +135,16 @@
           counts.textContent += ' Initially simplified: ' + initialRows + ' row(s). Checked in the message viewport: ' + visited +
             '. Fully verified during observation: ' +
             rows + ' row(s), ' + selectedNormal + ' selected normal and ' + selectedSuper +
-            ' selected Super Reactions. Reactions on initially simplified rows are withheld from Start.';
+            ' selected Super Reactions.';
         }
-        keys = msg.targets.map(t => t.key);
-        const needsTest = msg.targets.some(t => !msg.proven.includes(t.capability));
+        const admitted = msg.targets.filter(t => !t.held);
+        const held = msg.targets.length - admitted.length;
+        const available = msg.targets.filter(t => t.controlState === 'available').length;
+        if (reactions) counts.textContent += ' At last check, ' + available + ' reaction control(s) passed hit testing. ' +
+          held + ' reaction(s) held for recognition only. Start includes ' + messages + ' message(s) and ' +
+          (reactions-held) + ' reaction(s).';
+        keys = admitted.map(t => t.key);
+        const needsTest = admitted.some(t => !msg.proven.includes(t.capability));
         blocked = needsTest && keys.length !== 1;
         ack.nextSibling.textContent = needsTest ? ' I confirm this is a controlled test conversation and understand these actions are irreversible.' :
           ' I confirm this conversation and understand these actions are irreversible.';
@@ -147,7 +153,8 @@
         if (keys.length) counts.textContent += ' Allow at least ' + keys.length +
           (keys.length === 1 ? ' second' : ' seconds') + ' for pacing, plus Discord response time.';
         resetConsent();
-        status.textContent = keys.length ? '' : 'No matching targets with sufficient evidence.';
+        status.textContent = keys.length ? '' : held ? 'Reviewed reactions are held from execution.' :
+          'No matching targets with sufficient evidence.';
       } else {
         meter.max = msg.total || 1;
         meter.value = msg.results.length;

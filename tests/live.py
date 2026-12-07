@@ -727,6 +727,7 @@ def live_checks(browser):
             const list=row.parentElement;
             const scroll=list.scrollTo;
             list.scrollTo=options=>{
+                list.scrollTo=scroll;
                 scroll(options);
                 setTimeout(()=>{
                     row.querySelector('.reaction_fixture').outerHTML=normal+peer;
@@ -747,13 +748,15 @@ def live_checks(browser):
         target.locator(".reaction_fixture img").evaluate_all("imgs=>Promise.all(imgs.map(img=>img.decode()))")
         page.clock.run_for(1000)
         result = page.evaluate("sent.at(-1)")
-        check("bounded transition with recording " + str(recording) + " keeps new history and observations outside consent",
-              initial["state"] == "scanning" and [t["key"] for t in result["targets"]] == [OWN,reaction] and
+        assert result["state"] == "review", result
+        check("bounded transition with recording " + str(recording) + " admits the logical identity and holds it outside consent",
+              initial["state"] == "scanning" and [t["key"] for t in result["targets"]] == [OWN,reaction,eyes_normal] and
+              [t["key"] for t in result["targets"] if t["held"]] == [eyes_normal] and
               result["dynamic"] == dict(initialRows=1,visited=1,rows=1,selectedNormal=1,selectedSuper=0) and
-              result["loaded"] == 3 and page.evaluate("moves===1 && !gestures.length && document.querySelectorAll('li').length===4"))
+              result["loaded"] == 3 and page.evaluate("moves>=1 && moves<=2 && !gestures.length && document.querySelectorAll('li').length===4"))
 
         check("diagnostic inspection available after scrolling, recording " + str(recording),
-              page.evaluate("!discordWiperActionInProgress() && discordWiperDiagnostics.snapshot().status==='complete' && moves===1"))
+              page.evaluate("!discordWiperActionInProgress() && discordWiperDiagnostics.snapshot().status==='complete' && moves<=2"))
     dynamic_scene()
     scan_day(continuation,messages=False)
     page.clock.run_for(800)
@@ -801,12 +804,161 @@ def live_checks(browser):
     check("control replacement during scrolling withholds only the lost binding",
           [t["key"] for t in page.evaluate("sent.at(-1).targets")] == [OWN] and page.evaluate("!gestures.length"))
 
+    # Use independent prepared nodes for each presentation. Each viewport visit
+    # replaces the interactive control and simplifies the other loaded host.
+    custom_super = custom_chip(asset,"gif").replace("1 reaction,", "1 super reaction,").replace(
+        "remove your reaction", "remove your super reaction")
+    def cycling_scene():
+        dynamic_scene(2)
+        page.evaluate("""async ([normal,superChip,peer]) => {
+            const list=document.querySelector('ol'), rows=[...list.children].slice(-2);
+            const strips=rows.map(row=>row.querySelector('[role=group]'));
+            const simple=strips.map(strip=>strip.querySelector('.reaction_fixture'));
+            const display=strips.map((strip,i)=>{
+                const shell=document.createElement('div');
+                shell.innerHTML=(i ? superChip : normal)+peer;
+                return [...shell.children];
+            });
+            await Promise.all(display.flat().flatMap(node=>[...node.querySelectorAll('img')].map(img=>img.decode())));
+            // This content is a media attachment outside the bound strip.
+            rows[0].querySelector('[id^=message-content]').append(document.createElement('video'));
+            const scroll=list.scrollTo;
+            list.scrollTo=options=>{
+                scroll(options);
+                const center=list.getBoundingClientRect().top+list.clientHeight/2;
+                const distances=strips.map(strip=>Math.abs(strip.getBoundingClientRect().top-center));
+                const active=distances[0]<distances[1] ? 0 : 1;
+                for (let i=0;i<rows.length;i++) {
+                    const strip=strips[i];
+                    if (i===active && simple[i].isConnected) {
+                        const copies=display[i].map(node=>node.cloneNode(true));
+                        simple[i].replaceWith(...copies);
+                    } else if (i!==active && !simple[i].isConnected) {
+                        const chips=[...strip.querySelectorAll('.reaction_fixture')].map(el=>el.parentElement);
+                        chips[0].replaceWith(simple[i]);
+                        for (const chip of chips.slice(1)) chip.remove();
+                    }
+                }
+            };
+        }""", [NORMAL_CHIP,custom_super,unselected(thumb)])
+
+    cycling_scene()
+    scan(recordDiagnostics=True)
+    page.clock.run_for(4200)
+    reviewed = page.evaluate("sent.at(-1)")
+    assert reviewed["state"] == "review", reviewed
+    held_keys = [t["key"] for t in reviewed["targets"] if t["held"]]
+    check("two viewport passes deduplicate grouped media reactions and keep both rebound identities held",
+          held_keys == [eyes_normal,f"{later}/custom/{asset}/super"] and
+          [t["key"] for t in reviewed["targets"] if not t["held"]] == [OWN,reaction] and
+          reviewed["dynamic"] == dict(initialRows=2,visited=2,rows=2,selectedNormal=1,selectedSuper=1) and
+          page.evaluate("moves===4 && !gestures.length"))
+    timeline = page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics.events")
+    check("each automatic revisit records a freshly verified control and the hold without sensitive identity",
+          {e["variant"] for e in timeline if e["type"] == "revisit verified"} == {"normal","super"} and
+          len([e for e in timeline if e["type"] == "reaction rebound"]) >= 2 and
+          all(token not in str(timeline) for token in [str(asset),continuation,OTHER,"PrivateEmoji","👀"]))
+    start([t["key"] for t in reviewed["targets"]])
+    check("complete recognition set cannot inject held reactions into execution",
+          page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
+
+    # Closing during the second pass cancels its timer and preserves the
+    # chronology in the same document without a confirmation or any dispatch.
+    cycling_scene()
+    page.evaluate("""() => {
+        const list=document.querySelector('ol'), scroll=list.scrollTo;
+        list.scrollTo=options=>{
+            scroll(options);
+            if (moves===3) queueMicrotask(disconnect);
+        };
+    }""")
+    scan(recordDiagnostics=True)
+    page.clock.run_for(6000)
+    events = page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics.events")
+    check("closing during the automatic revisit cancels remaining work and retains the recorded scan",
+          page.evaluate("moves===3 && !gestures.length && !sent.some(m=>m.state==='review')") and
+          any(e["type"] == "scan cancelled" and e["stage"] == "rebinding" for e in events) and
+          events[-1]["type"] == "review closed")
+
+    # One exact control and one logical-only target. Exercise actual fixture
+    # dispatch on the admitted subset and verify the held row stays untouched.
+    wrapped_chip(NORMAL_CHIP)
+    page.locator("li").first.locator(".reaction_test").evaluate("el=>el.remove()")
+    peer_control = page.locator("li").nth(1).locator(".reaction_test button")
+    peer_control.evaluate("el=>el.onclick=()=>el.ariaPressed='false'")
+    review = scan(messages=False)
+    chip.evaluate("el=>el.replaceWith(el.cloneNode(true))")
+    review = page.evaluate("sent.at(-1)")
+    exact_keys = [t["key"] for t in review["targets"] if not t["held"]]
+    assert exact_keys == [reaction] and len(review["targets"]) == 2
+    start(exact_keys)
+    page.clock.run_for(5000)
+    check("synthetic Start confirms only the exact control in the disclosed executable subset",
+          page.evaluate("sent.at(-1).outcomes.reactions===1 && gestures.length===1") and
+          chip.get_attribute("aria-pressed") == "true")
+
+    for label, mutation in (
+        ("account", "const link=document.querySelector('aside a'); const href=link.href;"
+                    "link.href='/users/'+" + repr(PEER) + ";link.href=href"),
+        ("access", "const c=document.querySelector('[contenteditable]');c.contentEditable='false';c.contentEditable='true'"),
+        ("ownership", "const el=document.querySelector('li:last-child [aria-pressed]');"
+                      "el.ariaPressed='false';el.ariaPressed='true'"),
+    ):
+        wrapped_chip(NORMAL_CHIP)
+        scan_day(continuation,messages=False)
+        page.evaluate("() => {" + mutation + "}")
+        check("a same-turn change and reversal of " + label + " requires fresh review",
+              page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
+
     wrapped_chip(SUPER_CHIP)
-    scan_day(continuation,messages=False)
+    super_key = continuation+"/👀/super"
+    original = scan_day(continuation,messages=False)
     chip.evaluate("(el,html)=>el.parentElement.parentElement.outerHTML=html",simple)
-    start([continuation+"/👀/super"])
-    page.clock.run_for(1500)
-    check("interactive to simplified during review expires consent", page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
+    simplified_review = page.evaluate("sent.at(-1)")
+    check("a simplified presentation preserves the reviewed identity and revokes execution consent",
+          simplified_review["state"] == "review" and simplified_review["revision"] > original["revision"] and
+          [(t["key"],t["held"],t["controlState"]) for t in simplified_review["targets"]] ==
+          [(super_key,True,"simplified")])
+    chip.evaluate("(el,html)=>el.outerHTML=html",SUPER_CHIP)
+    restored = page.evaluate("sent.at(-1)")
+    check("a replacement can rebind the original Super Reaction for observation only",
+          restored["state"] == "review" and len(restored["targets"]) == 1 and
+          restored["targets"][0]["key"] == super_key and restored["targets"][0]["held"] and
+          restored["targets"][0]["controlState"] == "available")
+    page.evaluate("disconnect()")
+    reconnect()
+    check("closing and rescanning cannot promote a previously rebound identity",
+          scan_day(continuation,messages=False)["targets"][0]["held"])
+    start([super_key])
+    check("typed confirmation cannot dispatch a single held target", page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
+
+    for label, markup in (
+        ("explicitly unselected",unselected(NORMAL_CHIP)),
+        ("variant substituted",SUPER_CHIP),
+        ("different exact Unicode sequence",thumb),
+        ("different custom asset",custom_chip(asset,"gif")),
+        ("competing controls",NORMAL_CHIP + NORMAL_CHIP),
+        ("hidden control",NORMAL_CHIP.replace('role="button"', 'hidden role="button"')),
+        ("uncertain ownership",NORMAL_CHIP.replace('aria-pressed="true"','aria-pressed="mixed"')),
+        ("unrecognized sibling",NORMAL_CHIP + '<button>Unknown</button>'),
+    ):
+        wrapped_chip(NORMAL_CHIP)
+        scan_day(continuation,messages=False)
+        chip.evaluate("(el,html)=>el.parentElement.parentElement.outerHTML=html",simple)
+        chip.evaluate("(el,html)=>el.outerHTML=html",markup)
+        check("rebinding rejects " + label, page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
+
+    wrapped_chip(NORMAL_CHIP)
+    scan_day(continuation,messages=False)
+    chip.evaluate("""el=>{
+        const cover=document.createElement('div');
+        cover.style.cssText='position:fixed;inset:0;z-index:999';
+        document.body.append(cover);
+        el.replaceWith(el.cloneNode(true));
+    }""")
+    check("obstructed replacement is recognized but cannot pass the hit test or enter Start",
+          page.evaluate("sent.at(-1).state==='review' && sent.at(-1).targets[0].held && "
+                        "sent.at(-1).targets[0].controlState==='obstructed' && !gestures.length"))
 
     wrapped_chip(NORMAL_CHIP + unselected(custom_chip(asset,"webp")))
     target.evaluate("""(row,[decoy,gif])=>{

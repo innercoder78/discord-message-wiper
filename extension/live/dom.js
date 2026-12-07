@@ -284,15 +284,18 @@
 
     // Every intervening sibling must independently qualify as a continuation of
     // this exact header. Stop at the first local author, divider or unknown row.
+    const groupPath = [];
     for (let sibling = row.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
       const member = readRow(sibling, s, () => null);
       if (!member) break;
       if (member.header) {
         if (!matchesGroupHead(member, target.authorHeaderId)) break;
-        return {...target, header:member.header, authorRow:sibling, authorRowId:sibling.id,
+        return {...target, groupPath:Object.freeze(groupPath), authorWrapper:member.wrapper,
+          header:member.header, authorRow:sibling, authorRowId:sibling.id,
           author:member.author, name:member.name};
       }
       if (member.authorHeaderId !== target.authorHeaderId) break;
+      groupPath.push(sibling);
     }
     return exclude('Group continuity');
   }
@@ -540,7 +543,26 @@
         verified.push(chip);
       }
     }
-    return {verified, groups, readings, reasons, simplified, ambiguousSelectedIdentity};
+    const boundStrip = logicalStrip(host,readings,simplified);
+    if (!boundStrip && verified.some(chip => chip.countedLabel)) {
+      reasons.add(reactionReason.structure);
+      for (const chip of verified) chip.blockedReason = reactionReason.structure;
+      verified.length = 0;
+    }
+    return {verified, groups, readings, reasons, simplified, ambiguousSelectedIdentity, boundStrip};
+  }
+  // Rebinding requires the complete, uniquely message-bound strip. Older
+  // row-local controls remain eligible only under the original exact binding.
+  function logicalStrip(host, readings, simplified) {
+    const strip = single(all(host.row,stripIdSelector));
+    if (!strip || !strip.closest(accessorySelector) || !reactionRegion(strip,host) ||
+        !shown(strip) || strip.closest('[hidden],[aria-hidden="true"],[inert]')) return null;
+    const controls = [...readings.keys()];
+    if (controls.some(c => !strip.contains(c)) ||
+        all(strip,'button,[role="button"],[aria-pressed]').some(el =>
+          !el.matches(addReaction) && !controls.includes(el)) ||
+        !simplifiedStripComplete(strip,simplified,controls)) return null;
+    return strip;
   }
   const feedback = '[role="alert"],[role="status"]';
   const content = nested + ',[contenteditable="true"],[class*="markup_"],[class*="embed_"],[class*="forwardedMessage_"]';
@@ -617,7 +639,7 @@
     return visible(surface, selector).filter(el => !el.closest(content + ',' + rows) && el.closest(surfaces) === surface);
   }
   globalThis.DiscordWiperDOM = Object.freeze({rows, surfaces, all, single, shown, enabled, visible, label, reject,
-    scope, sameScope, rowInfo, reactions, inspectMore, clickability, uniqueId, menuEvidence, boundToRow, surfaceControls, feedback,
+    scope, sameScope, rowInfo, reactions, reactionReason, inspectMore, clickability, uniqueId, menuEvidence, boundToRow, surfaceControls, feedback,
     EvidenceError, account, currentAccount, accountPanels, profileControls, activeRoute, selectedLinks, writableComposers,
     accountSources, rowSelectors,
     headerSelector, headerRegions, dmHeaderEvidence, channelIconNames, reactionPlacement, controls,

@@ -2,7 +2,7 @@
 import json
 from time import monotonic
 
-from live import ACCOUNT, OWN, ROOT, scene_markup, wire_delete
+from live import ACCOUNT, NORMAL_CHIP, OWN, ROOT, scene_markup, wire_delete
 
 
 class Panel:
@@ -181,4 +181,31 @@ def panel_checks(browser):
             assert isolated(launch) == "opened"
             print("PASS  panel removal cancels pending dispatch · " + settings["kind"])
             passed += 1
+
+            if dm:
+                ui.click("Close review")
+                ctx.route("**/assets/emoji.svg",lambda r: r.fulfill(content_type="image/svg+xml",
+                          body='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"/>'))
+                page.evaluate("""async html=>{
+                    for (const old of document.querySelectorAll('.reaction_test')) old.remove();
+                    const wrapper=document.querySelector('ol > li:last-child > .message_fixture');
+                    const id=wrapper.parentElement.id.split('-').at(-1);
+                    wrapper.setAttribute('aria-describedby','message-reactions-'+id);
+                    wrapper.insertAdjacentHTML('beforeend','<div id="message-accessories-'+id+'">' +
+                        '<div class="reactions_fixture" role="group" id="message-reactions-'+id+'">'+html+'</div></div>');
+                    await wrapper.querySelector('.reactionInner_fixture img').decode();
+                }""",NORMAL_CHIP)
+                reaction_only = {**settings,"messages":False,"reactions":True}
+                assert isolated("launchDiscordWiper(" + json.dumps(reaction_only) + ",location.href)") == "opened"
+                ui.wait("Start includes 0 message(s) and 1 reaction(s)")
+                ui.click("I confirm this is a controlled test conversation and understand these actions are irreversible.")
+                ui.click("Type DELETE to confirm")
+                page.keyboard.type("DELETE")
+                page.locator('.reactionInner_fixture').evaluate("el=>el.replaceWith(el.cloneNode(true))")
+                ui.wait("1 reaction(s) held for recognition only. Start includes 0 message(s) and 0 reaction(s)")
+                assert ui.evaluate("""function(){return this.querySelectorAll('input[type=checkbox]').length===1 &&
+                    !this.querySelector('input[type=checkbox]').checked && this.querySelector('input[type=text]').value==='' &&
+                    [...this.querySelectorAll('button')].find(b=>b.textContent==='Start').disabled}""")
+                print("PASS  panel discloses the rebound hold and clears pending typed consent")
+                passed += 1
     return passed

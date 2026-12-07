@@ -4,7 +4,7 @@ The adapters target the English desktop Discord Web layout. The previous impleme
 
 | Surface | Evidence required in the open tab | Live status |
 | --- | --- | --- |
-| One-on-one DM | DM route, selected conversation link with one peer identity, profile toggle in the chat header, identifiable operator, writable composer, unique primary history and channel-qualified message IDs | Test 14 found simplified and interactive reaction presentations on loaded rows. Automatic deletion remains unverified |
+| One-on-one DM | DM route, selected conversation link with one peer identity, profile toggle in the chat header, identifiable operator, writable composer, unique primary history and channel-qualified message IDs | Test 15 observed automatic inspection of simplified rows and recognition of custom reactions. Automatic deletion remains unverified |
 | Ordinary server text | Guild and channel route, selected link for that exact guild and channel, positively labelled text-channel icon, operator, writable composer and unique primary history with matching channel-qualified rows | Owner observed Test 8 stop at a hidden More. End-to-end actions unverified |
 | Group DM, announcement, thread, forum or voice chat | No adapter | Unavailable |
 | Extra histories, unknown types and conflicting identity | Scan stops when it cannot bind a single supported scope | Unavailable |
@@ -218,6 +218,58 @@ The existing binding model supports read-only observations across viewport chang
 **Offline validation.** The full suite passed 1,016 checks with zero failures on Chromium 156.0.8078.79 and Playwright 1.62.0, including 372 live-adapter fixture checks and 25 diagnostics checks. The 108 intercepted production scenarios recorded zero automated clicks. Timed transitions, row recycling, media attachments and late history were synthetic. Recording on and off produced the same dynamic scan decisions. JavaScript syntax (16 files), Python syntax (7 files), manifest permissions and entry points, the 16-file allowlisted package and byte comparison, MIT license, privacy checks and Git whitespace checks passed. The separate headed installed-toolbar suite stopped before installation because system Chromium rejected its SUID sandbox helper. Signed-in interaction and live destructive testing were outside this run.
 
 **Next controlled live recognition test.** In a disposable English desktop DM with already-loaded mixed text and media, grouped messages, arbitrary custom static and animated emoji, and normal and Super Reactions from both participants, open one normal review with both operations selected. Let the scan finish without scrolling, hovering or clicking a reaction. Record the initial loaded count, simplified and visited rows, observed selected counts, final eligible counts, exclusion categories and whether review expired. A zero observation count is a valid result. Close the review without starting it. Share sanitized totals only. Platform authorization and release remain on hold.
+
+## Test 15 and logical reaction binding
+
+The owner supplied two separate observations from Discord Web.
+
+| Measure | Passive diagnostic snapshot | Combined review |
+| --- | --- | --- |
+| Host messages | 10 ordinary, including 6 own | 10 loaded, including 6 own and zero unusable rows |
+| Selected reactions | 7 standard and 3 custom, including a custom Super Reaction | 6 normal and zero Super Reactions observed during automatic scrolling |
+| Presentation evidence | 4 simplified reactions across 2 rows. Zero emoji identity or structure failures | 3 initially simplified rows, all 3 automatically inspected and all 3 exposing verified interactive controls |
+| Execution | Passive inspection | Zero standalone reactions admitted to Start |
+
+These observations establish live recognition of custom emoji and automatic viewport inspection. The passive counts and the combined review describe different observations. Automatic removal and the new rebinding path still require independent validation.
+
+### Review and invalidation contract
+
+A scan captures the account and conversation binding, primary history, selected navigation and writable composer, local date rules and initial host elements. A logical reaction carries the original row and message ID, author identity and name, group head and intervening rows, wrapper, original timestamp node and time, exact Unicode sequence or custom asset ID, and normal or Super variant. A counted interactive control must agree on the selection instruction, pressed state, ownership class, variant, count and artwork. Its strip must have the unique message-specific ID, be referenced by the reviewed wrapper and belong to the matching accessories. A simplified chip supplies no new ownership proof. Display names of emoji, styling, order and position supply no identity.
+
+| Observed change | Review or execution consequence |
+| --- | --- |
+| Verified interactive chip becomes a complete simplified strip on its original host | Retain the last verified identity, drop the current control and hold the reaction from Start. |
+| The interactive presentation returns or its group, control or strip is replaced | Recheck host, scope, group continuity, timestamp, ownership, variant, whole-strip structure and uniqueness. Record one matching control and its hit-test result. The execution hold stays in effect. |
+| Duplicate or malformed evidence, a different emoji or variant, an unselected match or a conflicting group | Invalidate the review. A new scan and consent are required. Legacy controls without a verified counted message strip retain exact-control protections. |
+| Changed host ID, replaced host or provenance, invalid date rules, account, navigation or writable access | Stop the scan or invalidate the review. A row with a similar appearance or matching ID cannot substitute for the original element. |
+| Obstruction or viewport clipping | Report the hit-test result. A current interactive control can still be unreachable. Dispatch always requires a fresh successful hit test. |
+| New history or a reaction on a message scheduled for deletion | Exclude it from the standalone reaction set. Recognition membership freezes when review opens. |
+| Control changes after confirmation or while an action is outstanding | The queue retains its exact bindings. A pre-dispatch failure stops the action. Uncertain dispatch stops the queue and holds the row for manual reconciliation. Shared removal still requires sustained unselected evidence on the original control. |
+
+The first pass can scroll the bound history to eight originally loaded hosts, with up to 500 ms per host and five seconds total. A second pass has the same limits and revisits original hosts with held targets. It reads the current strip again after scrolling. Timeout leaves unverified controls unavailable. Neither pass clicks a Discord control. Optional diagnostics report recognition, presentation changes, verified revisits, timeouts, cancellation and failures using local references and fixed labels.
+
+The panel discloses the logical count, the number of controls passing hit testing at the last check, the held count and the complete executable subset. A presentation change that alters a binding refreshes the revision and clears consent. Start checks the revision, exact keys, typed confirmation, acknowledgment and existing per-capability trial gate. The controller excludes known dynamic identities even after a rescan or panel reopen in the same document. All holds and reports are document-local.
+
+### Recovering a scan timeline
+
+A standalone snapshot can produce the existing diagnostic JSON with `executionDiagnostics: null`. Only a scan opened with **Record Diagnostics** enabled creates a timeline. Opening the popup again starts with recording unchecked. Reloading, closing or changing the tab document loses the in-memory recording. The Test 15 file cannot distinguish which of these circumstances applied or establish an execution sequence.
+
+After closing the panel, **Recover recorded scan** retrieves the most recent retained report from that document with recording off. The popup identifies whether a timeline exists. **Collect snapshot** preserves a retained timeline alongside the fresh inspection in the same JSON. A later recorded scan replaces the previous recording. Standalone inspection and recovery are unavailable during scanning, execution and pause.
+
+### Validation on synthetic conversations
+
+The full offline suite passed **1,038 checks with zero failures** on Chromium 156.0.8078.79 and Playwright 1.62.0. This includes 392 live-adapter fixture checks, seven panel checks and 26 diagnostics checks. Across 108 intercepted production-origin scenarios the fixture observed zero automated clicks. The two-row cycling fixture used a grouped media host, a standard Normal reaction, a custom Super Reaction and peer-only selections. Each held identity appeared once. A separate synthetic Start confirmed the exact admitted reaction while the held reaction stayed selected. Popup download tests recovered a recorded timeline after panel closure with recording switched off.
+
+All 16 JavaScript and seven Python files passed syntax checks. The MV3 manifest, its entry points, the permission allowlist, the privacy assertions and Git whitespace passed. The 16-file unpacked package matched the extension tree and the root MIT license byte for byte. The headed installed-toolbar test stopped before extension installation because system Chromium rejected its SUID sandbox helper. Native toolbar handoff and signed-in Discord behavior remain unverified on this revision.
+
+Real viewport timing, partially rendered strips and undecoded artwork can leave a target unverified or invalidate a review. A dry revisit may find the original interactive control still present. Only a presentation-change event followed by verification of a different control supplies evidence of actual replacement. A successful dry revisit supplies no evidence of removal.
+
+### Next controlled live test
+
+1. Use a disposable English desktop DM with already-loaded own and peer rows, grouped media, selected standard and custom emoji, normal and Super Reactions, and peer-only selections. Note the expected counts locally. Enable **Record Diagnostics**, select both operations and open review.
+2. Leave the viewport alone while the two bounded passes run. Compare loaded and absorbed rows, logical targets, hit-test results, held counts and the subset displayed for Start. Check that repeated appearances count once and that every automatically recognized or rebound reaction stays held.
+3. Close the panel without pressing Start. Reopen the toolbar in the same tab, choose **Recover recorded scan**, and export the existing diagnostic JSON locally. Compare local row references across recognition and revisit events. Record zero verified revisits, timeout or invalidation as observed outcomes. Check for zero dispatch events.
+4. Share only sanitized totals, failure categories and the build revision. Keep the export private. Destructive live validation, platform authorization and release remain on hold.
 
 ## Diagnostic evidence
 

@@ -221,7 +221,7 @@ def run():
             wait_for("!field('run-diagnostics').disabled")
             evaluate("field('run-diagnostics').click()")
             wait_for("!field('export-diagnostics').disabled")
-            assert evaluate("field('status').textContent.includes('Diagnostics complete')")
+            assert evaluate("field('status').textContent.includes('Passive snapshot only')")
             assert page.evaluate("window.clicks === 0 && window.diagnosticClicks === 0")
             assert page.evaluate("document.body.outerHTML") == before_debug
             downloads = Path(tmp) / "downloads"
@@ -349,8 +349,9 @@ def run():
                 assert page.evaluate("actions") == expected_actions
                 ui.click("Close review")
                 reopen()
-                evaluate("field('record-diagnostics').click()")
+                evaluate("field('recover-diagnostics').click()")
                 wait_for("!field('export-diagnostics').disabled")
+                assert evaluate("!field('record-diagnostics').checked && field('status').textContent.includes('Recorded scan timeline')")
                 report_file.unlink(missing_ok=True)
                 evaluate("field('export-diagnostics').click()")
                 deadline = monotonic() + 8
