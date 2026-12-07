@@ -51,11 +51,11 @@
         role:roles.has(el.getAttribute('role')) ? el.getAttribute('role') : null,
         classes:stems.filter(stem => [...el.classList].some(name => name.startsWith(stem + '_'))), panel:el === panel};
     }
-    function position(el) {
+    function position(el, sample) {
       if (!el) return null;
-      const r = el.getBoundingClientRect();
+      const r = sample?.rect || el.getBoundingClientRect();
       const x = r.left + r.width / 2, y = r.top + r.height / 2;
-      const hit = document.elementFromPoint(x,y);
+      const hit = sample ? sample.hit : document.elementFromPoint(x,y);
       const ancestry = [];
       for (let parent = el; parent && ancestry.length < 6; parent = parent.parentElement) ancestry.push(node(parent));
       const chain = [];
@@ -63,10 +63,17 @@
       let scroller = el.parentElement;
       while (scroller && scroller.scrollHeight <= scroller.clientHeight) scroller = scroller.parentElement;
       return {ancestry, rect:[r.left,r.top,r.width,r.height].map(Math.round),
-        viewport:[innerWidth,innerHeight], scroll:[Math.round(scrollX),Math.round(scrollY)],
+        point:[x,y].map(Math.round), viewport:[innerWidth,innerHeight], scroll:[Math.round(scrollX),Math.round(scrollY)],
         ancestorScroll:scroller ? [ref(scroller),Math.round(scroller.scrollTop),scroller.clientHeight,scroller.scrollHeight] : null,
         focus:node(document.activeElement), documentFocus:document.hasFocus(), hit:chain,
         containsHit:!!hit && el.contains(hit), panelHit:!!panel && hit === panel};
+    }
+    function scrollport(el) {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return {ref:ref(el),rect:[r.left,r.top,r.width,r.height].map(Math.round),
+        client:[el.clientLeft,el.clientTop,el.clientWidth,el.clientHeight],
+        scroll:[el.scrollLeft,el.scrollTop].map(Math.round)};
     }
     function event(type, collect) {
       // A missing observation must never turn into an execution failure.
@@ -203,6 +210,6 @@
       try { surfaceSnapshot(watch,'after dispatch',watch.observer.takeRecords()); }
       catch { report.omitted++; }
     }
-    return {event, ref, position, report, watchAction, afterDispatch, finishAction};
+    return {event, ref, position, scrollport, report, watchAction, afterDispatch, finishAction};
   };
 })();

@@ -290,13 +290,59 @@ Baseline `18f4496` passed all 1,038 offline checks. The updated suite passed **1
 
 The headed installed-toolbar regression stopped before installation when system Chromium rejected its SUID sandbox helper. The popup tests exercised real JSON downloads using a stub for Chrome tab and scripting transport. Native installed-toolbar focus, document handoff and download behavior still need verification. All Discord origins used by the suite served intercepted fixtures.
 
-### Next controlled live test (Test 17)
+### Test 17 procedure
 
 1. In the existing disposable English desktop DM, keep the already-loaded conversation, including peer-only selections and shared standard or custom reactions. Note expected counts locally. Enable **Record Diagnostics**, select the same operations, open review and verify the panel’s recording indicator.
 2. Leave the viewport alone through automatic inspection. Record the loaded, eligible, hit-tested and held counts and the executable subset. Leave Start untouched.
 3. Close the review and reopen the toolbar in the same Discord document. Leave recording unchecked and click **Export Diagnostic Report** directly. Check the toolbar feedback and open the local JSON. Look for a timeline with scan completion and panel closure. Compare row and chip references across recognition, replacement, revisit and preparation. Record timeouts or missing events as observed. Check for zero dispatch events.
 4. If available, repeat with recording enabled and close during scrolling. Export from the reopened toolbar and check for cancellation and closure. If either export yields a passive-only file, record the exact feedback, whether the recording indicator appeared, and whether the tab or extension reloaded.
 5. Share only the build revision, browser version, sanitized aggregate counts and status categories. Keep screenshots and JSON private. Platform authorization, release and destructive live validation remain on hold.
+
+## Test 17 recorded scan and reaction preparation
+
+The owner successfully exported a recorded combined scan from the reopened toolbar in the same document. Recording, retention after closing the review, and direct export worked in the tested browser. The earlier passive-only exports followed a different workflow.
+
+| Recorded observation | Result |
+| --- | --- |
+| Loaded message rows | 10 |
+| Own messages and standalone reactions | 6 of each |
+| Initially interactive selected reactions | 2 standard and 1 custom, all normal |
+| Initially simplified rows | 2, both revisited |
+| Additional selected reactions found during inspection | 3 standard normal, all reverified |
+| Preparation of those 3 controls | All reported `hit: obstructed` and `ready: false` |
+| Eligible, admitted and held | 12 eligible, 9 admitted (6 messages and 3 reactions), 3 reactions held |
+| Scan exclusions, incomplete reaction rows at completion, omitted events | 0 of each |
+| Completion and execution | Scan completed at 673 ms. Owner closed review before Start. |
+
+### What caused the obstruction?
+
+The old check sampled the center of the control. A miss returned the same result for an off-screen point, scrollport clipping, the review panel and unrelated covering elements. The Test 17 recording therefore leaves the cause of each of its three misses open.
+
+An offline Chromium fixture on base `6574fee` put a verified control under the real review panel. The center hit the panel host, the revisit reported `obstructed`, and preparation returned false. The old preparation path positioned the strip and stopped on the first failed pin. The separate execution path already had a mechanism to move the panel.
+
+During preparation, each held reaction now gets its own visit on its original host. The scan can position a simplified strip to inspect it. Once the exact selected control is verified, the trial pin tracks that node across adjustments. A panel hit invokes the existing corner repositioning. A geometrically clipped or off-screen control can prompt one adjustment within the bound message history. A miss on another element allows time for the rendered UI to settle. The scan leaves unrelated overlays in place.
+
+A visit samples at 100 ms intervals with a 500 ms limit per target, up to eight original hosts and five seconds per pass. It checks the host, conversation and account, selected state, emoji and variant, unique strip binding, and current hit again before reporting readiness. A replacement ends the trial on the original pin. Preparation closes every trial without dispatch. A later revisit or the review panel’s current hit count can reflect a different presentation. Reactions first discovered during scrolling and reactions rebound to a new control stay held, including after successful preparation.
+
+### Reading the preparation timeline
+
+Match the report-local row, chip and variant across `revisit verified`, any positioning events and `reaction preparation checked`. The `hit` field distinguishes `extension-panel`, `outside-viewport` (center outside), `viewport-clipped` (center inside), `scrollport-clipped`, `other-element`, `no-hit`, `disabled`, `hidden`, `presentation-replaced`, and `available`. A simplified presentation can time out before a control exists. The final `reason` distinguishes verification, timeout, replacement and failed revalidation.
+
+Use the target ancestry, hit ancestry, sampled point, rectangles, clipped ancestor, history scroll offsets, focus and relative timestamps to compare the same target before and after an adjustment. A hit on an element outside the control can also reflect hit-test styling. Attribution to the extension requires the hit to be its own panel host. If a scrollport cannot expose the control or no panel corner clears its center, a failed preparation and continued hold are the expected results.
+
+### Offline validation for Test 18
+
+The complete suite passed **1,082 checks with zero failures**, including 428 live-adapter fixture checks, nine panel checks and 32 diagnostics checks. The panel fixture passed with recording on and off. The two-host fixture reverified standard normal and custom Super controls at different scroll positions. A replacement during a scroll failed on the original pin. Held targets received zero destructive dispatches, and the 108 intercepted production-origin scenarios recorded zero automated clicks.
+
+The suite ran on Debian 13.7 with headless Chromium 156.0.8078.79, Playwright 1.62.0, Python 3.12.14 and Node 24.22.3. All 16 JavaScript files and seven Python files passed syntax checks. The MV3 manifest and permissions, diagnostic privacy checks, byte comparisons for all 16 packaged files and the MIT license, and Git whitespace checks passed. The headed installed-toolbar attempt stopped before installation because Chromium rejected its SUID sandbox helper. Native toolbar behavior for this revision and preparation on signed-in Discord remain unverified.
+
+### Controlled live Test 18
+
+1. Use the same controlled desktop Discord Web conversation and loaded rows where available. Note the revision, Chrome version, expected counts and any differences in the loaded set. Enable **Record Diagnostics**, choose the combined scan and open review.
+2. Leave the page and pointer alone during preparation. Check that **Close review** stays accessible, note the final counts and leave **Start** untouched. Close review, reopen the toolbar in the same document and choose **Export Diagnostic Report**.
+3. For each automatically discovered reaction, compare the original row and chip references across positioning and final verification. For a panel hit, look for the panel-host ancestry, the reposition check and a later hit on the same control. Count other covers, clipping, off-screen points, unavailability, replacements, timeouts, successful preparations and omitted events separately. A run with no panel hit supplies no live evidence about panel relocation.
+4. Verify every dynamic or rebound reaction stayed held and the timeline contains zero dispatches. If the loaded set permits, repeat with recording off and compare the counts and panel behavior. A separate recorded run can check **Close review** during preparation and export the cancellation event.
+5. Share only the build and browser versions, aggregate counts and fixed result categories. Keep raw reports, screenshots and conversation details private. Live preparation on this revision, platform authorization and release remain open.
 
 ## Diagnostic evidence
 

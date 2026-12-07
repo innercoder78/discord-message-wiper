@@ -589,6 +589,43 @@
     const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     return hit && el.contains(hit) ? 'available' : 'obstructed';
   }
+  // Reaction preparation and claim use the same point and clipping checks.
+  // A positioned descendant can escape overflow between it and its containing block.
+  function reactionHit(el, panel) {
+    const rect = el.getBoundingClientRect();
+    const x = rect.left + rect.width/2, y = rect.top + rect.height/2;
+    const hit = document.elementFromPoint(x,y);
+    let clip = null, state;
+    if (!el.isConnected) state = 'presentation-replaced';
+    else if (!shown(el) || el.closest('[aria-hidden="true"],[hidden]') || !rect.width || !rect.height) state = 'hidden';
+    else if (!enabled(el)) state = 'disabled';
+    else if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) state = 'outside-viewport';
+    else if (rect.left < 0 || rect.top < 0 || rect.right > innerWidth || rect.bottom > innerHeight) state = 'viewport-clipped';
+    else {
+      for (let node = el; node && node !== document.documentElement;) {
+        const position = getComputedStyle(node).position;
+        node = ['absolute','fixed'].includes(position) ? node.offsetParent : node.parentElement;
+        if (!node || node === document.documentElement) break;
+        const style = getComputedStyle(node);
+        if (style.overflowX === 'visible' && style.overflowY === 'visible') continue;
+        const r = node.getBoundingClientRect();
+        const sx = node.offsetWidth ? r.width/node.offsetWidth : 1;
+        const sy = node.offsetHeight ? r.height/node.offsetHeight : 1;
+        const left = r.left + node.clientLeft*sx, top = r.top + node.clientTop*sy;
+        // client dimensions are integer CSS pixels. Allow for their rounding at the far edge.
+        if ((style.overflowX !== 'visible' && (rect.left < left || rect.right > left + (node.clientWidth+0.5)*sx)) ||
+            (style.overflowY !== 'visible' && (rect.top < top || rect.bottom > top + (node.clientHeight+0.5)*sy))) {
+          clip = node;
+          break;
+        }
+      }
+      if (clip) state = 'scrollport-clipped';
+      else if (hit && el.contains(hit)) state = 'available';
+      else if (panel && hit === panel) state = 'extension-panel';
+      else state = hit ? 'other-element' : 'no-hit';
+    }
+    return {state,hit,clip,rect,x,y};
+  }
   // Once pinned, only this exact chip, its row and its owning wrappers can supply evidence.
   function exactChip(t,reactions) {
     const chip = single(reactions.verified.filter(c => c.emoji === t.emoji && c.variant === t.variant));
@@ -607,7 +644,7 @@
   const outstandingReactionRows = new WeakSet();
   // This object never dispatches. Claim once, immediately before a gesture.
   // A scan closes its trial pin without claiming it.
-  function prepareReaction(target,binding,bound,{requireCompleteStrip = true,evidence = {}} = {}) {
+  function prepareReaction(target,binding,bound,{requireCompleteStrip = true,inspectionOnly = false,evidence = {}} = {}) {
     if (!binding || (requireCompleteStrip && !target.messageStrip) || binding.emoji !== target.emoji ||
         binding.variant !== target.variant || binding.countedLabel !== target.countedLabel) return null;
     const pinned = Object.freeze({...target,...binding});
@@ -643,20 +680,26 @@
       if (requireCompleteStrip && (reading.reasons.size || reading.boundStrip !== pinned.strip)) return null;
       return exactChip(pinned,reading);
     }
-    function ready() {
+    function verified() {
       if (state !== 'prepared') return false;
       try {
         if (!consumedReactions.has(target) && !outstandingReactionRows.has(target.row) &&
-            read()?.pressed === 'true' && clickability(pinned.control) === 'available') return true;
+            read()?.pressed === 'true') return true;
       } catch (error) { if (!(error instanceof EvidenceError)) throw error; }
       close();
       return false;
     }
-    if (!ready()) return null;
+    function ready() {
+      if (!verified()) return false;
+      if (reactionHit(pinned.control).state === 'available') return true;
+      close();
+      return false;
+    }
+    if (!(inspectionOnly ? verified() : ready())) return null;
     observer.observe(document.documentElement,{subtree:true,childList:true,attributes:true,characterData:true});
-    return Object.freeze({control:pinned.control, ready, close,
+    return Object.freeze({control:pinned.control, verified, ready, close,
       claim() {
-        if (!ready()) return false;
+        if (inspectionOnly || !ready()) return false;
         if (!document.hasFocus()) { close(); return false; }
         consumedReactions.add(target);
         outstandingReactionRows.add(target.row);
@@ -755,7 +798,7 @@
     return visible(surface, selector).filter(el => !el.closest(content + ',' + rows) && el.closest(surfaces) === surface);
   }
   globalThis.DiscordWiperDOM = Object.freeze({rows, surfaces, all, single, shown, enabled, visible, label, reject,
-    scope, sameScope, rowInfo, reviewedHost, reactions, exactChip, prepareReaction, reactionReason, inspectMore, clickability, uniqueId, menuEvidence, boundToRow, surfaceControls, feedback,
+    scope, sameScope, rowInfo, reviewedHost, reactions, exactChip, prepareReaction, reactionReason, inspectMore, clickability, reactionHit, uniqueId, menuEvidence, boundToRow, surfaceControls, feedback,
     EvidenceError, account, currentAccount, accountPanels, profileControls, activeRoute, selectedLinks, writableComposers,
     accountSources, rowSelectors,
     headerSelector, headerRegions, dmHeaderEvidence, channelIconNames, reactionPlacement, controls,
