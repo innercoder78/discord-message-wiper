@@ -640,6 +640,35 @@
     return since ?? performance.now();
   }
 
+  // Classify rendered evidence writes without retaining page text or attribute values.
+  // Before pinning, style-only changes can settle through fresh geometry and hit samples.
+  function reactionMutation(target,binding,bound,records) {
+    const context = [bound.self,bound.composer,bound.nav];
+    const host = [target.header,target.stamp];
+    const anchors = [bound.main,bound.list,bound.panel,...context,target.row,target.authorRow,
+      ...host,target.wrapper,target.authorWrapper,...(target.groupPath || []),
+      binding.control,binding.group,binding.strip,binding.accessories].filter(Boolean);
+    if (records.some(r => [...r.removedNodes].some(node => anchors.some(a => node.contains(a))) ||
+        (r.type === 'attributes' && r.attributeName === 'id' && anchors.includes(r.target)))) return 'anchor changed';
+    let presentation = null;
+    const strip = binding.strip || binding.group;
+    for (const r of records) {
+      if (context.some(el => el.contains(r.target))) return 'account or access evidence';
+      if (host.some(el => el.contains(r.target))) return 'author or date evidence';
+      if (strip.contains(r.target)) {
+        if (r.attributeName === 'style') {
+          presentation = 'presentation style';
+          continue;
+        }
+        if (['aria-pressed','aria-selected','aria-checked'].includes(r.attributeName)) return 'reaction selection evidence';
+        if (['alt','src','srcset','data-id','data-name','aria-label'].includes(r.attributeName)) return 'reaction identity evidence';
+        return 'reaction strip mutation';
+      }
+      if (r.type === 'attributes' && anchors.includes(r.target)) return 'anchor attribute';
+    }
+    return presentation;
+  }
+
   const consumedReactions = new WeakSet();
   const outstandingReactionRows = new WeakSet();
   // This object never dispatches. Claim once, immediately before a gesture.
@@ -649,9 +678,7 @@
         binding.variant !== target.variant || binding.countedLabel !== target.countedLabel) return null;
     const pinned = Object.freeze({...target,...binding});
     let state = 'prepared', since = null, deadline, remaining;
-    const anchors = [bound.main,bound.list,bound.panel,bound.self,bound.composer,bound.nav,
-      target.row,target.authorRow,target.stamp,target.header,target.wrapper,target.authorWrapper,
-      ...(target.groupPath || []),binding.control,binding.group,binding.strip,binding.accessories].filter(Boolean);
+    let invalidation = null;
     const observer = new MutationObserver(changes);
     function close() {
       if (state === 'outstanding' || state === 'paused') outstandingReactionRows.delete(target.row);
@@ -659,15 +686,15 @@
       observer.disconnect();
     }
     function changes(records) {
-      if (records.some(r => [...r.removedNodes].some(node => anchors.some(a => node.contains(a))) ||
-          (r.type === 'attributes' && r.attributeName === 'id' && anchors.includes(r.target)))) close();
+      const reason = records.length && reactionMutation(target,binding,bound,records);
+      if (reason && (reason === 'anchor changed' || state === 'prepared')) {
+        invalidation ||= reason;
+        close();
+      }
       if (records.some(r => target.row.contains(r.target) || r.target.contains(target.row))) {
         if (since !== null) evidence.stabilityRestarts = (evidence.stabilityRestarts || 0) + 1;
         since = null;
       }
-      if (state === 'prepared' && records.some(r =>
-          [binding.strip || binding.group,target.header,target.stamp,bound.self,bound.composer,bound.nav]
-            .some(el => el.contains(r.target)) || (r.type === 'attributes' && anchors.includes(r.target)))) close();
     }
     function read(outcome = false) {
       changes(observer.takeRecords());
@@ -698,6 +725,7 @@
     if (!(inspectionOnly ? verified() : ready())) return null;
     observer.observe(document.documentElement,{subtree:true,childList:true,attributes:true,characterData:true});
     return Object.freeze({control:pinned.control, verified, ready, close,
+      get invalidation() { return invalidation; },
       claim() {
         if (inspectionOnly || !ready()) return false;
         if (!document.hasFocus()) { close(); return false; }
@@ -798,7 +826,7 @@
     return visible(surface, selector).filter(el => !el.closest(content + ',' + rows) && el.closest(surfaces) === surface);
   }
   globalThis.DiscordWiperDOM = Object.freeze({rows, surfaces, all, single, shown, enabled, visible, label, reject,
-    scope, sameScope, rowInfo, reviewedHost, reactions, exactChip, prepareReaction, reactionReason, inspectMore, clickability, reactionHit, uniqueId, menuEvidence, boundToRow, surfaceControls, feedback,
+    scope, sameScope, rowInfo, reviewedHost, reactions, exactChip, prepareReaction, reactionMutation, reactionReason, inspectMore, clickability, reactionHit, uniqueId, menuEvidence, boundToRow, surfaceControls, feedback,
     EvidenceError, account, currentAccount, accountPanels, profileControls, activeRoute, selectedLinks, writableComposers,
     accountSources, rowSelectors,
     headerSelector, headerRegions, dmHeaderEvidence, channelIconNames, reactionPlacement, controls,
