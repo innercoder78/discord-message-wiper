@@ -344,6 +344,44 @@ The suite ran on Debian 13.7 with headless Chromium 156.0.8078.79, Playwright 1.
 4. Verify every dynamic or rebound reaction stayed held and the timeline contains zero dispatches. If the loaded set permits, repeat with recording off and compare the counts and panel behavior. A separate recorded run can check **Close review** during preparation and export the cancellation event.
 5. Share only the build and browser versions, aggregate counts and fixed result categories. Keep raw reports, screenshots and conversation details private. Live preparation on this revision, platform authorization and release remain open.
 
+## Test 18 viewport observations
+
+The owner ran merged PR #44 in the same controlled one-on-one Discord Web conversation. The scan completed at 951 ms with 34 diagnostic events and zero omissions. The owner reported 10 loaded messages, six verified own messages and six standalone reactions. Both initially simplified rows were inspected. They yielded three additional standard normal reactions. In total, 12 logical targets were eligible, nine were admitted and three remained held. The scan recorded zero exclusions and zero incomplete reaction rows at completion.
+
+| Dynamic reaction | First hit | Later observation | Inspection outcome |
+| --- | --- | --- | --- |
+| A | 406 ms, available, descendant hit | 528 ms, other element. Bound history offset moved from 1,358 to 207 px while the reported reaction rectangle stayed the same. | Verification invalidated |
+| B, same host as A | 551 ms, other element | 781 ms, available on the original control | Prepared and held |
+| C, another host | 796 ms, available | 921 ms, available on the original control | Prepared and held |
+
+The report recorded no preparation positioning requests and no panel obstruction during these trials. It does not establish what moved the scrollport, what caused the miss or what invalidated the pin. The final review sampled three passing controls separately. Their correspondence to individual preparation outcomes is unknown. The two successful live inspections produced zero destructive dispatches. Live reaction removal remains unverified.
+
+### Stabilization before pinning
+
+Recognition can request an instant scroll within the bound history. The call can return before subsequent browser layout, anchoring or reaction rendering has finished. PR #44 established the inspection pin at the first complete interactive reading, so a later strip mutation could close it even if the same control subsequently became available.
+
+Preparation now samples the original host, scrollport and candidate across browser turns at a nominal 50 ms cadence. Four fresh available hits spanning at least 150 ms must agree on viewport, history offset and dimensions, and host and control rectangles within half a CSS pixel of the first sample. This window spans the 122 ms between Test 18's first two readings. It cannot predict later scrolls. A failed hit, sufficient movement or a strip style write restarts the window. Each sample rechecks scope, account, access, date, author, original host and complete, unique, selected reaction evidence. A panel hit or clipped target can still prompt the existing bounded positioning adjustment.
+
+A complete interactive candidate that disappears or changes control ends its visit. Stable candidates acquire an inspection-only pin, followed by a fresh geometry, exact-control and hit check on a later turn. A mutation that invalidates a pin ends the trial. Simplified strips may render during their visit, and other reviewed targets on the same row get independent checks. Each pass retains its eight-host limit and five-second deadline, with at most 500 ms per visit. Preparation cannot claim a control or admit a held identity to execution.
+
+### Offline reproduction
+
+The fixture rendered two selected standard normal controls on one originally simplified host and a third on another. After recognition positioned the real scrollport, fixture timers changed its offset from 1,358 to 207 px, temporarily covered two controls and wrote a style on the first strip. Fixed-position controls kept their rectangles constant. The style write supplies a reproducible mutation in this fixture. Its presence in the live run is unknown.
+
+Replaying the fixture on `8034165` reproduced the individual Test 18 outcomes. A was available, then hit an unrelated element and its pin failed verification. B first hit an unrelated element and later prepared on the same control. C stayed available and prepared. The revised adapter waited through A's observed offset change and miss, then prepared all three on the original hosts. All three stayed held. A separate fixture kept every hit available while the scroll offset kept moving. It timed out without creating a pin.
+
+The complete offline suite passed **1,091 checks with zero failures**, including 437 live-adapter fixture checks. The suite covered recording on and off, panel repositioning, ownership and access reversals, control replacement, cancellation before and after pin creation, and the existing execution safeguards. The 108 intercepted production-origin scenarios recorded zero automated clicks.
+
+Validation used Debian 13.7, headless Chromium 156.0.8078.79, Playwright 1.62.0, Python 3.12.14 and Node 24.22.3. All 16 JavaScript and seven Python files passed syntax checks. The MV3 manifest declared only `activeTab` and `scripting`, with empty host permissions. Diagnostic privacy checks, byte comparisons for all 16 packaged files and the MIT license, and Git whitespace checks passed. The native installed-toolbar attempt stopped before installation when Chromium rejected its SUID sandbox helper. Native toolbar behavior on this build and signed-in Test 19 remain unverified.
+
+### Controlled live Test 19
+
+1. In the controlled one-on-one DM, record the build and browser versions and the expected loaded counts. Enable **Record Diagnostics**, run the combined scan and let the extension position the history. Leave the mouse and scroll position alone.
+2. Check the final eligible, admitted and held counts. Leave **Start** untouched. Close review, reopen the toolbar in the same document and export the report for private inspection.
+3. Follow the recognition positioning requests, subsequent observed scroll offsets and transition to preparation. For each row and chip reference, compare the stabilization samples, hit results, pin creation and final readiness. Count successful pins, transient misses, invalidations, timeouts, remaining holds and omitted events. A geometry sample can miss changes between turns.
+4. Verify that every dynamic or rebound reaction stayed held and destructive dispatches were zero. Count the final review hits separately. If practical, repeat with recording off to compare aggregate holds, and close a separate recorded scan during preparation to verify cancellation.
+5. Share only versions, aggregate counts and fixed outcome categories. Keep raw reports, screenshots and conversation details private. Platform authorization and release remain on hold.
+
 ## Diagnostic evidence
 
 **Record Diagnostics** captures a read-only snapshot before the scan and retains its execution timeline in the same report. A failed scope check can coexist with individually verified row evidence. The popup can export the report after the panel closes or collect a standalone snapshot. [Recording and export](../README.md#record-diagnostics)

@@ -867,6 +867,75 @@ def live_checks(browser):
     check("complete recognition set cannot inject held reactions into execution",
           page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
 
+    # Model the Test 18 observations without assigning a cause to the live scroll.
+    # Fixed controls let the fixture move the real history while their rects stay put.
+    for recording in (False,True):
+        dynamic_scene(2)
+        page.evaluate("""async ([a,b,c,sibling]) => {
+            const list=document.querySelector('ol');
+            for (const row of list.children) row.style.minHeight='1000px';
+            const rows=[...list.children].slice(-2);
+            const strips=rows.map(row=>row.querySelector('[role=group]'));
+            const scroll=list.scrollTo;
+            const displays=[a+b+sibling,c+sibling].map(html=>{
+                const box=document.createElement('div');
+                box.innerHTML=html;
+                return [...box.children];
+            });
+            await Promise.all(displays.flat().flatMap(box=>[...box.querySelectorAll('img')].map(img=>img.decode())));
+            list.scrollTo=options=>{
+                scroll(options);
+                const i=moves-1;
+                strips[i].querySelector('.reaction_fixture').replaceWith(...displays[i]);
+                const chips=strips[i].querySelectorAll('[aria-pressed=true]');
+                chips.forEach((chip,j)=>{
+                    chip.style.cssText='position:fixed;left:340px;width:50px;top:'+(80+i*120+j*50)+'px';
+                });
+                if (i===1) {
+                    list.scrollTop=1358;
+                    setTimeout(()=>{
+                        list.scrollTop=207;
+                        // A benign strip style write is one synthetic way to invalidate
+                        // the old early pin. The live report did not identify its cause.
+                        strips[0].style.color='inherit';
+                        const blocker=document.createElement('div');
+                        blocker.style.cssText='position:fixed;left:340px;top:80px;width:50px;height:45px;z-index:12';
+                        document.body.append(blocker);
+                        const second=blocker.cloneNode();
+                        second.style.top='130px';
+                        document.body.append(second);
+                        setTimeout(()=>blocker.remove(),70);
+                        setTimeout(()=>second.remove(),370);
+                    },185);
+                }
+            };
+        }""", [NORMAL_CHIP,thumb,NORMAL_CHIP,unselected(custom_super)])
+        scan(recordDiagnostics=recording)
+        page.clock.run_for(2000)
+        review = page.evaluate("sent.at(-1)")
+        check("three dynamic controls across two original hosts remain held after delayed recognition scroll · " + str(recording),
+              review["state"]=="review" and len([t for t in review["targets"] if t["held"]])==3 and
+              review["dynamic"]["rows"]==2 and review["incompleteReactionRows"]==0 and
+              page.evaluate("moves===2 && document.querySelector('ol').scrollTop===207 && !gestures.length"))
+        if recording:
+            events = page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics.events")
+            def events_of(kind):
+                return [e for e in events if e["type"]==kind]
+            pins = events_of("inspection pin created")
+            finals = events_of("reaction preparation checked")
+            initial = events_of("revisit verified")[0]
+            miss = next(e for e in events_of("stabilization observed") if e["hit"]=="other-element")
+            shift = next(e for e in events_of("history scroll changed") if e["previous"][1]==1358 and e["historyScroll"]["scroll"][1]==207)
+            check("offset and transient hit change precede the first pin despite identical target rectangles",
+                  len(events_of("recognition positioning requested"))==2 and events_of("recognition viewport observed") and
+                  initial["hit"]=="available" and initial["rect"]==miss["rect"]==pins[0]["rect"] and
+                  initial["chip"]==miss["chip"]==pins[0]["chip"] and
+                  [e["hit"] for e in events_of("revisit verified")]==["available","other-element","available"] and
+                  events_of("recognition to preparation")[0]["ms"]<=initial["ms"]<shift["ms"]<=miss["ms"]<pins[0]["ms"] and
+                  len(finals)==len(pins)==3 and len({p["row"] for p in pins})==2 and
+                  all(e["ready"] and e["executionHeld"] and e["pinned"] and e["chip"]==pin["chip"] and
+                      e["ms"]>pin["ms"] for e,pin in zip(finals,pins)) and not events_of("dispatch"))
+
     # A freshly rebound control is held across the panel close. On the next scan
     # no strip scroll is necessary to materialize it. Exercise the exact geometry
     # of this button and the observation after positioning, using real browser hits.
@@ -956,6 +1025,49 @@ def live_checks(browser):
               (label!="presentation replaced" or any(e["reason"]==label for e in ends)) and
               (label!="cancelled" or any(e["type"]=="scan cancelled" for e in events)) and
               page.evaluate("!gestures.length"))
+
+    # Keep the hit and control rect constant. Scroll geometry alone must
+    # restart the observation window, even when every hit looks actionable.
+    held_scene()
+    chip.evaluate("""el=>{
+        el.style.cssText='position:fixed;left:340px;top:80px;width:50px';
+        const list=el.closest('ol');
+        list.style.cssText='height:90px;overflow:auto';
+        for (const row of list.children) row.style.minHeight='150px';
+        for (let i=1;i<=9;i++) setTimeout(()=>{list.scrollTop=i*8;},i*50-20);
+    }""")
+    scan_day(continuation,messages=False,recordDiagnostics=True)
+    page.clock.run_for(900)
+    events = page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics.events")
+    samples = [e for e in events if e["type"]=="stabilization observed"]
+    check("continuous offset changes time out before pinning despite repeated available hits",
+          len(samples)>=4 and all(e["hit"]=="available" and e["rect"]==samples[0]["rect"] for e in samples) and
+          any(e["geometryChanged"] for e in samples) and
+          not any(e["type"]=="inspection pin created" for e in events) and
+          any(e["type"]=="reaction preparation checked" and e["reason"]=="timeout" for e in events) and
+          page.evaluate("sent.at(-1).targets[0].held && !gestures.length"))
+
+    for delay,mutation,reason in (
+        (75, "el.ariaPressed='false';el.ariaPressed='true'", "reaction selection evidence"),
+        (75, "const c=document.querySelector('[contenteditable]');c.contentEditable='false';c.contentEditable='true'",
+         "account or access evidence"),
+        (175, "el.style.opacity='0.99'", "presentation style"),
+        (175, "el.replaceWith(el.cloneNode(true))", "control changed"),
+        (175, "disconnect()", "cancelled"),
+    ):
+        held_scene()
+        page.clock.pause_at(page.evaluate("new Date(Date.now()+1000).toISOString()"))
+        scan_day(continuation,messages=False,recordDiagnostics=True)
+        page.clock.run_for(delay)
+        chip.evaluate("el=>{" + mutation + "}")
+        page.clock.run_for(900)
+        page.clock.resume()
+        events = page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics.events")
+        check(f"terminal {reason} during {'stabilization' if delay<150 else 'pin verification'}",
+              len([e for e in events if e["type"]=="inspection pin created"])==int(delay>150) and
+              (any(e["type"]=="scan cancelled" for e in events) if reason=="cancelled" else
+               any(e.get("invalidation")==reason for e in events)) and
+              not any(e.get("ready") or e["type"]=="dispatch" for e in events) and page.evaluate("!gestures.length"))
 
     # Exercise the shipped one-use pin in isolation. The fixture models an
     # outcome by editing the exact selected control. It never calls click().
