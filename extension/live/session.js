@@ -25,6 +25,19 @@
     // enter the retained report. Never keep elements, target keys or exceptions.
     let evidence, trace, report, revealAfter, traceFinished;
     function log(type, collect) { if (!traceFinished) trace?.event(type,collect); }
+    let lastFocus, focusChanges;
+    // Only the fresh document reading gates preparation. The history below
+    // describes observation order, not what triggered a mutation.
+    function sampleFocus() {
+      const focused = document.hasFocus();
+      if (focused !== lastFocus) {
+        lastFocus = focused;
+        focusChanges++;
+        log('document focus changed', () => ({documentFocus:focused,focusChanges,stage:observation?.stage,
+          pinned:!!observation?.trial?.pin}));
+      }
+      return focused;
+    }
     function clearPanel(el) {
       if (!uncover || !el) return false;
       const r = el.getBoundingClientRect();
@@ -89,10 +102,10 @@
       traceFinished = true;
       update(note);
     }
-    function expire(note) {
+    function expire(note, reason = 'verification invalidated') {
       const trial = observation?.trial;
       if (trial) preparationEvent('reaction preparation checked',trial.target,trial.binding?.control,
-        {ready:false,reason:'verification invalidated',invalidation:trial.invalidation || 'review evidence changed',
+        {ready:false,reason,invalidation:trial.invalidation || note,
           pinned:!!trial.pin});
       log('review invalidated', () => ({state,reason:note}));
       retainFailure(note);
@@ -105,7 +118,8 @@
       if (signal.signal.aborted) return;
       clearTimeout(timer);
       const previousState = state;
-      if (observation) log('scan cancelled', () => ({stage:observation.stage,held:plan.filter(held).length,
+      if (observation) log('scan cancelled', () => ({stage:observation.stage,waitingForFocus:!!observation.focusDeadline,
+        held:plan.filter(held).length,
         row:trace.ref(observation.trial?.target.row),chip:trace.ref(observation.trial?.binding?.control),
         pinned:!!observation.trial?.pin}));
       finishObservation();
@@ -127,12 +141,18 @@
     function mutations(records) {
       if (!bound) return;
       const trial = observation?.trial;
-      if (trial?.binding && !trial.invalidation) {
-        const reason = d.reactionMutation(trial.target,trial.binding,bound,records);
-        if (!trial.pin && reason === 'presentation style') {
-          trial.baseline = null;
-        } else {
-          trial.invalidation = reason;
+      if (observation) sampleFocus();
+      if (trial && !trial.invalidation) {
+        const change = d.reactionMutation(trial.target,trial.binding,bound,records);
+        if (change) {
+          const {reason,record} = change;
+          if (!trial.pin && reason === 'presentation style') trial.baseline = null;
+          else trial.invalidation = reason;
+          log('inspection mutation', () => ({
+            ...trace.inspectionMutation(record,bound),reason,row:trace.ref(trial.target.row),
+            chip:trace.ref(trial.binding?.control),pinned:!!trial.pin,waitingForFocus:!!observation.focusDeadline,
+            documentFocus:lastFocus,focusChanges
+          }));
         }
       }
       const anchors = [bound.list,bound.main,bound.nav,bound.panel,bound.self,bound.composer];
@@ -172,7 +192,7 @@
         ['paused','running'].includes(state) ? queue.slice(index + (phase === 'outcome' && !checkingReaction ? 1 : 0)) : [];
       const removed = records.flatMap(r => [...r.removedNodes]);
       if ((observation || watched.some(t => t.kind === 'reaction')) && rewrites.some(r =>
-          ['href','src','contenteditable','aria-current','aria-readonly','aria-disabled'].includes(r.attributeName) &&
+          ['href','src','contenteditable','aria-current','aria-selected','aria-readonly','aria-disabled'].includes(r.attributeName) &&
           [bound.composer,bound.nav,bound.self,bound.panel].some(el => el.contains(r.target)))) {
         expire('Conversation, account or access evidence changed during verification. Scan again.');
         return;
@@ -215,8 +235,11 @@
     function navigation() { if (bound) expire('Conversation or tab changed. Scan again.'); }
     window.navigation?.addEventListener('navigate', navigation, {signal:signal.signal});
     window.addEventListener('popstate', navigation, {signal:signal.signal});
+    const focusLost = 'The Discord tab lost focus. Review the conversation again.';
+    window.addEventListener('focus', () => { if (observation) sampleFocus(); }, {signal:signal.signal});
     window.addEventListener('blur', () => {
-      if (isBusy()) expire('The Discord tab lost focus. Review the conversation again.');
+      if (observation) sampleFocus();
+      if (isBusy()) expire(focusLost,'focus lost');
     }, {signal:signal.signal});
     window.addEventListener('pagehide', close, {signal:signal.signal});
     document.addEventListener('visibilitychange', navigation, {signal:signal.signal});
@@ -289,8 +312,30 @@
             return finish();
           }
           const host = hosts[index];
-          if (first) rowDeadline = Math.min(until,performance.now() + 500);
-          const expired = performance.now() >= rowDeadline;
+          // The popup closes only after launch returns. Give the first held
+          // target one bounded handoff inside the pass, before its 500 ms visit.
+          // Keep the original binding under observation throughout the wait.
+          const now = performance.now();
+          if (pass.stage === 'rebinding') {
+            const focused = sampleFocus();
+            if (first && index === 0 && !focused) {
+              pass.focusDeadline = Math.min(until,now + 1000);
+              update('Waiting for Discord to regain focus. Close review to cancel.');
+            }
+            if (pass.focusDeadline && now >= pass.focusDeadline) {
+              log('focus readiness timeout', () => ({held:hosts.length,documentFocus:focused}));
+              return expire('Discord did not regain focus in time. Reactions remain held. Scan again.','focus timeout');
+            }
+            if (!focused && !pass.focusDeadline) return expire(focusLost,'focus lost');
+            if (focused && pass.focusDeadline) {
+              pass.focusDeadline = null;
+              rowDeadline = Math.min(until,now + 500);
+              log('focus readiness returned', () => ({documentFocus:focused}));
+              update('Checking reaction controls on already-loaded messages. Close review to cancel.');
+            }
+          }
+          if (first) rowDeadline = pass.focusDeadline || Math.min(until,now + 500);
+          const expired = !pass.focusDeadline && performance.now() >= rowDeadline;
           const done = visit(host,d.reactions(hostFor(host)),first,expired,scroller,rowDeadline);
           if (done || expired) {
             if (!done) log('viewport visit timed out', () => ({row:trace.ref(host.row),stage:pass.stage}));
@@ -331,13 +376,20 @@
         observation.trial = null;
         return true;
       }
-      if (first) preparationEvent('viewport stabilization began',t,el,{},hit);
-      if (expired) return complete(false,'timeout');
+      if (observation.focusDeadline) {
+        trial.binding ||= chip;
+        if (first) preparationEvent('focus readiness waiting',t,el,{pinned:false},hit);
+        return false;
+      }
+      if (!document.hasFocus()) d.reject(focusLost);
       // A known control disappearing ends this visit, even before pin creation.
       if (trial.binding && el !== chip?.control) return complete(false,'presentation replaced','control changed');
       if (trial.invalidation) return complete(false,'verification invalidated',trial.invalidation);
+      if (expired) return complete(false,'timeout',!chip ? 'simplified presentation' :
+        hit.state !== 'available' ? 'hit unavailable' : trial.pin ? 'pin verification deadline' : 'stabilization deadline');
       if (!chip) {
-        if (first) {
+        if (!trial.anchorChecked) {
+          trial.anchorChecked = true;
           const anchor = reading.boundStrip || reading.simplified[0];
           const anchorPosition = () => ({row:trace.ref(t.row),anchor:trace.ref(anchor),
             variant:t.variant,reason:'simplified presentation',...trace.position(anchor)});
@@ -346,7 +398,8 @@
         }
         return false;
       }
-      if (!trial.binding) {
+      if (!trial.revisited) {
+        trial.revisited = true;
         trial.binding = chip;
         preparationEvent('revisit verified',t,el,{},hit);
       }
@@ -381,6 +434,7 @@
       }
       const now = performance.now();
       if (!stable) {
+        if (!trial.baseline) preparationEvent('viewport stabilization began',t,el,{},hit);
         trial.baseline = geometry;
         trial.since = now;
         trial.samples = 1;
@@ -451,9 +505,11 @@
       index = 0;
       evidence = null;
       traceFinished = false;
+      lastFocus = document.hasFocus();
+      focusChanges = 0;
       trace = settings?.recordDiagnostics === true ? createDiscordWiperTrace(panelHost) : null;
       report = trace ? discordWiperDiagnostics.begin(trace) : null;
-      log('scan', () => ({everything:settings.everything === true, messages:settings.messages === true, reactions:settings.reactions === true}));
+      log('scan', () => ({documentFocus:lastFocus,everything:settings.everything === true, messages:settings.messages === true, reactions:settings.reactions === true}));
       clearTimeout(timer);
       if (!['one-to-one','server-text'].includes(settings?.kind)) d.reject('Choose an available conversation type before scanning.');
       const next = d.scope(settings.kind);

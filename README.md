@@ -2,7 +2,7 @@
 
 This unpacked Chrome extension inspects messages loaded in the active Discord Web tab. It can use Discord’s visible controls to delete an identified message of yours or remove your selected reaction on a retained message. **One-on-one DMs and ordinary server text channels have experimental adapters. A passive server-channel diagnostic informed the structural checks. End-to-end actions in a signed-in client remain unverified.** Group DMs, announcements, threads, forum posts and voice chat remain unavailable.
 
-In Test 20, the scan identified the DM header but could not verify its profile toggle. It stopped before reaction preparation with zero destructive dispatches. The diagnostic report now explains which checks rejected sampled header controls. Live reaction removal remains unverified. [Test 20 findings and next inspection](docs/live-compatibility.md#test-20-dm-verification-and-regional-dates)
+In Test 21, DM verification passed. Two newly discovered reactions stayed held. An account or access mutation invalidated the first inspection as focus returned. Its cause remains unknown. Inspection now waits up to one second for Discord to regain focus before checking for a stable, reachable reaction. If focus times out, the scan stops. [Test 21 findings and next inspection](docs/live-compatibility.md#test-21-focus-and-date-fields)
 
 ## Install for a controlled test
 
@@ -12,6 +12,8 @@ In Test 20, the scan identified the DM header but could not verify its profile t
 4. In the Discord tab, check the conversation, operations, date range, eligible counts and exclusions. **Everything currently loaded** includes all eligible matches present at scan time. The Start counts exclude reactions held for recognition. An experimental operation requires a controlled conversation with exactly one executable target across the selected operations. If Start is blocked, use a disposable conversation or narrow the dates and scan again.
 5. Acknowledge permanent deletion, type `DELETE`, and choose **Start**. Keep the Discord tab in front. Progress shows confirmed deletions and reaction removals, skipped and failed targets, unknown outcomes and remaining work. **Pause** holds the current step, **Resume** rechecks it, **Skip** advances a paused target before its controls open, and **Stop** cancels remaining work.
 6. A confirmed test permits multiple matches of the same operation in that account, conversation and panel session. Normal and super reactions have separate proofs. **Scan again** reviews a fresh set and clears confirmation. To change filters, close the review and reopen the toolbar.
+
+**Dates.** Empty fields show **Select date**. Focus a field to edit its native segments or use the calendar icon. The browser controls the regional display. Native placeholders may still appear during editing or alongside the cue in other browser builds.
 
 **Unknown means the action may already have taken effect.** An uncertain result stops the queue. Closing or losing the in-page panel after dispatch also blocks that message and its reactions in the same tab document. Check the exact target in Discord and dismiss any leftover menu or confirmation. Once you know the outcome, use **Resolve unknown actions** in the review panel to acknowledge the target and record manual reconciliation. Acting again requires a fresh scan and confirmation. Reloading or closing the Discord tab clears its in-memory record.
 

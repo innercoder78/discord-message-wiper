@@ -668,24 +668,27 @@
     const host = [target.header,target.stamp];
     const anchors = [bound.main,bound.list,bound.panel,...context,target.row,target.authorRow,
       ...host,target.wrapper,target.authorWrapper,...(target.groupPath || []),
-      binding.control,binding.group,binding.strip,binding.accessories].filter(Boolean);
-    if (records.some(r => [...r.removedNodes].some(node => anchors.some(a => node.contains(a))) ||
-        (r.type === 'attributes' && r.attributeName === 'id' && anchors.includes(r.target)))) return 'anchor changed';
+      binding?.control,binding?.group,binding?.strip,binding?.accessories].filter(Boolean);
+    // Keep the deciding record only for the synchronous caller. Never export it.
+    const anchor = records.find(r => [...r.removedNodes].some(node => anchors.some(a => node.contains(a))) ||
+      (r.type === 'attributes' && r.attributeName === 'id' && anchors.includes(r.target)));
+    if (anchor) return {reason:'anchor changed',record:anchor};
     let presentation = null;
-    const strip = binding.strip || binding.group;
-    for (const r of records) {
-      if (context.some(el => el.contains(r.target))) return 'account or access evidence';
-      if (host.some(el => el.contains(r.target))) return 'author or date evidence';
-      if (strip.contains(r.target)) {
-        if (r.attributeName === 'style') {
-          presentation = 'presentation style';
+    const strip = binding?.strip || binding?.group;
+    for (const record of records) {
+      const {target:node,attributeName} = record;
+      if (context.some(el => el.contains(node))) return {reason:'account or access evidence',record};
+      if (host.some(el => el.contains(node))) return {reason:'author or date evidence',record};
+      if (strip?.contains(node)) {
+        if (attributeName === 'style') {
+          presentation = {reason:'presentation style',record};
           continue;
         }
-        if (['aria-pressed','aria-selected','aria-checked'].includes(r.attributeName)) return 'reaction selection evidence';
-        if (['alt','src','srcset','data-id','data-name','aria-label'].includes(r.attributeName)) return 'reaction identity evidence';
-        return 'reaction strip mutation';
+        if (['aria-pressed','aria-selected','aria-checked'].includes(attributeName)) return {reason:'reaction selection evidence',record};
+        if (['alt','src','srcset','data-id','data-name','aria-label'].includes(attributeName)) return {reason:'reaction identity evidence',record};
+        return {reason:'reaction strip mutation',record};
       }
-      if (r.type === 'attributes' && anchors.includes(r.target)) return 'anchor attribute';
+      if (record.type === 'attributes' && anchors.includes(node)) return {reason:'anchor attribute',record};
     }
     return presentation;
   }
@@ -707,7 +710,7 @@
       observer.disconnect();
     }
     function changes(records) {
-      const reason = records.length && reactionMutation(target,binding,bound,records);
+      const reason = records.length && reactionMutation(target,binding,bound,records)?.reason;
       if (reason && (reason === 'anchor changed' || state === 'prepared')) {
         invalidation ||= reason;
         close();

@@ -406,15 +406,47 @@ The passive snapshot included one selected, enabled standard normal reaction and
 
 ### Regional date fields
 
-The owner saw `dd-----yyyy` before selecting a date and `01-Dec-2026` afterward. Months and years were available in the picker. Selection worked in this observation. Both fields now describe how to use the calendar and why the empty display may contain dashes. Chrome still renders the native fields. The popup reads `YYYY-MM-DD` values, and the session rechecks the time zone and both inclusive local boundaries. **Everything currently loaded** ignores the saved dates. Supported scope remains the local Chrome MV3 extension on Discord Web.
+The owner saw `dd-----yyyy` before selecting a date and `01-Dec-2026` afterward. Months and years were available in the picker. Selection worked in this observation. PR #46 added calendar guidance and explained the dashes. Chrome still renders the native fields. The popup reads `YYYY-MM-DD` values, and the session rechecks the time zone and both inclusive local boundaries. **Everything currently loaded** ignores the saved dates. Supported scope remains the local Chrome MV3 extension on Discord Web.
+
+## Test 21 focus and date fields
+
+### Owner observations on merged PR #46
+
+On Windows in Brave after Nitro expired, the account and DM checks passed. The primary sibling header had one required toolbar and one matching visible `div` with the button role. Its direct label was **Hide User Profile**, disabled state was false and neither labelling nor description links were present. The matcher recorded no rejection for this control. The report counted 13 candidates and one omission. The owner could not close the sidebar in this interface. The successful match leaves Test 20 unexplained. The DM acceptance rules are unchanged.
+
+The scan found six eligible own messages and six standalone reactions among 12 loaded rows. Two special message records were excluded. All six standalone reactions were normal, five standard and one custom. Four were recognized initially. One simplified host yielded the other two during observation. No reaction row remained incomplete. The restricted plan admitted ten targets and held both discoveries. Three controls passed the final review hit test. The single-target restriction stayed active. The scan ended at 559 ms and the review closed at 16,792 ms with 43 events, zero omissions and zero destructive dispatches.
+
+The passive snapshot also recognized a selected, enabled custom Super Reaction on an own message and an unselected standard Super Reaction on a peer message. The own message was already in the deletion plan, so its reaction did not qualify separately. This establishes recognition of those rendered variants after expiry. It leaves removal, full Super Reaction preparation, animation and external-server emoji compatibility unverified.
+
+| Elapsed time | Observed event |
+| --- | --- |
+| 39–151 ms | Recognition moved the bound scroll offset from 864 to 202. Two standard reactions on the same original host qualified at 53 ms. |
+| 153–157 ms | Preparation began. The first chip was behind another element with document focus false. The extension panel did not cover it. |
+| 309 ms | Focus was true and the exact chip was reachable. An account or access mutation invalidated verification before pinning. |
+| 320–491 ms | The second chip was reachable with focus true. Four samples established a stable viewport. |
+| 493–550 ms | The second inspection pin passed its later check. Both targets stayed held. The offset remained 202 throughout preparation. |
+
+The popup waits for the launch result before closing. The in-page panel starts the scan before returning that result. This permits recognition and, on the old build, stabilization to start while the popup still has focus. The observed focus transition could be related to the mutation. Its cause, element, attribute and any actual change of identity remain unknown.
+
+### Inspection after handoff
+
+Recognition can still start immediately. Before stabilization, the first held target can wait up to one second for document focus within the existing five-second pass. Close cancels the wait. A timeout ends the scan with a visible reason and preserves the holds. The extension never requests focus for this handoff. A blur during scanning still ends the scan.
+
+During the wait the session continues checking the scope, original rows and exact binding. A changed or reverted account, access or selection signal can still invalidate verification. A successful focus transition never resets an invalidation. Each target gets a separate visit of up to 500 ms. Only fresh scope, account, access, author, date, original host, selected control, viewport and successful hit evidence can start the four-sample interval spanning at least 150 ms. A later check verifies the inspection-only pin. There is no retry of an invalid binding, claim or dispatch. Another chip on the same host has its own visit. Dynamic and rebound identities stay held even after a successful check.
+
+With recording enabled, compare the initial scan focus, observed focus changes, wait, return, cancellation or timeout, and each preparation result. An inspection mutation records a local target reference, the affected area, mutation type, broad attribute category where applicable, focus state and transition count, wait and pin state, and the verification reason. The order describes observer delivery. It cannot establish the precise time of a DOM write relative to a focus event or why it occurred. The trace includes no keystrokes, composer contents or raw mutation values.
+
+### Native date presentation
+
+The owner still saw `dd-----yyyy` on empty fields with abbreviated Windows month names despite the earlier guidance. The owner previously saw `01-Dec-2026` for December 1. The new popup shows **Select date** on an empty, unfocused field. In supporting Chromium builds it fades only the native empty segments. The cue ignores pointer input. The labelled date input and picker remain native. Focus anywhere inside the widget restores the segments. Partial and invalid edits stay visible even when the canonical value is empty. The browser supplies the selected format. Engines without the segment selector show a separate cue below the native field. Native placeholders can still appear while editing or in that fallback.
+
+The popup still reads canonical `YYYY-MM-DD` values. Inclusive local boundaries, DST and zone checks, and **Everything currently loaded** are unchanged. See the [offline validation and limits](../tests/README.md#test-21-inspection-and-native-date-fields).
 
 ### Next controlled test (inspection only)
 
-1. Load the new unpacked build in desktop Chrome and refresh the controlled DM to start a fresh document. Record versions, language and the expected loaded counts privately. Use a disposable history. With the sidebar open, leave the pointer away from the header. Enable **Record Diagnostics**, select both operations and **Everything currently loaded**, and open review. Never confirm or press **Start**.
-2. Allow the scan to finish or stop. Close review and export the recorded report in the same tab before reloading or starting another recording. Repeat separately with the sidebar closed. No hover or click on a suspected toggle is needed during scanning.
-3. For each state verify the unique account, peer, history, navigation, composer and primary header. Compare the control's tag and role, nearest and required toolbar, label source, linked target uniqueness and location, tooltip role, label categories, expansion, visibility, disabled state, match count and rejection. Check omissions. If the control cannot be distinguished or the relationship is absent, keep the scan blocked. A new layout needs a unique, stable link from a rendered control in the bound header to the profile function in both states.
-4. If scope passes, compare the loaded and eligible counts, exclusions, normal and custom selections, simplified rows visited, stabilization samples, pin outcomes and held counts using the [Test 19 procedure](#controlled-live-test-19). Confirm that calls stay excluded, every dynamic or rebound reaction remains held and destructive dispatches stay at zero. Keep final review hits separate from preparation results.
-5. On the customized Windows setup, check empty and selected fields in both themes, keyboard access, calendar visibility and clipping. Pick December 1, 2026 for both dates and compare the review with known local-day messages and adjacent dates. Share only versions, fixed categories and aggregate results. Keep reports, screenshots and identifiers private. Platform authorization and release remain on hold.
+1. In a fresh controlled DM document with disposable content, record the browser, OS, language and expected counts privately. Leave the sidebar as available. Enable **Record Diagnostics**, both operations and **Everything currently loaded**. Open review from the toolbar. Let the handoff proceed without hovering, clicking Discord controls or manually switching focus. **Never confirm or press Start.**
+2. Close review when the scan finishes or stops. Export in the same tab before recording again or reloading. Check the unique DM match, focus and mutation sequence, both original chip references, hits, samples, pin outcomes, holds, special exclusions and zero dispatches. Distinguish the final hit count from readiness. Keep failures and omissions in the results.
+3. Separately check empty, focused, incomplete, invalid, selected and cleared dates on the customized Windows setup in both themes. Try keyboard editing, calendar access and Everything. Compare a December 1, 2026 review against known local-day endpoints and adjacent dates. Share only aggregate results and fixed categories. Keep reports, identifiers, conversation content and screenshots private. Platform authorization and release remain on hold.
 
 ## Diagnostic evidence
 

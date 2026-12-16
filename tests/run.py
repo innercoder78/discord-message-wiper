@@ -259,6 +259,99 @@ def calendar_checks(browser, local):
     return len(cases)
 
 
+def date_widget_checks(page, start, end):
+    # Inspect the rendered Chromium widget on our own popup fixture, independent
+    # of Intl and of the extension's empty-state class.
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("DOM.enable")
+    cdp.send("CSS.enable")
+
+    def descendants(node):
+        yield node
+        for child in node.get("children", []) + node.get("shadowRoots", []):
+            yield from descendants(child)
+
+    def widget(field, empty):
+        field.scroll_into_view_if_needed()
+        tree = cdp.send("DOM.getDocument", {"depth": -1, "pierce": True})["root"]
+        field_id = field.get_attribute("id")
+        control, = [node for node in descendants(tree) if node["nodeName"]=="INPUT" and
+                    field_id in node.get("attributes", [])]
+        parts = {attrs[attrs.index("pseudo")+1]:{"nodeId":node["nodeId"]}
+                 for node in descendants(control) if "pseudo" in (attrs := node.get("attributes", []))}
+
+        def opacity(part):
+            styles = cdp.send("CSS.getComputedStyleForNode", parts[part])["computedStyle"]
+            return next(item["value"] for item in styles if item["name"]=="opacity")
+
+        picker = "-webkit-calendar-picker-indicator"
+        assert opacity("-webkit-datetime-edit")==("0" if empty else "1") and opacity(picker)=="1"
+        rect = cdp.send("DOM.getBoxModel", parts[picker])["model"]["border"]
+        assert field.evaluate("""(el,[empty,[left,top,right,,,bottom]])=>{
+            const cue=el.nextElementSibling, box=cue.getBoundingClientRect(), input=el.getBoundingClientRect();
+            return cue.textContent==='Select date' && cue.getAttribute('aria-hidden')==='true' &&
+                getComputedStyle(cue).pointerEvents==='none' && !!box.width===empty &&
+                (!empty || (box.left>=input.left && box.right<left && box.top>=input.top && box.bottom<=input.bottom &&
+                    document.elementFromPoint(box.left+5,box.top+5)===el)) &&
+                left>input.left && right<=input.right && top>=input.top && bottom<=input.bottom &&
+                input.left>=0 && input.right<=innerWidth && el.scrollWidth<=el.clientWidth &&
+                document.elementFromPoint((left+right)/2,(top+bottom)/2)===el;
+        }""", [empty, rect])
+        return rect
+
+    for theme in ("light", "dark"):
+        page.emulate_media(color_scheme=theme)
+        for width, zoom in ((478,1),(320,1),(480,2)):
+            page.set_viewport_size({"width":width,"height":540})
+            page.evaluate("zoom=>document.body.style.zoom=zoom", zoom)
+            widget(start, True)
+            widget(end, True)
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    page.evaluate("document.body.style.zoom=1")
+    page.set_viewport_size({"width":480,"height":540})
+    for field in (start, end):
+        rect = widget(field, True)
+        page.mouse.click((rect[0]+rect[2])/2, (rect[1]+rect[5])/2)
+        assert field.evaluate("el=>el.matches(':open')")
+        page.keyboard.press("Escape")
+    name = page.locator("#display-name")
+    name.focus()
+    page.keyboard.press("Tab")
+    assert start.evaluate("el=>el.matches(':focus-within') && getComputedStyle(el).outlineStyle==='solid'")
+    widget(start, False)
+    page.keyboard.press("ArrowUp")
+    name.focus()
+    assert start.evaluate("el=>!el.value && el.validity.badInput")
+    widget(start, False)
+    page.locator("#all").check()
+    assert start.is_disabled() and end.is_disabled()
+    widget(start, False)
+    widget(end, True)
+    page.locator("#all").uncheck()
+    start.fill("2026-12-01")
+    name.focus()
+    widget(start, False)
+    start.fill("")
+    name.focus()
+    widget(start, True)
+    # Fill an impossible date in the native field order. Check the internal
+    # calendar tab stop too, before blur or a complete value change fires.
+    page.keyboard.press("Tab")
+    tree = cdp.send("DOM.getDocument", {"depth": -1, "pierce": True})["root"]
+    fields = {"-webkit-datetime-edit-month-field":"02", "-webkit-datetime-edit-day-field":"31",
+              "-webkit-datetime-edit-year-field":"2026"}
+    digits = [fields[attr] for node in descendants(tree) for attr in node.get("attributes", []) if attr in fields]
+    assert len(digits)==6
+    page.keyboard.type("".join(digits[:3]))
+    page.keyboard.press("Tab")
+    assert start.evaluate("el=>!el.value && el.validity.badInput")
+    widget(start, False)
+    name.focus()
+    widget(start, False)
+    assert page.locator("#scan").is_disabled()
+    cdp.detach()
+
+
 def regional_date_checks(browser, local, popup):
     # Intl examples illustrate regional formats independently of the OS date widget.
     cases = [
@@ -288,6 +381,9 @@ def regional_date_checks(browser, local, popup):
             """ + popup_js + "}")
             start, end = [page.get_by_label(name, exact=True) for name in ("From", "To")]
             scan = page.locator("#scan")
+            if locale == "en-US":
+                date_widget_checks(page, start, end)
+                print("PASS  native empty cue, editing, invalid segments, clearing, picker hits and scaled reflow")
             page.locator("#display-name").fill("River")
             assert scan.is_disabled()
             page.keyboard.press("Tab")
@@ -363,7 +459,7 @@ def regional_date_checks(browser, local, popup):
               });
         }""")
         print("PASS  invalid dates, leap days, month/year boundaries and 23/25-hour inclusive local days")
-    return len(cases) + 1
+    return len(cases) + 2
 
 
 def run():

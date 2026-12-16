@@ -867,6 +867,9 @@ def live_checks(browser):
     check("complete recognition set cannot inject held reactions into execution",
           page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
 
+    def events_of(kind):
+        return [e for e in events if e["type"]==kind]
+
     # Model the Test 18 observations without assigning a cause to the live scroll.
     # Fixed controls let the fixture move the real history while their rects stay put.
     for recording in (False,True):
@@ -919,8 +922,6 @@ def live_checks(browser):
               page.evaluate("moves===2 && document.querySelector('ol').scrollTop===207 && !gestures.length"))
         if recording:
             events = page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics.events")
-            def events_of(kind):
-                return [e for e in events if e["type"]==kind]
             pins = events_of("inspection pin created")
             finals = events_of("reaction preparation checked")
             initial = events_of("revisit verified")[0]
@@ -946,6 +947,128 @@ def live_checks(browser):
         assert page.evaluate("sent.at(-1).targets[0].held")
         page.evaluate("disconnect()")
         reconnect()
+
+    # Test 21. Simulate the popup retaining focus while recognition scrolls.
+    # The hit tests are real. Only the document focus signal is simulated.
+    for recording in (False, True):
+        for mutate in (False, True):
+            dynamic_scene()
+            target.evaluate("""async (row,html) => {
+                const box=document.createElement('div');
+                box.innerHTML=html;
+                await Promise.all([...box.querySelectorAll('img')].map(img=>img.decode()));
+                const list=row.parentElement, scroll=list.scrollTo;
+                list.scrollTo=options=>{
+                    scroll(options);
+                    row.querySelector('.reaction_fixture').replaceWith(...box.children);
+                    row.querySelectorAll('[aria-pressed=true]').forEach((el,i)=>{
+                        el.style.cssText='position:fixed;left:340px;top:'+(80+i*50)+'px;width:50px';
+                    });
+                };
+                window.focused=false;
+                document.hasFocus=()=>focused;
+                const cover=document.createElement('div');
+                cover.id='fixture-cover';
+                cover.style.cssText='position:fixed;inset:0;z-index:12';
+                document.body.append(cover);
+            }""", NORMAL_CHIP + thumb)
+            page.clock.pause_at(page.evaluate("new Date(Date.now()+1000).toISOString()"))
+            scan(recordDiagnostics=recording)
+            page.clock.run_for(250)
+            assert page.evaluate("sent.at(-1).note.includes('regain focus') && moves===1 && !gestures.length")
+            page.evaluate("""change=>{
+                focused=true;
+                window.dispatchEvent(new Event('focus'));
+                if (change) document.querySelector('aside a').title='Private attribute value';
+            }""", mutate)
+            page.clock.run_for(70)
+            page.locator("#fixture-cover").evaluate("el=>el.remove()")
+            page.clock.run_for(1200)
+            page.clock.resume()
+            result = page.evaluate("sent.at(-1)")
+            check(f"Test 21 delayed focus and hit, account write {mutate}, recording {recording}",
+                  result["state"]=="review" and result["dynamic"]["selectedNormal"]==2 and
+                  [t["key"] for t in result["targets"] if t["held"]]==[eyes_normal,continuation+"/👍/normal"] and
+                  page.evaluate("moves===1 && !gestures.length"))
+            if recording:
+                events = page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics.events")
+                wait, = events_of("focus readiness waiting")
+                transition, = events_of("document focus changed")
+                returned, = events_of("focus readiness returned")
+                starts = events_of("viewport stabilization began")
+                stable = events_of("viewport stabilized")
+                finals = events_of("reaction preparation checked")
+                changes = events_of("inspection mutation")
+                check("fresh four-sample windows only after focus and hit, account write " + str(mutate),
+                      not events_of("scan")[0]["documentFocus"] and wait["hit"]=="other-element" and
+                      wait["ms"]<transition["ms"]<=returned["ms"]<starts[0]["ms"] and
+                      len(starts)==len(stable)==len(events_of("inspection pin created"))==2-int(mutate) and
+                      all(a["documentFocus"] and a["hit"]=="available" and a["chip"]==b["chip"] and
+                          b["samples"]==4 and b["ms"]-a["ms"]>=150 for a,b in zip(starts,stable)) and
+                      [e["ready"] for e in finals]==[not mutate,True] and
+                      finals[0]["row"]==finals[1]["row"] and finals[0]["chip"]!=finals[1]["chip"] and
+                      all(e["executionHeld"] for e in finals) and not events_of("dispatch") and
+                      len(changes)==int(mutate) and "Private attribute value" not in str(events))
+                if mutate:
+                    change, = changes
+                    check("focus return cannot excuse an account mutation or restart the failed inspection",
+                          change["area"]=="account identity" and change["target"]==events_of("scope verified")[0]["accountControl"]
+                          and change["category"]=="attributes" and change["attribute"]=="other" and change["focusChanges"]==1 and change["documentFocus"]
+                          and change["waitingForFocus"] and not change["pinned"] and not finals[0]["pinned"]
+                          and change["chip"]==finals[0]["chip"]==wait["chip"]
+                          and finals[0]["invalidation"]==change["reason"]=="account or access evidence")
+
+    for label,action,area in (
+        ("timeout", "", None),
+        ("cancel", "disconnect()", None),
+        ("account changed", f"selfLink.href='/users/{PEER}'", "account identity"),
+        ("account reverted", f"selfLink.href='/users/{PEER}';selfLink.href='/users/{ACCOUNT}'", "account identity"),
+        ("navigation reverted", "nav.ariaCurrent='false';nav.ariaCurrent='page'", "selected navigation"),
+        ("access lost", "composer.contentEditable='false'", "writable composer"),
+        ("access reverted", "composer.contentEditable='false';composer.contentEditable='true'", "writable composer"),
+        ("control disappeared", "control.remove()", "other evidence"),
+    ):
+        held_scene()
+        page.evaluate("document.hasFocus=()=>false")
+        scan_day(continuation,messages=False,recordDiagnostics=True)
+        page.clock.run_for(200)
+        page.evaluate("""() => {
+            const selfLink=document.querySelector('aside a'), nav=document.querySelector('nav a');
+            const composer=document.querySelector('[contenteditable]'), control=document.querySelector('.reactionInner_fixture');
+        """ + action + "}")
+        page.clock.run_for(2000)
+        events = page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics.events")
+        check("focus wait ends safely on " + label,
+              len(events_of("focus readiness waiting"))==1 and not events_of("inspection pin created") and
+              not events_of("viewport stabilization began") and not events_of("dispatch") and
+              page.evaluate("!gestures.length && !discordWiperActionInProgress() && sent.at(-1).state!=='review'") and
+              (events_of("scan cancelled")[0]["waitingForFocus"] if label=="cancel" else
+               events_of("reaction preparation checked")[0]["ready"] is False) and
+              (label!="timeout" or (events_of("focus readiness timeout") and
+               page.evaluate("sent.at(-1).note.includes('did not regain focus')"))) and
+              (not area or (events_of("inspection mutation")[0]["area"]==area and
+               not events_of("inspection mutation")[0]["documentFocus"] and not events_of("focus readiness timeout"))))
+        if label=="timeout":
+            page.evaluate("delete document.hasFocus")
+            scan_day(continuation,messages=False)
+            page.clock.run_for(800)
+            check("a fresh focused scan after timeout retains the rebound execution hold",
+                  page.evaluate("sent.at(-1).targets[0].held && !gestures.length"))
+
+    for delay in (75,175):
+        held_scene()
+        page.clock.pause_at(page.evaluate("new Date(Date.now()+1000).toISOString()"))
+        scan_day(continuation,messages=False,recordDiagnostics=True)
+        page.clock.run_for(delay)
+        page.evaluate("document.hasFocus=()=>false")
+        page.clock.run_for(800)
+        page.clock.resume()
+        events = page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics.events")
+        final, = events_of("reaction preparation checked")
+        check(f"sampled focus loss at {delay} ms terminates the inspection even without a blur event",
+              final["reason"]=="focus lost" and not final["ready"] and final["pinned"]==(delay>150) and
+              not events_of("focus readiness waiting") and not events_of("dispatch") and
+              page.evaluate("sent.at(-1).state==='ended' && !gestures.length"))
 
     for label,setup,hit_state,ready in (
         ("outside viewport","el.style.transform='translateY(200vh)'",'outside-viewport',False),
@@ -1051,6 +1174,8 @@ def live_checks(browser):
         (75, "el.ariaPressed='false';el.ariaPressed='true'", "reaction selection evidence"),
         (75, "const c=document.querySelector('[contenteditable]');c.contentEditable='false';c.contentEditable='true'",
          "account or access evidence"),
+        (175, "document.querySelector('[contenteditable]').setAttribute('aria-disabled','false')",
+         "account or access evidence"),
         (175, "el.style.opacity='0.99'", "presentation style"),
         (175, "el.replaceWith(el.cloneNode(true))", "control changed"),
         (175, "disconnect()", "cancelled"),
@@ -1065,6 +1190,8 @@ def live_checks(browser):
         events = page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics.events")
         check(f"terminal {reason} during {'stabilization' if delay<150 else 'pin verification'}",
               len([e for e in events if e["type"]=="inspection pin created"])==int(delay>150) and
+              (reason!="account or access evidence" or any(e["area"]=="writable composer" and
+               e["attribute"]=="access" and e["pinned"]==(delay>150) for e in events_of("inspection mutation"))) and
               (any(e["type"]=="scan cancelled" for e in events) if reason=="cancelled" else
                any(e.get("invalidation")==reason for e in events)) and
               not any(e.get("ready") or e["type"]=="dispatch" for e in events) and page.evaluate("!gestures.length"))
