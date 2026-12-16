@@ -35,10 +35,22 @@
       <option value="voice-chat" disabled>Voice Channel Text Chat (unavailable)</option>
     </select></label>
     <label>Exact Display Name for message deletion<input id="display-name" type="text" autocomplete="off" spellcheck="false"></label>
-    <small id="date-help">Use the calendar to select each date. The format may follow your regional settings, even if the empty field shows dashes.</small>
+    <small id="date-help">Use the calendar or type dates in your browser’s regional format.</small>
     <div class="dates">
-      <label>From<input id="from" type="date" aria-describedby="date-help date-range"></label>
-      <label>To<input id="to" type="date" aria-describedby="date-help date-range"></label>
+      <div>
+        <label for="from">From</label>
+        <div class="date-field">
+          <input id="from" type="date" aria-describedby="date-help date-range">
+          <span aria-hidden="true">Select date</span>
+        </div>
+      </div>
+      <div>
+        <label for="to">To</label>
+        <div class="date-field">
+          <input id="to" type="date" aria-describedby="date-help date-range">
+          <span aria-hidden="true">Select date</span>
+        </div>
+      </div>
     </div>
     <small id="date-range">Dates include both days in your local time zone. Reactions use the original date of their message.</small>
     <label><input id="all" type="checkbox"> Everything currently loaded</label>

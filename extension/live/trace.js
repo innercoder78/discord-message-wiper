@@ -51,6 +51,18 @@
         role:roles.has(el.getAttribute('role')) ? el.getAttribute('role') : null,
         classes:stems.filter(stem => [...el.classList].some(name => name.startsWith(stem + '_'))), panel:el === panel};
     }
+    function inspectionMutation(record,bound) {
+      const concerns = el => el.contains(record.target) || [...record.removedNodes].some(n => n.contains(el));
+      const area = concerns(bound.self) ? 'account identity' : concerns(bound.nav) ? 'selected navigation' :
+        concerns(bound.composer) ? 'writable composer' : 'other evidence';
+      const name = record.attributeName;
+      const attribute = !name ? undefined :
+        ['href','src','srcset','id'].includes(name) ? 'identity or link' :
+        ['aria-current','aria-selected','aria-pressed','aria-checked'].includes(name) ? 'selection' :
+        ['contenteditable','aria-readonly','aria-disabled','disabled','inert'].includes(name) ? 'access' :
+        ['class','style','hidden','aria-hidden'].includes(name) ? 'presentation' : 'other';
+      return {area,attribute,category:record.type,target:ref(record.target)};
+    }
     function position(el, sample) {
       if (!el) return null;
       const r = sample?.rect || el.getBoundingClientRect();
@@ -210,6 +222,6 @@
       try { surfaceSnapshot(watch,'after dispatch',watch.observer.takeRecords()); }
       catch { report.omitted++; }
     }
-    return {event, ref, position, scrollport, report, watchAction, afterDispatch, finishAction};
+    return {event, ref, position, scrollport, inspectionMutation, report, watchAction, afterDispatch, finishAction};
   };
 })();

@@ -4,6 +4,17 @@
   if (location.protocol !== 'chrome-extension:') return;
   let pending = false, inspecting = false;
   const recording = () => $('record-diagnostics').checked;
+  // Chromium also returns an empty value for incomplete native segments.
+  // Recheck on blur even when the edit produced no input event.
+  for (const field of [$('from'),$('to')]) {
+    function showEmptyState() {
+      field.classList.toggle('empty', !field.value && field.validity.valid && !field.validity.badInput);
+    }
+    field.addEventListener('input', showEmptyState);
+    field.addEventListener('change', showEmptyState);
+    field.addEventListener('blur', showEmptyState);
+    showEmptyState();
+  }
   function filter() {
     const everything = $('all').checked, fromDate = $('from').value, toDate = $('to').value;
     const {from,to} = ReviewFilters.dateBounds({rangeMode:'date', fromDate, toDate});

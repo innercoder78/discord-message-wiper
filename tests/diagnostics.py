@@ -633,7 +633,7 @@ def diagnostic_checks(browser):
         record("a read-only refresh exports current structure alongside the complete recorded scan and execution")
         # Hold the first viewport visit until a trusted Close, or render a full
         # chip in the scroll handler. Both reopen an unchecked, fresh popup.
-        for cancel in (False, True):
+        for cancel, delayed in ((False, False), (True, False), (False, True)):
             scene(dm=True)
             page.locator("li").last.evaluate("""(head,[html,interactive,cancel]) => {
                 const wrapper = document.createElement('div');
@@ -657,6 +657,20 @@ def diagnostic_checks(browser):
                     if (simple) simple.outerHTML=interactive;
                 };
             }""", [grouped_markup("100000000000099", OTHER), NORMAL_CHIP, cancel])
+            if delayed:
+                # Simulate a slow popup handoff. Observe calls in the test world only.
+                page.evaluate("document.hasFocus=()=>false")
+                sources["session.js"] = """(() => {
+                    window.pins=0;
+                    window.claims=0;
+                    const dom=DiscordWiperDOM;
+                    globalThis.DiscordWiperDOM={...dom,prepareReaction(...args) {
+                        const pin=dom.prepareReaction(...args);
+                        if (!pin) return null;
+                        pins++;
+                        return {...pin, claim(){ claims++; return pin.claim(); }};
+                    }};
+                })();""" + sources["session.js"]
             open_popup()
             popup.get_by_label("Record Diagnostics").check()
             popup.get_by_label("Everything currently loaded").check()
@@ -665,12 +679,22 @@ def diagnostic_checks(browser):
             popup.locator("body[data-closed=true]").wait_for()
             page.bring_to_front()
             ui.wait("Recording scan diagnostics in this tab.")
+            if delayed:
+                ui.wait("Waiting for Discord to regain focus")
+                assert page.evaluate("!pins && !claims && discordWiperActionInProgress()")
+                page.evaluate("delete document.hasFocus")
             ui.wait("Checking reaction controls" if cancel else "Fully verified during observation: 1")
             ui.click("Close review")
             open_popup()
             events = download()["executionDiagnostics"]["events"]
             assert any(e["type"] == ("scan cancelled" if cancel else "scan complete") for e in events)
             assert events[-1]["type"] == "review closed" and all(e["type"] != "dispatch" for e in events)
+            if delayed:
+                kinds = [e["type"] for e in events]
+                assert kinds.index("focus readiness waiting") < kinds.index("document focus changed") < kinds.index("viewport stabilization began")
+                assert page.evaluate("pins===1 && !claims")
+                record("simulated delayed popup handoff through the shipped panel inspects once with zero claims")
+                continue
             record(("cancelled" if cancel else "completed") + " scrolling timeline exports directly after closure")
 
         # Export must query the document anew even though this popup just downloaded a timeline.
