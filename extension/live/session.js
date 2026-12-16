@@ -86,7 +86,16 @@
       results.push({key:outstanding.key, outcome:'Unknown'});
       outstanding = null;
     }
+    // The same observer keeps its document-wide registration throughout.
+    // Request old values only on the selected link during the first focus wait.
+    function stopNavigationComparison() {
+      if (observation?.waitingNav) {
+        observer.observe(observation.waitingNav,{attributes:true,attributeFilter:[]});
+        observation.waitingNav = null;
+      }
+    }
     function finishObservation() {
+      stopNavigationComparison();
       observation?.trial?.pin?.close();
       observation = null;
     }
@@ -138,21 +147,72 @@
     }
     const isBusy = () => ['scanning','running','paused'].includes(state);
     active = {close, isBusy};
+    // Each next oldValue is the intervening result of the previous write.
+    // Only the last write needs a live read. Keep null distinct from "" and
+    // never return values or retain a mutation record beyond this delivery.
+    function compareWrites(batch) {
+      const {target,attributeName} = batch[0];
+      if (!target.isConnected || batch.some(r => r.attributeNamespace !== null ||
+          (r.oldValue !== null && typeof r.oldValue !== 'string'))) return 'unknown';
+      const current = target.getAttributeNS(null,attributeName);
+      if (current !== target.getAttribute(attributeName)) return 'unknown';
+      if (batch.some(r => r.oldValue !== current)) {
+        return batch[0].oldValue === current ? 'reverted' : 'changed';
+      }
+      return current === null ? 'unknown' : 'unchanged';
+    }
+    function navigationWrites(records,trial) {
+      const {nav,peer} = bound;
+      const image = observation.peerImage;
+      // selectedLinks can also use a marker on an ancestor. A simultaneous
+      // write there leaves selection uncertain even if it was reversed.
+      const selectionWrite = records.some(r => r.type === 'attributes' && r.target.contains(nav) &&
+        ['aria-current','aria-selected','class'].includes(r.attributeName));
+      const comparisons = new Map();
+      for (const [target,name] of [[nav,'href'],[nav,'id'],[image,'src'],[image,'srcset'],[image,'id']]) {
+        if (!target) continue;
+        const batch = records.filter(r => r.type === 'attributes' && r.target === target && r.attributeName === name);
+        if (!batch.length) continue;
+        const comparison = compareWrites(batch);
+        const redundant = comparison === 'unchanged' && name !== 'id' && !selectionWrite && !!trial.binding &&
+          nav.contains(target) && d.shown(target) && (target === nav || d.account(target) === peer);
+        const result = {comparison,writes:batch.length,redundant,first:batch[0]};
+        for (const record of batch) comparisons.set(record,result);
+      }
+      return comparisons;
+    }
     function mutations(records) {
       if (!bound) return;
       const trial = observation?.trial;
       if (observation) sampleFocus();
+      let evidenceRecords = records;
       if (trial && !trial.invalidation) {
-        const change = d.reactionMutation(trial.target,trial.binding,bound,records);
+        const comparisons = observation.waitingNav && observation.focusDeadline && !trial.pin ?
+          navigationWrites(records,trial) : null;
+        function describe(record,reason,decision) {
+          log('inspection mutation', () => ({
+            ...trace.inspectionMutation(record,bound,observation.peerImage),reason,decision,
+            comparison:comparisons?.get(record)?.comparison || 'unknown',writes:comparisons?.get(record)?.writes,
+            row:trace.ref(trial.target.row),chip:trace.ref(trial.binding?.control),
+            pinned:!!trial.pin,waitingForFocus:!!observation.focusDeadline,documentFocus:lastFocus,focusChanges
+          }));
+        }
+        // Only the inspection classifier and repeated-write guard need this
+        // distinction. Removal, scope and binding checks see the entire batch.
+        if (comparisons?.size) {
+          evidenceRecords = records.filter(record => !comparisons.get(record)?.redundant);
+          for (const [record,result] of comparisons) {
+            if (result.redundant && record === result.first) {
+              describe(record,'unchanged navigation attribute','continue checking');
+            }
+          }
+        }
+        const change = d.reactionMutation(trial.target,trial.binding,bound,evidenceRecords);
         if (change) {
           const {reason,record} = change;
           if (!trial.pin && reason === 'presentation style') trial.baseline = null;
           else trial.invalidation = reason;
-          log('inspection mutation', () => ({
-            ...trace.inspectionMutation(record,bound),reason,row:trace.ref(trial.target.row),
-            chip:trace.ref(trial.binding?.control),pinned:!!trial.pin,waitingForFocus:!!observation.focusDeadline,
-            documentFocus:lastFocus,focusChanges
-          }));
+          describe(record,reason,trial.invalidation ? 'invalidate' : 'restart stabilization');
         }
       }
       const anchors = [bound.list,bound.main,bound.nav,bound.panel,bound.self,bound.composer];
@@ -179,7 +239,7 @@
       // A write and reversal can share one observer delivery. Current DOM
       // alone cannot prove what ownership or permission the intermediate UI showed.
       const writes = new Map();
-      const rewrites = records.filter(r => {
+      const rewrites = evidenceRecords.filter(r => {
         if (r.type !== 'attributes') return false;
         let names = writes.get(r.target);
         if (!names) writes.set(r.target,names = new Set());
@@ -320,6 +380,11 @@
             const focused = sampleFocus();
             if (first && index === 0 && !focused) {
               pass.focusDeadline = Math.min(until,now + 1000);
+              if (bound.peer && bound.nav instanceof HTMLAnchorElement) {
+                pass.waitingNav = bound.nav;
+                observer.observe(bound.nav,{attributes:true,subtree:true,attributeOldValue:true,
+                  attributeFilter:['href','src','srcset','id']});
+              }
               update('Waiting for Discord to regain focus. Close review to cancel.');
             }
             if (pass.focusDeadline && now >= pass.focusDeadline) {
@@ -328,6 +393,7 @@
             }
             if (!focused && !pass.focusDeadline) return expire(focusLost,'focus lost');
             if (focused && pass.focusDeadline) {
+              stopNavigationComparison();
               pass.focusDeadline = null;
               rowDeadline = Math.min(until,now + 500);
               log('focus readiness returned', () => ({documentFocus:focused}));
@@ -636,7 +702,9 @@
           }
         }
       }
-      observation = {rows,trial:null,excluded:new Set(),stage:'recognition',discover};
+      const peerImage = bound.peer && d.single(d.visible(bound.nav,'img').filter(el =>
+        el instanceof HTMLImageElement && d.account(el) === bound.peer));
+      observation = {rows,trial:null,excluded:new Set(),stage:'recognition',discover,peerImage};
       update('Checking reaction controls on already-loaded messages. Close review to cancel.');
       const recognitionHosts = scroller ? pending.slice(0,8) : [];
       if (pending.length > recognitionHosts.length) log('viewport budget reached', () => ({

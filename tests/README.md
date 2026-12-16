@@ -65,6 +65,18 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 
 ## Recorded validation
 
+### Test 22 selected navigation
+
+The [owner’s observations and next inspection](../docs/live-compatibility.md#test-22-selected-navigation-during-focus-return) distinguish initially held controls from new discoveries. The fixture uses a prior synthetic rebind to establish three document holds, closes review and reopens it on the same 12-row DM. All six normal reactions are interactive at recognition. The first two held chips share one original row and the third is on another row. The bounded wait starts with a real available hit at scroll offset 234. A simulated focus signal returns after 250 ms.
+
+On `e653c35`, separate same-value assignments to the selected link’s `href` and its image’s `src` or `srcset` each rejected the first preparation and verified the other two. A changed `src` with the same peer identity produced the same result. Two identical `href` assignments in one delivery ended the scan. These synthetic writes establish a verifier limitation. The actual Test 22 write remains unknown.
+
+With this change, two interleaved identical assignments per attribute allow all three preparations. A genuine source change still rejects the first visit before stabilization. Both cases preserve nine admitted targets, three execution holds across rescan and zero inspection claims or clicks with recording on and off. The tests check fresh samples, later pins, report privacy, transient reversals, missing versus empty values, namespaces, unavailable old values, ambiguous images, ID writes, replacements and separate evidence changes in the same batch. A same-value link write during stabilization or after pinning still invalidates the visit. The Test 21 account mutation, focus loss, timeout, cancellation, geometry and native date regressions remain in the suite.
+
+On Debian 13.7 with headless Chromium 156.0.8078.79, Playwright 1.62.0, Python 3.12.14 and Node 24.22.3, `python -X utf8 tests/run.py` passed **1,175 checks with zero failures**, including 510 live-adapter and 36 diagnostics checks. All 44 new checks also passed separately with instrumentation of later pin readiness. The 108 intercepted production scenarios recorded zero automated clicks. Native date editing, the picker, regional examples, inclusive filtering, DST and zone invalidation passed offline. Syntax checks covered 16 JavaScript and seven Python files. MV3 still requests only `activeTab` and `scripting` with no host permissions. Privacy, the 16-file package, MIT license byte comparison and Git whitespace checks passed.
+
+`CHROMIUM=/usr/bin/chromium python -X utf8 tests/installed.py` stopped before installation because Chromium rejected its SUID sandbox helper. No sandbox settings were changed. Simulated focus does not establish native toolbar handoff. Installed operation, assistive technology, Windows, Brave, Google Chrome, signed-in Discord, live date filtering and live actions were untested in this run.
+
 ### Test 21 inspection and native date fields
 
 The [Test 21 notes](../docs/live-compatibility.md#test-21-focus-and-date-fields) cover the owner’s run and the next inspection-only test. The offline fixture supplies two standard reactions on one original host, a real covering element, simulated document focus and an optional synthetic account-control attribute change. A separate comparison on `d7ccdab` reproduced an unfocused, obstructed start followed by an available hit and an account or access rejection. With the same write the revised code rejected the first visit before stabilization. Both builds verified the second chip, held both identities and made zero clicks. This comparison cannot identify the live mutation.

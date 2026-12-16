@@ -51,7 +51,7 @@
         role:roles.has(el.getAttribute('role')) ? el.getAttribute('role') : null,
         classes:stems.filter(stem => [...el.classList].some(name => name.startsWith(stem + '_'))), panel:el === panel};
     }
-    function inspectionMutation(record,bound) {
+    function inspectionMutation(record,bound,peerImage) {
       const concerns = el => el.contains(record.target) || [...record.removedNodes].some(n => n.contains(el));
       const area = concerns(bound.self) ? 'account identity' : concerns(bound.nav) ? 'selected navigation' :
         concerns(bound.composer) ? 'writable composer' : 'other evidence';
@@ -61,7 +61,14 @@
         ['aria-current','aria-selected','aria-pressed','aria-checked'].includes(name) ? 'selection' :
         ['contenteditable','aria-readonly','aria-disabled','disabled','inert'].includes(name) ? 'access' :
         ['class','style','hidden','aria-hidden'].includes(name) ? 'presentation' : 'other';
-      return {area,attribute,category:record.type,target:ref(record.target)};
+      const el = record.target;
+      const attributeName = attribute && attribute !== 'other' ? name : undefined;
+      const role = el.getAttribute?.('role');
+      const navigation = el === bound.nav ? 'bound link' : el === peerImage ? 'bound peer image' :
+        bound.nav.contains(el) ? 'other descendant' : concerns(bound.nav) ? 'link removed' : undefined;
+      return {area,attribute,attributeName,category:record.type,target:ref(el),navigation,
+        tag:tags.has(el.localName) ? el.localName : 'other',role:roles.has(role) ? role : null,
+        namespaced:attributeName ? record.attributeNamespace !== null : undefined};
     }
     function position(el, sample) {
       if (!el) return null;

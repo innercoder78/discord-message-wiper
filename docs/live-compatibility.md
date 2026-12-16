@@ -448,6 +448,49 @@ The popup still reads canonical `YYYY-MM-DD` values. Inclusive local boundaries,
 2. Close review when the scan finishes or stops. Export in the same tab before recording again or reloading. Check the unique DM match, focus and mutation sequence, both original chip references, hits, samples, pin outcomes, holds, special exclusions and zero dispatches. Distinguish the final hit count from readiness. Keep failures and omissions in the results.
 3. Separately check empty, focused, incomplete, invalid, selected and cleared dates on the customized Windows setup in both themes. Try keyboard editing, calendar access and Everything. Compare a December 1, 2026 review against known local-day endpoints and adjacent dates. Share only aggregate results and fixed categories. Keep reports, identifiers, conversation content and screenshots private. Platform authorization and release remain on hold.
 
+## Test 22 selected navigation during focus return
+
+### Confirmed on merged PR #47
+
+The owner used Brave on Windows with Discord Web after Nitro expiry. Account and one-on-one DM verification passed with one matching profile control. Of 12 loaded rows, two special records were excluded. Six own messages and six standalone normal reactions qualified. Five standalone reactions were standard and one was custom. All six were recognized initially, with zero simplified eligible hosts, new discoveries or incomplete reaction rows. **Three standard reactions were already held at recognition.** Their earlier history is unknown. Nine targets entered the restricted plan. Three reaction controls passed final hit testing, while two of the three held preparations passed.
+
+The passive snapshot also recognized a selected, enabled custom Super Reaction on an own message and an unselected standard Super Reaction on a peer message. The own message was in the deletion plan, so the selected reaction did not qualify separately. No removal was attempted. The passive snapshot and the timeline assign references independently. The chip and row numbers below belong only to the timeline.
+
+| Elapsed time | Observation |
+| --- | --- |
+| 20–24 ms | Scan began without document focus, verified scope and recognized all six reactions. Preparation began at history offset 234. |
+| 27 ms | Chip 6 on row 5 was reachable while waiting for focus. There was no panel obstruction or inspection pin. |
+| 273 ms | The first observed transition showed focus true. The observer reported an attribute in selected navigation, grouped as “identity or link”, during the wait and before pinning. |
+| 299–300 ms | The focus wait succeeded. The first visit failed for account or access evidence before stabilization, with the hit still available. |
+| 306–532 ms | Chip 7 on row 5 passed four stable samples at 474 ms, pin creation at 476 ms and later verification. |
+| 538–758 ms | Chip 10 on row 9 passed four stable samples at 700 ms, pin creation at 701 ms and later verification. |
+| 767–37,886 ms | The scan finished at 767 ms. Review closed at 37,886 ms. All three holds remained. The timeline contained 46 events, zero omissions and zero destructive dispatches. |
+
+The recorded offset stayed at 234 throughout preparation. The evidence shows a successful focus handoff and an early verification rejection. There was no observed focus timeout, geometry failure or failed hit on the first control.
+
+### What remains unknown
+
+The original category combined `href`, `src`, `srcset` and `id`. It did not record which attribute was written or whether its value changed. A redundant write is one possible explanation. A genuine change produced the same rejection in the [offline comparison](../tests/README.md#test-22-selected-navigation). Observer delivery time cannot identify the write time or establish a causal relationship with focus. The live cause remains unresolved.
+
+### Inspection rule and diagnostics
+
+During the first held control’s bounded focus wait in a DM, the session requests attribute history on the selected link subtree. The document observer remains active. Only the original selected link’s `href` and the original unique visible peer image’s `src` or `srcset` can qualify. A bound control is required. For each element and attribute, every old value in the delivery must match the final present value exactly. The next record’s old value reveals any intermediate write. Absence differs from an empty string. Changes and reversals invalidate verification. Namespaced, ambiguous, detached or incomplete evidence cannot qualify. ID writes and replacements retain their restrictions.
+
+An unchanged assignment allows inspection to continue checking evidence. It cannot clear a prior failure or hide a separate invalidating write. Scope, account, peer, access, original host, author, date, identity and selection checks still run. Four fresh stable samples over at least 150 ms and a later inspection-only pin check remain necessary. The exception ends before stabilization. Pin and execution rules are unchanged. Dynamic and rebound identities stay held across rescans and panel reopening in the same document.
+
+With recording enabled, compare the allowlisted name, tag and role, navigation relationship, local target reference, comparison, write count where available, focus, wait, pin and decision. A comparison may be unknown outside this narrow observation window. Follow the same timeline chip to its final preparation result or cancellation. The verifier runs independently of recording. Raw attribute values stay local to observer processing and are never saved, hashed or exported.
+
+### Native date presentation
+
+The owner confirmed **Select date** on an empty unfocused field, `dd-----yyyy` while editing the empty native control, and correct native regional formatting after selection. This matches the intended presentation on that customized Windows configuration. The picker and keyboard segments are unchanged. Live date-range filtering and broader Windows regional compatibility still need separate validation.
+
+### Next controlled inspection
+
+1. In a controlled disposable one-on-one DM, privately note the expected counts. Use the same document if testing previously held controls. Enable **Record Diagnostics**, both operations and **Everything currently loaded**. Open review from the toolbar and let focus return without interacting with the page. **Never confirm or press Start.**
+2. Close review after the scan finishes or stops. Export from the same tab before another recording or reload. Distinguish initial holds from discoveries. If no held control or qualifying mutation appears, record that the case was unobserved. Do not force a DOM change.
+3. Match each mutation to its timeline chip. Check the exact category, comparison and decision, then the hit, four samples, later pin result and execution hold. Record failures, omissions and any timeouts. Confirm zero dispatches. Reopen review in the same document to check hold retention without starting execution.
+4. Share only aggregate counts and fixed categories. Keep reports, screenshots, identifiers and conversation details private. Test date endpoints separately in review only. Platform authorization and release remain on hold.
+
 ## Diagnostic evidence
 
 **Record Diagnostics** captures a read-only snapshot before the scan and retains its execution timeline in the same report. A failed scope check can coexist with individually verified row evidence. The popup can export the report after the panel closes or collect a standalone snapshot. [Recording and export](../README.md#record-diagnostics)
