@@ -35,11 +35,15 @@
       <option value="voice-chat" disabled>Voice Channel Text Chat (unavailable)</option>
     </select></label>
     <label>Exact Display Name for message deletion<input id="display-name" type="text" autocomplete="off" spellcheck="false"></label>
-    <div class="dates"><label>From<input id="from" type="date"></label><label>To<input id="to" type="date"></label></div>
+    <small id="date-help">Use the calendar to select each date. The format may follow your regional settings, even if the empty field shows dashes.</small>
+    <div class="dates">
+      <label>From<input id="from" type="date" aria-describedby="date-help date-range"></label>
+      <label>To<input id="to" type="date" aria-describedby="date-help date-range"></label>
+    </div>
+    <small id="date-range">Dates include both days in your local time zone. Reactions use the original date of their message.</small>
     <label><input id="all" type="checkbox"> Everything currently loaded</label>
     <label><input id="messages" type="checkbox" checked> Delete my messages</label>
     <label><input id="reactions" type="checkbox" checked> Remove my standalone reactions</label>
-    <small>Dates include both days in your local time zone. Reactions use the original date of their message.</small>
     <button id="scan" disabled>Open review in Discord</button>
   </fieldset>
   </div>

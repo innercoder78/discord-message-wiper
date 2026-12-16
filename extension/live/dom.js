@@ -135,24 +135,33 @@
       .filter(el => !el.closest(outsideHeader));
     return [...regions,header,...toolbars];
   }
-  function profileToggle(button) {
-    if (button.closest(outsideHeader) || button.closest('[aria-hidden="true"],[inert]')) return false;
+  // Return the first failed check so inspection and verification use the same rules.
+  function profileToggleRejection(button) {
+    if (button.closest(outsideHeader)) return 'excluded region';
+    if (button.closest('[aria-hidden="true"],[inert]')) return 'aria-hidden or inert';
     const toggle = /^(?:Show|Hide) User Profile$/i;
     const name = button.getAttribute('aria-label');
-    if (!button.hasAttribute('aria-labelledby') && name !== null) return toggle.test(name.trim());
+    if (!button.hasAttribute('aria-labelledby') && name !== null) {
+      return toggle.test(name.trim()) ? null : 'unrecognized aria-label';
+    }
     // Text on a header button can also be a participant's name. Require a
     // toolbar toggle with the corresponding expanded state for text-derived names.
-    if (!button.closest(toolbarSelector)) return false;
+    if (!button.closest(toolbarSelector)) return 'text outside toolbar';
     let source = button;
     if (button.hasAttribute('aria-labelledby')) {
       const id = button.getAttribute('aria-labelledby').trim();
-      if (!id || /\s/.test(id)) return false;
+      if (!id || /\s/.test(id)) return 'expected one label reference';
       source = document.getElementById(id);
-      if (!source || !button.contains(source) || !shown(source) || !uniqueId(source)) return false;
+      if (!source) return 'missing label target';
+      if (!button.contains(source)) return 'external label target';
+      if (!shown(source)) return 'hidden label target';
+      if (!uniqueId(source)) return 'duplicate label ID';
     }
     const text = source.innerText?.trim();
-    if (!toggle.test(text) || (name !== null && name.trim().toLowerCase() !== text.toLowerCase())) return false;
-    return button.getAttribute('aria-expanded') === (/^Hide/i.test(text) ? 'true' : 'false');
+    if (!toggle.test(text)) return 'unrecognized label text';
+    if (name !== null && name.trim().toLowerCase() !== text.toLowerCase()) return 'conflicting labels';
+    return button.getAttribute('aria-expanded') === (/^Hide/i.test(text) ? 'true' : 'false') ?
+      null : 'missing or inconsistent expanded state';
   }
   function dmHeaderEvidence(main, regions) {
     const headers = regions.filter(el => el.matches('header,' + channelHeader));
@@ -160,12 +169,24 @@
     const primary = single(candidates.filter(el => !candidates.some(parent => parent !== el && parent.contains(el))));
     if (!primary) return {primary:null, toggles:[]};
     const buttons = 'button,[role="button"]';
-    if (main.parentElement.contains(primary)) return {primary, toggles:visible(primary,buttons).filter(profileToggle)};
+    const sibling = !main.parentElement.contains(primary);
     // headerRegions includes only the depth-checked toolbars from this sibling section.
-    const toolbar = single(regions.filter(el => el !== primary && primary.contains(el)));
-    const toggles = toolbar ? visible(toolbar,buttons).filter(el =>
-      el.closest(toolbarSelector) === toolbar && el.closest('header,' + channelHeader) === primary && profileToggle(el)) : [];
-    return {primary, toggles};
+    const toolbars = sibling ? regions.filter(el => el !== primary && primary.contains(el)) : [];
+    const toolbar = single(toolbars);
+    function rejection(el) {
+      if (!el.matches(buttons)) return 'not a button';
+      if (!shown(el)) return 'not visible';
+      if (sibling) {
+        if (!toolbar) return toolbars.length ? 'multiple bound toolbars' : 'no bound toolbar';
+        if (!toolbar.contains(el) || el === toolbar) return 'outside bound toolbar';
+        if (el.closest(toolbarSelector) !== toolbar) return 'different toolbar owner';
+        if (el.closest('header,' + channelHeader) !== primary) return 'different header owner';
+      }
+      return profileToggleRejection(el);
+    }
+    const root = sibling ? toolbar : primary;
+    const toggles = root ? all(root,buttons).filter(el => rejection(el) === null) : [];
+    return {primary, toggles, sibling, toolbars, rejection};
   }
   function channelIconNames(nav) {
     const icons = visible(nav, 'svg').filter(svg => !svg.closest('button,[role="button"]'));
@@ -829,7 +850,7 @@
     scope, sameScope, rowInfo, reviewedHost, reactions, exactChip, prepareReaction, reactionMutation, reactionReason, inspectMore, clickability, reactionHit, uniqueId, menuEvidence, boundToRow, surfaceControls, feedback,
     EvidenceError, account, currentAccount, accountPanels, profileControls, activeRoute, selectedLinks, writableComposers,
     accountSources, rowSelectors,
-    headerSelector, headerRegions, dmHeaderEvidence, channelIconNames, reactionPlacement, controls,
+    headerSelector, toolbarSelector, headerRegions, dmHeaderEvidence, channelIconNames, reactionPlacement, controls,
     rowId, nested, historySelector, panelSelector, stripSelector, profileSelector, settingsSelector, wrapperSelector,
     composerSelector, reactionSelector, messageWrapper, addReaction});
 })();

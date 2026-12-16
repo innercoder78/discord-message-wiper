@@ -264,6 +264,72 @@
   const dmHeader = d.dmHeaderEvidence(main,headers);
   const headerCandidates = select(document,d.headerSelector);
   const sampledHeaders = [...new Set([...headers,...headerCandidates])].slice(0,sampleLimit);
+  // Index IDs once so a duplicate never looks like a unique relationship.
+  const targets = new Map();
+  for (const el of select(document, '[id]')) {
+    const match = targets.get(el.id);
+    if (match) match.count++;
+    else targets.set(el.id, {el, count:1});
+  }
+
+  // These observations never supply a name to the matcher. Compare only the
+  // profile vocabulary and never export the underlying text or ID references.
+  function profileWord(value) {
+    if (value == null) return 'absent';
+    if (!value.trim()) return 'empty';
+    switch (uiLabel(value)) {
+      case 'Show User Profile': return 'show';
+      case 'Hide User Profile': return 'hide';
+      default: return 'other';
+    }
+  }
+  function labelLinks(el, attribute) {
+    const tokens = (el.getAttribute(attribute) || '').trim().split(/\s+/).filter(Boolean);
+    return {count:tokens.length, links:tokens.slice(0,sampleLimit).map(token => {
+      const match = targets.get(token);
+      if (!match || match.count !== 1) return {target:match ? 'duplicate' : 'missing'};
+      const target = match.el;
+      const visible = d.shown(target);
+      return {target:el.contains(target) ? 'inside' : 'external', node:describe(target),
+        tooltip:target.matches('[role="tooltip"]'), visible,
+        text:visible ? profileWord(target.innerText) : 'unavailable'};
+    })};
+  }
+  function profileCandidate(el) {
+    const label = profileWord(el.getAttribute('aria-label'));
+    const title = profileWord(el.getAttribute('title'));
+    const description = profileWord(el.getAttribute('aria-description'));
+    const visible = d.shown(el);
+    const text = visible ? profileWord(el.innerText) : 'unavailable';
+    const labelledBy = labelLinks(el,'aria-labelledby');
+    const describedBy = labelLinks(el,'aria-describedby');
+    const source = el.hasAttribute('aria-labelledby') ? 'aria-labelledby' :
+      el.hasAttribute('aria-label') ? 'aria-label' : 'innerText';
+    const words = [label,title,description,text,...labelledBy.links.map(link => link.text),...describedBy.links.map(link => link.text)]
+      .filter(word => word === 'show' || word === 'hide' || word === 'other');
+    const agreement = words.length < 2 || words.every(word => word === 'other') ? 'unknown' :
+      words.every(word => word === words[0]) ? 'agree' : 'disagree';
+    return {node:describe(el), toolbar:describe(el.closest(d.toolbarSelector)),
+      visible, disabled:!!el.closest(':disabled,[aria-disabled="true"],[inert]'),
+      source, label, title, description, text, labelledBy, describedBy, agreement,
+      rejection:dmHeader.rejection(el)};
+  }
+  function profileInspection() {
+    const {primary, sibling, toolbars, toggles} = dmHeader;
+    if (!primary) return {result:'no unique header'};
+    // Sample controls before decorated wrappers and labelled icons.
+    const candidates = [...new Set([
+      ...select(primary,controls + ',a[href],[tabindex]'),
+      ...select(primary,'[aria-labelledby],[aria-describedby],[aria-description],[aria-label],[title]')
+    ])];
+    return {
+      placement:sibling ? 'sibling' : 'content',
+      requiredToolbars:sample(toolbars),
+      result:toggles.length > 1 ? 'multiple matches' : toggles.length ? 'one match' : 'no match',
+      count:candidates.length, omitted:Math.max(0,candidates.length - sampleLimit),
+      candidates:candidates.slice(0,sampleLimit).map(profileCandidate)
+    };
+  }
   const conversation = {
     check:outcome(scope),
     route:routePattern(location.pathname),
@@ -296,7 +362,8 @@
       headings:sample(select(region,'h1,h2,h3,[role="heading"]'))
     })),
     primaryHeader:describe(dmHeader.primary),
-    matchedDmProfileControls:sample(dmHeader.toggles)
+    matchedDmProfileControls:sample(dmHeader.toggles),
+    dmProfile:guild === '@me' ? profileInspection() : null
   };
 
   const exactRows = select(document, d.rows);
@@ -400,13 +467,6 @@
       d.surfaceControls(surface, controls + ',[role="menuitem"],[role="heading"],h1,h2,h3'))),
     feedback:sample(feedback)
   };
-  // Index IDs once so a duplicate never looks like a unique relationship.
-  const targets = new Map();
-  for (const el of select(document, '[id]')) {
-    const match = targets.get(el.id);
-    if (match) match.count++;
-    else targets.set(el.id, {el, count:1});
-  }
   // Follow message-specific labels on sampled wrappers, including headers outside
   // the row sample. Other accessibility edges only point to already reported nodes.
   for (const row of priority) {
