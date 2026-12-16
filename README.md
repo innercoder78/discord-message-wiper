@@ -2,7 +2,7 @@
 
 This unpacked Chrome extension inspects messages loaded in the active Discord Web tab. It can use Discord’s visible controls to delete an identified message of yours or remove your selected reaction on a retained message. **One-on-one DMs and ordinary server text channels have experimental adapters. A passive server-channel diagnostic informed the structural checks. End-to-end actions in a signed-in client remain unverified.** Group DMs, announcements, threads, forum posts and voice chat remain unavailable.
 
-In Test 21, DM verification passed. Two newly discovered reactions stayed held. An account or access mutation invalidated the first inspection as focus returned. Its cause remains unknown. Inspection now waits up to one second for Discord to regain focus before checking for a stable, reachable reaction. If focus times out, the scan stops. [Test 21 findings and next inspection](docs/live-compatibility.md#test-21-focus-and-date-fields)
+In Test 22, focus returned and two of three already-held reactions passed inspection. A selected sidebar mutation invalidated the first visit. Its cause remains unknown. During the one-second DM focus wait, inspection can now distinguish a verified same-value link or peer image write from a change. All three reactions stay held from execution. [Test 22 findings and next inspection](docs/live-compatibility.md#test-22-selected-navigation-during-focus-return)
 
 ## Install for a controlled test
 

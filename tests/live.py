@@ -332,7 +332,7 @@ def live_checks(browser):
             r.abort()
     ctx.route("**/*", route)
 
-    def scene(dm=False, toolbar=None):
+    def scene(dm=False, toolbar=None, count_pins=False):
         path, html = scene_markup(dm, toolbar)
         page.goto("https://discord.com" + path)
         page.set_content(html)
@@ -341,6 +341,19 @@ def live_checks(browser):
             document.addEventListener('click', e => gestures.push(e.target.getAttribute('aria-label') || e.target.textContent));
         }""")
         for name in ("filters", "dom", "diagnostics", "trace", "session"):
+            if count_pins and name == "session":
+                page.evaluate("""() => {
+                    const dom=DiscordWiperDOM;
+                    window.pins=[];
+                    window.claims=0;
+                    globalThis.DiscordWiperDOM={...dom,prepareReaction(...args) {
+                        const pin=dom.prepareReaction(...args);
+                        if (!pin) return null;
+                        pins.push([pin.control,args[3].inspectionOnly]);
+                        return {...pin, get invalidation(){return pin.invalidation;},
+                            claim(){claims++; return pin.claim();}};
+                    }};
+                }""")
             page.add_script_tag(content=(ROOT / "extension/live" / (name + ".js")).read_text(encoding="utf-8"))
         reconnect()
 
@@ -947,6 +960,222 @@ def live_checks(browser):
         assert page.evaluate("sent.at(-1).targets[0].held")
         page.evaluate("disconnect()")
         reconnect()
+
+    # Test 22. Use a prior synthetic rebind solely to seed the document holds.
+    # The owner's report cannot establish their origin. All six controls are
+    # interactive before this scan. Only the focus signal is simulated.
+    def navigation_scene(recording=True, setup=""):
+        scene(dm=True, count_pins=True)
+        rows = []
+        reactions = {1: custom_super, 5: NORMAL_CHIP + thumb, 9: NORMAL_CHIP,
+                     10: thumb + custom_chip(asset, "png"), 11: thumb + unselected(SUPER_CHIP)}
+        for i in range(1, 13):
+            mid = str(int(continuation) + i)
+            author = PEER if i in (5, 9, 10, 11) else ACCOUNT
+            kind = 'systemMessage_fixture' if i in (8, 12) else ''
+            rows.append(f"""<li id="chat-messages-{CHANNEL}-{mid}" class="{kind}">
+                <div class="message_fixture" aria-describedby="message-reactions-{mid}">
+                <h3><a id="message-username-{mid}" href="/users/{author}">Same name</a></h3>
+                <time id="message-timestamp-{mid}" datetime="2026-11-11T12:00:00Z">12:00</time>
+                <div id="message-accessories-{mid}"><div id="message-reactions-{mid}" role="group"
+                class="reactions_fixture">{reactions.get(i, '')}</div></div></div></li>""")
+        page.evaluate("""async html => {
+            const list=document.querySelector('ol');
+            list.style.cssText='overflow:auto;height:450px';
+            list.innerHTML=html;
+            for (const row of list.children) row.style.height='75px';
+            list.scrollTop=234;
+            [...list.querySelectorAll('.reactionInner_fixture')].slice(1,4).forEach((c,i)=>{
+                c.style.cssText='position:fixed;left:340px;width:50px;top:'+(140+i*60)+'px';
+                c.classList.add('toHold');
+            });
+            window.nav=document.querySelector('nav a');
+            window.avatar=nav.querySelector('img');
+            avatar.srcset=avatar.getAttribute('src')+' 1x';
+            avatar.setAttribute('role','presentation');
+            await Promise.all([...document.images].map(img=>img.decode()));
+        }""", ''.join(rows))
+        page.evaluate("() => {" + setup + "}")
+        first = scan()
+        assert len(first["targets"]) == 12 and not any(t["held"] for t in first["targets"]), first
+        page.evaluate("""() => {
+            for (const c of document.querySelectorAll('.toHold')) c.replaceWith(c.cloneNode(true));
+        }""")
+        keys = page.evaluate("sent.at(-1).targets.filter(t=>t.held).map(t=>t.key)")
+        assert keys == [str(int(continuation)+i)+"/"+emoji+"/normal" for i,emoji in ((5,"👀"),(5,"👍"),(9,"👀"))]
+        page.evaluate("""() => {
+            disconnect();
+            window.focused=false;
+            document.hasFocus=()=>focused;
+        }""")
+        reconnect()
+        page.clock.pause_at(page.evaluate("new Date(Date.now()+1000).toISOString()"))
+        scan(recordDiagnostics=recording)
+        page.clock.run_for(250)
+        assert page.evaluate("sent.at(-1).note.includes('regain focus') && !pins.length && !claims && !gestures.length")
+        return keys
+
+    def navigation_return(action, delay=0):
+        page.evaluate("""() => {
+            focused=true;
+            window.dispatchEvent(new Event('focus'));
+        }""")
+        if delay:
+            page.clock.run_for(delay)
+        page.evaluate("""() => {
+            const control=document.querySelector('.toHold'), selfLink=document.querySelector('aside a');
+            const composer=document.querySelector('[contenteditable]'), href=nav.getAttribute('href');
+            const src=avatar.getAttribute('src'), srcset=avatar.getAttribute('srcset');
+        """ + action + "}")
+        page.clock.run_for(1800)
+        page.clock.resume()
+        assert page.evaluate("!claims && !gestures.length && !discordWiperActionInProgress()")
+        return page.evaluate("sent.at(-1)")
+
+    same_link = "nav.setAttribute('href',href);"
+    same_image = "avatar.setAttribute('src',src);avatar.setAttribute('srcset',srcset);"
+    changed_image = "avatar.setAttribute('src',src+'?PrivateChange');"
+    for recording in (False, True):
+        for changed in (True, False):
+            keys = navigation_scene(recording)
+            result = navigation_return(changed_image if changed else (same_link + same_image) * 2)
+            pins = page.evaluate("""() => pins.map(([el,inspection])=>
+                inspection && [...document.querySelectorAll('.toHold')].indexOf(el))""")
+            check(f"Test 22 initial holds, changed {changed}, recording {recording}",
+                  result["state"] == "review" and result["loaded"] == 12 and
+                  result["exclusions"] == {"Special message type": 2} and not result["incompleteReactionRows"] and
+                  not any(result["dynamic"].values()) and len(result["targets"]) == 12 and
+                  [t["key"] for t in result["targets"] if t["held"]] == keys and
+                  sum(t.get("controlState") == "available" for t in result["targets"]) == 3 and
+                  pins == ([1,2] if changed else [0,1,2]))
+            if recording:
+                report = page.evaluate("discordWiperDiagnostics.latest()")
+                events = report["executionDiagnostics"]["events"]
+                recognized = events_of("reaction eligible")
+                wait, = events_of("focus readiness waiting")
+                transition, = events_of("document focus changed")
+                returned, = events_of("focus readiness returned")
+                changes = events_of("inspection mutation")
+                starts = events_of("viewport stabilization began")
+                stable = events_of("viewport stabilized")
+                created = events_of("inspection pin created")
+                finals = events_of("reaction preparation checked")
+                complete, = events_of("scan complete")
+                check("Test 22 reachable before focus, one bounded wait and later exact pins",
+                      len(recognized) == 6 and all(e["source"] == "initial" and e["variant"] == "normal" for e in recognized) and
+                      sum(e["identity"] == "custom asset" for e in recognized) == 1 and
+                      [e["chip"] for e in recognized if e["executionHeld"]] == [e["chip"] for e in finals] and
+                      complete["admitted"] == 9 and complete["held"] == 3 and
+                      wait["hit"] == "available" and not wait["documentFocus"] and not wait["panelHit"] and
+                      wait["ms"] < transition["ms"] <= changes[0]["ms"] < returned["ms"] <= finals[0]["ms"] and
+                      finals[0]["row"] == finals[1]["row"] != finals[2]["row"] and
+                      [e["ready"] for e in finals] == [not changed,True,True] and
+                      all(e["executionHeld"] and e["hit"] == "available" and e["pinned"] == e["ready"] for e in finals) and
+                      len(starts) == len(stable) == len(created) == len(pins) and
+                      all(a["chip"] == b["chip"] == c["chip"] == f["chip"] and b["samples"] == 4 and
+                          b["ms"]-a["ms"] >= 150 and c["ms"] < f["ms"]
+                          for a,b,c,f in zip(starts,stable,created,finals[int(changed):])) and
+                      not events_of("history scroll changed") and not events_of("dispatch") and
+                      all(e["historyScroll"]["scroll"][1] == 234 for e in events if e.get("historyScroll")))
+                check("Test 22 fixed categories and local references without private values",
+                      not report["executionDiagnostics"]["omitted"] and
+                      [e["attributeName"] for e in changes] == (["src"] if changed else ["href","src","srcset"]) and
+                      all(e["area"] == "selected navigation" and e["category"] == "attributes" and
+                          e["attribute"] == "identity or link" and e["chip"] == wait["chip"] and
+                          e["documentFocus"] and e["focusChanges"] == 1 and e["waitingForFocus"] and not e["pinned"] and
+                          e["comparison"] == ("changed" if changed else "unchanged") and
+                          e["decision"] == ("invalidate" if changed else "continue checking") and
+                          e["writes"] == (1 if changed else 2) for e in changes) and
+                      changes[-1]["navigation"] == "bound peer image" and changes[-1]["tag"] == "img" and
+                      changes[-1]["role"] == "presentation" and
+                      (finals[0]["invalidation"] == "account or access evidence" if changed else
+                       changes[0]["navigation"] == "bound link" and changes[0]["tag"] == "a" and
+                       changes[0]["target"] != changes[1]["target"] == changes[2]["target"]) and
+                      all(token not in str(report) for token in ("PrivateChange","PrivateEmoji",str(asset),ACCOUNT,PEER,
+                          CHANNEL,"Same name","/channels/@me/"+CHANNEL,"cdn.discordapp.com","oldValue","newValue")))
+            scan()
+            page.clock.run_for(1000)
+            check("Test 22 rescan retains all three exact holds",
+                  page.evaluate("sent.at(-1).targets.filter(t=>t.held).map(t=>t.key)") == keys and
+                  page.evaluate("!claims && !gestures.length"))
+
+    # Preserve both levels of rejection. A changed but still recognizable
+    # source can fail one visit. Repeated protected writes can end the scan.
+    for label,setup,action,name,comparison,ended in (
+        ("href", "", "nav.href=href+'0'", "href", "changed", True),
+        ("srcset", "", "avatar.srcset=src+' 2x'", "srcset", "changed", False),
+        ("href reversal", "", "nav.href=href+'0';nav.href=href", "href", "reverted", True),
+        ("src reversal", "", changed_image+"avatar.src=src", "src", "reverted", True),
+        ("interleaved reversal", "", same_link+"avatar.srcset=src+' 2x';"+same_link+"avatar.srcset=srcset",
+         "srcset", "reverted", False),
+        ("missing to empty", "avatar.removeAttribute('srcset')", "avatar.srcset=''", "srcset", "changed", False),
+        ("empty to missing", "avatar.srcset=''", "avatar.removeAttribute('srcset')", "srcset", "changed", False),
+        ("missing restored", "avatar.removeAttribute('srcset')", "avatar.srcset='';avatar.removeAttribute('srcset')",
+         "srcset", "reverted", False),
+        ("namespace", "", "nav.setAttributeNS('urn:PrivateNamespace','x:href',href);"+same_link, "href", "unknown", True),
+        ("unchanged id", "nav.id='PrivateID'", "nav.id=nav.id", "id", "unchanged", False),
+        ("ancestor selection reversal", "nav.removeAttribute('aria-current');nav.parentElement.ariaSelected='true'",
+         same_link+"nav.parentElement.ariaSelected='false';nav.parentElement.ariaSelected='true'", "href", "unchanged", False),
+        ("changed id", "", "avatar.id='PrivateID'", "id", "changed", False),
+        ("old value unavailable", """window.MutationObserver=class extends MutationObserver {
+            constructor(callback) {
+                super(records=>{
+                    for (const r of records) {
+                        if (r.target===nav && r.attributeName==='href') Object.defineProperty(r,'oldValue',{value:undefined});
+                    }
+                    callback(records);
+                });
+            }
+        }""", same_link, "href", "unknown", False),
+        ("ambiguous image", "nav.append(avatar.cloneNode(true))", "avatar.src=src", "src", "unknown", False),
+    ):
+        navigation_scene(setup=setup)
+        result = navigation_return(action)
+        events = page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics.events")
+        invalid, = [e for e in events_of("inspection mutation") if e["decision"] == "invalidate"]
+        check("Test 22 rejects " + label,
+              result["state"] == ("ended" if ended else "review") and
+              invalid["attributeName"] == name and invalid["comparison"] == comparison and
+              invalid["namespaced"] == (label == "namespace") and
+              not events_of("reaction preparation checked")[0]["ready"] and
+              page.evaluate("pins.every(([el])=>el!==document.querySelector('.toHold'))") and
+              "PrivateNamespace" not in str(events) and "PrivateID" not in str(events))
+
+    for label,action in (
+        ("link replacement", "nav.replaceWith(nav.cloneNode(true))"),
+        ("detached peer", "avatar.remove();avatar.src=src"),
+        ("image replacement", "avatar.replaceWith(avatar.cloneNode(true))"),
+        ("selected link", "nav.ariaCurrent='false'"),
+        ("selection reversal", "nav.ariaCurrent='false';nav.ariaCurrent='page'"),
+        ("account", f"selfLink.href='/users/{PEER}'"),
+        ("peer", f"avatar.srcset='';avatar.src=src.replace('{PEER}','{ACCOUNT}')"),
+        ("composer", "composer.contentEditable='false'"),
+        ("access reversal", "composer.ariaDisabled='true';composer.ariaDisabled='false'"),
+        ("author", f"control.closest('li').querySelector('a').href='/users/{ACCOUNT}'"),
+        ("sent date", "control.closest('li').querySelector('time').dateTime='2026-12-01T00:00:00Z'"),
+        ("selection", "control.ariaPressed='false'"),
+        ("identity", "control.querySelector('img').alt='👍'"),
+        ("control removed", "control.remove()"),
+        ("control replaced", "control.replaceWith(control.cloneNode(true))"),
+        ("another conversation", "history.pushState({},'',href+'0')"),
+    ):
+        navigation_scene()
+        result = navigation_return(same_link + action)
+        events = page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics.events")
+        final = events_of("reaction preparation checked")[0]
+        check("Test 22 unchanged link cannot mask " + label,
+              not final["ready"] and not final["pinned"] and not events_of("dispatch") and
+              all(e["chip"] != final["chip"] for e in events_of("inspection pin created")) and
+              (result["state"] == "ended" or len([t for t in result["targets"] if t["held"]]) >= 3))
+
+    for delay in (75, 225):
+        navigation_scene()
+        navigation_return(same_link, delay)
+        events = page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics.events")
+        change, = events_of("inspection mutation")
+        check("Test 22 unchanged write still invalidates after handoff at " + str(delay),
+              not change["waitingForFocus"] and change["pinned"] == (delay == 225) and
+              change["decision"] == "invalidate" and not events_of("reaction preparation checked")[0]["ready"])
 
     # Test 21. Simulate the popup retaining focus while recognition scrolls.
     # The hit tests are real. Only the document focus signal is simulated.
