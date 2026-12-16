@@ -382,6 +382,40 @@ Validation used Debian 13.7, headless Chromium 156.0.8078.79, Playwright 1.62.0,
 4. Verify that every dynamic or rebound reaction stayed held and destructive dispatches were zero. Count the final review hits separately. If practical, repeat with recording off to compare aggregate holds, and close a separate recorded scan during preparation to verify cancellation.
 5. Share only versions, aggregate counts and fixed outcome categories. Keep raw reports, screenshots and conversation details private. Platform authorization and release remain on hold.
 
+## Test 20 DM verification and regional dates
+
+The owner ran the merged PR #45 build on Discord Web in Brave on Windows after Nitro expired. Account verification passed. The scan found one selected DM link, one history, one writable composer and two matched header regions. The header and sidebar carried matching peer avatar evidence. The report identified one primary header, sampled seven controls there and five in its nested toolbar, and matched **zero profile toggles**. The scan stopped before reaction preparation. The timeline contained three events, zero omissions and zero destructive dispatches.
+
+The owner confirmed that the profile sidebar was open and the tooltip read **Hide user profile**. The wording already matches the case-insensitive check. The report does not establish which element supplied it, whether it named the button at scan time, or whether the button passed placement and visibility checks. There is no evidence linking the failure to Nitro expiry or to a past call.
+
+### What the verifier needs
+
+The selected navigation link must identify a peer distinct from the current account. The scope check rejects conflicting header identity, group DM markers and competing conversation evidence. It requires one bound primary header and exactly one matching visible button or button role. For a sibling header the button must belong to the single direct or one-wrapper toolbar and to that header. A toolbar nested inside another cannot take its place.
+
+A direct `aria-label` can identify **Show User Profile** or **Hide User Profile** when there is no `aria-labelledby`. A text-derived label requires a toolbar and matching `aria-expanded` state. A referenced label must resolve to a single visible element within the button and agree with any direct label. A title, description, nearby tooltip, avatar, icon or sidebar alone cannot establish this binding. Test 20 supplies insufficient evidence for a new accepted layout. The same checks still decide scope.
+
+For a DM, `conversation.dmProfile` now reports placement, required toolbar references for sibling headers, match multiplicity and the first rejection for each sampled candidate. It samples up to 12 elements, prioritizing controls, and counts omissions. Compare the node and toolbar references with `primaryHeader`, `headerEvidence` and `matchedDmProfileControls` within that snapshot. The node graph supplies tag, role, ancestry and expanded state. Visibility and disabled state are separate observations. The source field records the matcher's naming path, which can differ from a browser's computed accessible name.
+
+Label, text, title and description categories identify show, hide, other, empty or absent values. Agreement compares available categories when at least one is a profile label. The report distinguishes missing, duplicate, internal and external targets for `aria-labelledby` and `aria-describedby`, including whether a unique target is a visible tooltip. An absent relationship at scan time cannot explain what may appear later on hover. These observations never authorize a match or trigger interaction.
+
+### Calls and reactions
+
+One of ten sampled rows was a completed call. It was correctly excluded as **Special message type**. A historical system record supplies neither a message nor a reaction target and does not by itself disqualify the conversation.
+
+The passive snapshot included one selected, enabled standard normal reaction and one selected, enabled custom normal reaction. It also showed 18 simplified presentations across seven rows. Simplified styling cannot establish ownership. Total eligibility, preparation, removal and Super Reaction behavior remain unknown for this run. The Test 19 recognition and stabilization logic and all dynamic and rebound execution holds remain in place.
+
+### Regional date fields
+
+The owner saw `dd-----yyyy` before selecting a date and `01-Dec-2026` afterward. Months and years were available in the picker. Selection worked in this observation. Both fields now describe how to use the calendar and why the empty display may contain dashes. Chrome still renders the native fields. The popup reads `YYYY-MM-DD` values, and the session rechecks the time zone and both inclusive local boundaries. **Everything currently loaded** ignores the saved dates. Supported scope remains the local Chrome MV3 extension on Discord Web.
+
+### Next controlled test (inspection only)
+
+1. Load the new unpacked build in desktop Chrome and refresh the controlled DM to start a fresh document. Record versions, language and the expected loaded counts privately. Use a disposable history. With the sidebar open, leave the pointer away from the header. Enable **Record Diagnostics**, select both operations and **Everything currently loaded**, and open review. Never confirm or press **Start**.
+2. Allow the scan to finish or stop. Close review and export the recorded report in the same tab before reloading or starting another recording. Repeat separately with the sidebar closed. No hover or click on a suspected toggle is needed during scanning.
+3. For each state verify the unique account, peer, history, navigation, composer and primary header. Compare the control's tag and role, nearest and required toolbar, label source, linked target uniqueness and location, tooltip role, label categories, expansion, visibility, disabled state, match count and rejection. Check omissions. If the control cannot be distinguished or the relationship is absent, keep the scan blocked. A new layout needs a unique, stable link from a rendered control in the bound header to the profile function in both states.
+4. If scope passes, compare the loaded and eligible counts, exclusions, normal and custom selections, simplified rows visited, stabilization samples, pin outcomes and held counts using the [Test 19 procedure](#controlled-live-test-19). Confirm that calls stay excluded, every dynamic or rebound reaction remains held and destructive dispatches stay at zero. Keep final review hits separate from preparation results.
+5. On the customized Windows setup, check empty and selected fields in both themes, keyboard access, calendar visibility and clipping. Pick December 1, 2026 for both dates and compare the review with known local-day messages and adjacent dates. Share only versions, fixed categories and aggregate results. Keep reports, screenshots and identifiers private. Platform authorization and release remain on hold.
+
 ## Diagnostic evidence
 
 **Record Diagnostics** captures a read-only snapshot before the scan and retains its execution timeline in the same report. A failed scope check can coexist with individually verified row evidence. The popup can export the report after the panel closes or collect a standalone snapshot. [Recording and export](../README.md#record-diagnostics)

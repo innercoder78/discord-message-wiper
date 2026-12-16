@@ -259,6 +259,113 @@ def calendar_checks(browser, local):
     return len(cases)
 
 
+def regional_date_checks(browser, local, popup):
+    # Intl examples illustrate regional formats independently of the OS date widget.
+    cases = [
+        ("en-GB", "01/12/2026"), ("en-US", "12/01/2026"), ("sv-SE", "2026-12-01"),
+        ("en-IN", "01-Dec-2026"), ("de-DE", "01.12.2026"),
+    ]
+    popup_js = (ROOT / "extension/popup/popup.js").read_text()
+    for locale, example in cases:
+        with browser.new_context(offline=True, service_workers="block", locale=locale,
+                                 timezone_id="America/New_York", viewport={"width":480, "height":540}) as ctx:
+            ctx.route("**/*", local)
+            page = ctx.new_page()
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(ORIGIN + popup)
+            # Capture the actual filter at the Chrome scripting boundary.
+            page.evaluate("""() => {
+                const location = {protocol:'chrome-extension:'};
+                const window = {close() {}};
+                const chrome = {
+                    tabs:{query:async () => [{id:1,url:'https://discord.com/channels/@me/200000000000001'}]},
+                    scripting:{executeScript:async ({args}) => {
+                        if (args) globalThis.sentFilter = args[0];
+                        return [{documentId:'fixture',result:args ? 'opened' : true}];
+                    }}
+                };
+            """ + popup_js + "}")
+            start, end = [page.get_by_label(name, exact=True) for name in ("From", "To")]
+            scan = page.locator("#scan")
+            page.locator("#display-name").fill("River")
+            assert scan.is_disabled()
+            page.keyboard.press("Tab")
+            assert start.evaluate("el => el === document.activeElement")
+            start.fill("2026-12-02")
+            assert scan.is_disabled()
+            end.fill("2026-12-01")
+            assert scan.is_disabled()
+            page.locator("#all").check()
+            assert start.is_disabled() and end.is_disabled() and scan.is_enabled()
+            scan.click()
+            assert page.evaluate("sentFilter.everything && sentFilter.from === null && sentFilter.to === null")
+            page.locator("#all").uncheck()
+            assert start.input_value() == "2026-12-02" and end.input_value() == "2026-12-01" and scan.is_disabled()
+            start.fill("2026-12-01")
+            assert scan.is_enabled()
+            page.locator("#display-name").focus()
+            page.keyboard.press("Tab")
+            page.keyboard.press("ArrowUp")
+            assert start.input_value() != "2026-12-01"
+            page.keyboard.press("ArrowDown")
+            assert start.input_value() == "2026-12-01"
+            for theme in ("light", "dark"):
+                page.emulate_media(color_scheme=theme)
+                assert page.evaluate("""theme => {
+                    const help = document.querySelector('#date-help');
+                    const dates = [...document.querySelectorAll('input[type=date]')];
+                    const [a,b] = dates.map(el => el.getBoundingClientRect());
+                    return matchMedia('(prefers-color-scheme: '+theme+')').matches &&
+                      a.top === b.top && a.right < b.left && a.width === b.width && a.width >= 180 &&
+                      document.body.scrollWidth <= innerWidth && help.offsetHeight > 0 &&
+                      [help,...dates].every(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight);
+                }""", theme), (locale, theme)
+            ax = ctx.new_cdp_session(page)
+            tree = ax.send("Accessibility.getFullAXTree")["nodes"]
+            dates = {node["name"]["value"]:node["description"]["value"] for node in tree
+                     if node.get("role", {}).get("value") == "Date"}
+            ax.detach()
+            assert set(dates) == {"From","To"} and all("calendar" in text and "regional" in text and
+                "local time zone" in text for text in dates.values()), dates
+            scan.click()
+            sent = page.evaluate("sentFilter")
+            assert sent["fromDate"] == sent["toDate"] == "2026-12-01" and sent["zone"] == "America/New_York"
+            result = page.evaluate("""f => {
+                const day = new Date(f.from);
+                const short = navigator.language === 'en-IN';
+                const fmt = new Intl.DateTimeFormat(undefined,
+                    {day:'2-digit', month:short ? 'short' : '2-digit', year:'numeric'});
+                const display = short ? fmt.formatToParts(day).filter(p=>p.type !== 'literal').map(p=>p.value).join('-') :
+                    fmt.format(day);
+                const messages = ['2026-12-01T04:59:59.999Z','2026-12-01T05:00:00Z',
+                    '2026-12-02T04:59:59.999Z','2026-12-02T05:00:00Z'];
+                return [display, messages.map(time => ReviewFilters.inDateRange(Date.parse(time),f)),
+                    display === f.fromDate || Number.isNaN(ReviewFilters.boundary(display,false))];
+            }""", sent)
+            assert result == [example, [False, True, True, False], True] and not errors, (locale, result, errors)
+            print(f"PASS  {locale} example {example}, native date inputs, canonical filter and local message set")
+
+    with browser.new_context(offline=True, service_workers="block", timezone_id="America/New_York") as ctx:
+        ctx.route("**/*", local)
+        page = ctx.new_page()
+        page.goto(ORIGIN + popup)
+        assert page.evaluate("""() => {
+            const {boundary, dateBounds, inDateRange} = ReviewFilters;
+            const bad = ['', '2026-02-29', '2026-04-31', '2024-13-01', '2026-12-1', '1900-02-29'];
+            return bad.every(value => [true,false].every(end => Number.isNaN(boundary(value,end)))) &&
+              [['2024-02-29','2024-03-01',48], ['2000-02-29','2000-02-29',24],
+               ['2026-12-31','2027-01-01',48], ['2026-03-08','2026-03-08',23],
+               ['2026-11-01','2026-11-01',25]].every(([fromDate,toDate,hours]) => {
+                const f = dateBounds({rangeMode:'date',fromDate,toDate});
+                return f.to - f.from + 1 === hours * 3600000 &&
+                  !inDateRange(f.from-1,f) && inDateRange(f.from,f) && inDateRange(f.to,f) && !inDateRange(f.to+1,f);
+              });
+        }""")
+        print("PASS  invalid dates, leap days, month/year boundaries and 23/25-hour inclusive local days")
+    return len(cases) + 1
+
+
 def run():
     manifest = json.loads((ROOT / "extension/manifest.json").read_text())
     # Cover every extension entry point, including a future accidental injection.
@@ -458,7 +565,7 @@ def run():
         for label, error in results:
             print(("FAIL  " if error else "PASS  ") + label + ("\n" + error if error else ""))
         failures = sum(bool(error) for _, error in results)
-        calendar_count = calendar_checks(browser, local)
+        calendar_count = calendar_checks(browser, local) + regional_date_checks(browser, local, popup)
 
         page.goto(ORIGIN + popup)
         assert page.get_by_label("From", exact=True).is_visible() and page.get_by_label("To", exact=True).is_visible()

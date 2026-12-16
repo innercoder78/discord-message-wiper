@@ -388,6 +388,95 @@ def diagnostic_checks(browser):
         assert run()["conversation"]["check"]["result"] == "matched"
         record("the original direct-toolbar fixture remains supported")
 
+        # Same generic wording as Test 20, with synthetic sources and ownership.
+        sibling_header_scene()
+        header.evaluate("h => h.prepend(document.querySelector('nav img').cloneNode())")
+        toolbar.evaluate("""bar => {
+            bar.innerHTML = '<div role="button" aria-label="Hide user profile" aria-expanded="true"></div>' +
+              '<button aria-label="Pinned Messages" title="PrivateConversation">Pins</button>';
+            bar.firstChild.textContent = 'PrivateDisplayName';
+            document.querySelector('main').after(Object.assign(document.createElement('aside'),
+              {textContent:'PrivateConversation'}));
+        }""")
+        toggle = toolbar.locator('[role="button"]')
+        for opened in (True, False):
+            if not opened:
+                page.locator("main + aside").evaluate("el => el.remove()")
+                toggle.evaluate("""el => {
+                    el.setAttribute('aria-label','Show user profile');
+                    el.setAttribute('aria-expanded','false');
+                }""")
+            conversation = run()["conversation"]
+            profile = conversation["dmProfile"]
+            assert conversation["check"]["result"] == "matched" and profile["result"] == "one match"
+            assert profile["placement"] == "sibling" and profile["count"] == 2
+            candidate, pins = profile["candidates"]
+            assert candidate["node"] == conversation["matchedDmProfileControls"]["nodes"][0]
+            assert candidate["toolbar"] == profile["requiredToolbars"]["nodes"][0]
+            assert candidate["source"] == "aria-label" and candidate["label"] == ("hide" if opened else "show")
+            assert candidate["rejection"] is None and pins["rejection"] == "unrecognized aria-label"
+        record("open and closed sidebars with direct mixed-case profile labels and matching peer artwork")
+
+        toggle.evaluate("el => el.after(el.cloneNode(true))")
+        conversation = run()["conversation"]
+        assert conversation["check"]["result"] == "failed" and conversation["dmProfile"]["result"] == "multiple matches"
+        assert conversation["matchedDmProfileControls"]["count"] == 2
+        toggle.last.evaluate("el => el.remove()")
+        toggle.evaluate("""el => {
+            el.setAttribute('aria-labelledby','SecretSelector');
+            el.innerHTML = '<span id="SecretSelector">Hide user profile</span>';
+        }""")
+        conversation = run()["conversation"]
+        candidate = conversation["dmProfile"]["candidates"][0]
+        assert conversation["check"]["result"] == "failed" and candidate["agreement"] == "disagree"
+        assert candidate["rejection"] == "conflicting labels" and candidate["source"] == "aria-labelledby"
+        toggle.evaluate("el => el.removeAttribute('aria-label')")
+        assert run()["conversation"]["dmProfile"]["candidates"][0]["rejection"] == "missing or inconsistent expanded state"
+        toggle.evaluate("el => el.setAttribute('aria-expanded','true')")
+        assert run()["conversation"]["check"]["result"] == "matched"
+        toggle.locator("span").evaluate("span => span.after(span.cloneNode(true))")
+        candidate = run()["conversation"]["dmProfile"]["candidates"][0]
+        assert candidate["rejection"] == "duplicate label ID" and candidate["labelledBy"]["links"] == [{"target":"duplicate"}]
+        record("duplicate toggles, contradictory labels, expanded state and duplicate ID references remain distinct")
+
+        toolbar.evaluate("""bar => {
+            bar.innerHTML = '<button aria-describedby="SecretSelector" title="Hide user profile" aria-description="Hide user profile"></button>' +
+              '<button aria-label="Search" aria-describedby="PrivateAvatar" disabled>Search</button>' +
+              '<button hidden aria-label="Show User Profile">Hidden</button>' +
+              '<span tabindex="0" aria-label="Hide user profile">PrivateDisplayName</span>' +
+              '<div role="toolbar"><button aria-label="Show User Profile">Nested</button></div>';
+            bar.parentElement.before(Object.assign(document.createElement('button'), {ariaLabel:'Hide user profile'}));
+            document.body.insertAdjacentHTML('beforeend',
+              '<div role="tooltip" id="SecretSelector">Hide user profile</div>' +
+              '<div role="tooltip" id="PrivateAvatar">PrivateMessageBody https://SecretUrl.invalid</div>' +
+              '<div role="tooltip">Show user profile</div>');
+        }""")
+        report = run()
+        conversation = report["conversation"]
+        assert conversation["check"]["result"] == "failed" and conversation["matchedDmProfileControls"]["count"] == 0
+        outside, tip, search, hidden, span, nested = conversation["dmProfile"]["candidates"]
+        assert outside["rejection"] == "outside bound toolbar" and outside["toolbar"] is None
+        assert tip["source"] == "innerText" and tip["title"] == tip["description"] == "hide"
+        assert tip["agreement"] == "agree" and tip["rejection"] == "unrecognized label text"
+        link, = tip["describedBy"]["links"]
+        assert link["target"] == "external" and link["tooltip"] and link["text"] == "hide"
+        assert link["node"] == report["nodes"][tip["node"]-1]["attributes"]["aria-describedby"]["links"][0]["node"]
+        assert search["disabled"] and search["describedBy"]["links"][0]["text"] == "other"
+        assert not hidden["visible"] and hidden["rejection"] == "not visible"
+        assert span["rejection"] == "not a button" and nested["rejection"] == "different toolbar owner"
+        toolbar.locator("button").first.evaluate("""el => {
+            el.setAttribute('aria-labelledby','SecretSelector');
+            el.setAttribute('aria-expanded','true');
+            el.setAttribute('aria-describedby','PrivateConversation');
+        }""")
+        tip = run()["conversation"]["dmProfile"]["candidates"][1]
+        assert tip["rejection"] == "external label target" and tip["labelledBy"]["links"][0]["tooltip"]
+        assert tip["describedBy"]["links"] == [{"target":"missing"}]
+        toolbar.evaluate("el => el.insertAdjacentHTML('beforeend','<button>PrivateDisplayName</button>'.repeat(20))")
+        profile = run()["conversation"]["dmProfile"]
+        assert profile["count"] == 26 and len(profile["candidates"]) == 12 and profile["omitted"] == 14
+        record("tooltips, titles, non-buttons and wrong toolbar owners are bounded observations only")
+
         scene(dm=True)
         page.locator("aside").evaluate("el => el.remove()")
         page.locator("main ol").evaluate("""list => {
@@ -511,6 +600,7 @@ def diagnostic_checks(browser):
         failed = download()
         assert failed["inspection"] == "complete" and failed["conversation"]["check"]["result"] == "failed"
         assert failed["executionDiagnostics"]["events"][-1]["type"] == "ended"
+        assert failed["conversation"]["dmProfile"]["candidates"][0]["rejection"] == "text outside toolbar"
         record("popup records a failed scan only when enabled and exports it after closing the review")
 
         page.locator("header button").evaluate("el=>el.setAttribute('aria-label','Show User Profile')")

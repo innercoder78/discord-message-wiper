@@ -66,6 +66,8 @@ small {
   color: var(--muted);
 }
 
+#date-help, #date-range { margin-bottom: 8px; }
+
 .dates, .diagnostic-buttons {
   display: grid;
   gap: 8px;
@@ -73,7 +75,7 @@ small {
 
 .dates {
   width: round(down, 100%, 2px);
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
 }
 
 .diagnostic-buttons { grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }

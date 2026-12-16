@@ -65,6 +65,28 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 
 ## Recorded validation
 
+### Test 20 DM diagnostics and regional date checks
+
+The [Test 20 notes](../docs/live-compatibility.md#test-20-dm-verification-and-regional-dates) distinguish the owner's observations from synthetic cases. The fixtures cover direct and wrapped toolbars, both sidebar states, missing and duplicate labels, unrelated tooltips, mismatched owners, competing conversations, group evidence and identity changes. A completed-call fixture includes an otherwise eligible own author and selected reaction. The scan excludes that row from both operations and retains the ordinary targets. The diagnostic fixtures check for private strings, clicks, input events, mutations and requests and verify the downloaded failed-scan report.
+
+In a separate offline comparison with `4bd39ba`, both versions selected the same primary header and the same toggle nodes in all 3,528 synthetic combinations. These varied content versus sibling placement, seven toolbar or wrapper structures, three element types, twelve label arrangements and seven visibility, expansion or disabled states. This comparison checks preservation of existing behavior. The actual Test 20 markup remains unknown.
+
+The popup tests use intercepted package bytes and a stub for Chrome's tab and scripting calls. Five Playwright locale contexts exercise the real date fields, keyboard focus and arrow editing, accessibility names and descriptions, light and dark layout, Everything, and the filter passed to the scan. For December 1, 2026 in New York, only the first and last milliseconds of the day match among four test messages spanning the adjacent milliseconds. The suite checks invalid, incomplete and reversed dates, month and year changes, leap years, both DST transitions and session rejection of inconsistent zones or boundaries.
+
+| Format | Example | Test coverage |
+| --- | --- | --- |
+| DD/MM/YYYY | 01/12/2026 | en-GB formatting, fr-FR Linux widget |
+| MM/DD/YYYY | 12/01/2026 | en-US formatting and Linux widget |
+| YYYY-MM-DD | 2026-12-01 | sv-SE formatting and Linux widget |
+| DD-MMM-YYYY | 01-Dec-2026 | en-IN short month parts joined with dashes in the test only |
+| DD.MM.YYYY | 01.12.2026 | de-DE formatting and Linux widget |
+
+The formatting examples use `Intl` independently of the widget. Separate Chromium launches with process language settings showed the four numeric formats above and returned the same canonical value and message set. The en-GB and en-IN launch attempts fell back to en-US. Visual checks at 480 and 478 CSS pixels showed the date text, focus outline and calendar icons without clipping. No Linux result verifies customized Windows presentation.
+
+On Debian 13.7 with headless Chromium 156.0.8078.79, Playwright 1.62.0, Python 3.12.14 and Node 24.22.3, `python -X utf8 tests/run.py` passed **1,110 checks with zero failures**, including 447 live-adapter fixture checks and 35 diagnostics checks. All 35 diagnostics checks passed independently. The 108 intercepted production-origin scenarios recorded zero automated clicks. All 16 JavaScript and seven Python files passed syntax checks. MV3 permissions remained `activeTab` and `scripting` with no host permissions. The 16-file package, MIT license byte comparison and Git whitespace checks passed.
+
+The separate `CHROMIUM=/usr/bin/chromium python -X utf8 tests/installed.py` attempt stopped before installation when Chromium rejected its SUID sandbox helper. Installed toolbar operation, assistive technology, Windows, Google Chrome, Brave, signed-in Discord and live actions were untested in this validation.
+
 ### Test 9 wrapper classes and toolbar depth
 
 The fixture uses invented class values for both redacted wrappers and checks that neither value appears in the export. The same account, group, peer-conflict and competing-pane checks run on this layout. Additional cases cover duplicate direct and wrapped toolbars, a second intervening wrapper, a complementary pane and a toggle owned by an unrelated nested toolbar. The earlier direct-toolbar layout has its own positive check.

@@ -1738,6 +1738,50 @@ def live_checks(browser):
     page.locator('[aria-label="Your profile"]').evaluate("e=>e.removeAttribute('aria-label')")
     check("unrelated identity in user area cannot identify the operator", scan()["state"] == "ended")
     scene(True)
+    page.locator("ol").evaluate(r"""(list, id) => {
+        const call = list.firstElementChild.cloneNode(true);
+        call.innerHTML = call.innerHTML.replaceAll(call.id.split('-').at(-1),id);
+        call.id = call.id.replace(/\d+$/,id);
+        call.className = 'systemMessage_fixture';
+        call.prepend('Completed call');
+        list.prepend(call);
+    }""", str(int(OTHER) + 1))
+    for messages in (True, False):
+        plan = scan(messages=messages, recordDiagnostics=True)
+        check(f"completed call is excluded even with own author and selected reaction, messages={messages}",
+              plan["exclusions"] == {"Special message type": 1} and
+              [t["key"] for t in plan["targets"]] == ([OWN, reaction] if messages else [OWN + "/👍/normal", reaction]) and
+              page.evaluate("!gestures.length && discordWiperDiagnostics.latest().messages.rows[0].check.reason === 'Special message type'"))
+    for selector, change in [
+        ("nav img", f"""async el => {{
+            const next = new Image(16,16);
+            next.src='https://cdn.discordapp.com/avatars/{GUILD}/abcd.png';
+            await next.decode();
+            el.replaceWith(next);
+        }}"""),
+        ("aside a", f"el => el.href='/users/{GUILD}'"),
+    ]:
+        scene(True)
+        page.locator("header").evaluate("h => h.prepend(document.querySelector('nav img').cloneNode())")
+        assert scan()["state"] == "review"
+        page.locator(selector).evaluate(change)
+        page.wait_for_load_state("networkidle")
+        page.clock.run_for(100)
+        check(f"DM identity change during review ({selector}) blocks without dispatch",
+              page.evaluate("sent.at(-1).state === 'ended' && !gestures.length"))
+    scene(True)
+    same_day = {"everything":False, "fromDate":"2026-11-10", "toDate":"2026-11-10",
+                "from":1794268800000, "to":1794355199999}
+    for changed in ({"zone":"America/New_York"}, {"from":same_day["from"] + 1}, {"to":same_day["to"] - 1},
+                    {"fromDate":""}, {"toDate":"10-Nov-2026"}):
+        result = scan(**(same_day | changed))
+        check(f"session rejects changed zone or inconsistent date evidence {changed}",
+              result["state"] == "ended" and "Local date rules" in result["note"] and not page.evaluate("gestures"))
+    plan = scan(everything=True, fromDate="invalid", toDate="", **{"from":None, "to":None})
+    check("Everything ignores unused dates while retaining the zone check",
+          [t["key"] for t in plan["targets"]] == [OWN, reaction] and
+          scan(everything=True, zone="America/New_York")["state"] == "ended" and not page.evaluate("gestures"))
+    scene(True)
     page.locator("header").evaluate("e=>e.remove()")
     check("DM route without positive DM toolbar is unavailable", scan()["state"] == "ended")
     scene()
