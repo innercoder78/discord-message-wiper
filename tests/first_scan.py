@@ -1,6 +1,6 @@
 """First review on intercepted DM markup. Installed tests reuse only the DOM fixture."""
 from diagnostics import SECRETS
-from live import ACCOUNT, NORMAL_CHIP, OTHER, OWN, PEER, ROOT, grouped_markup, scene_markup
+from live import ACCOUNT, NORMAL_CHIP, SUPER_CHIP, OTHER, OWN, PEER, ROOT, grouped_markup, scene_markup
 
 CONTINUATION = "100000000000099"
 
@@ -71,9 +71,12 @@ def first_scan_checks(browser):
 
         ctx.route("**/*", local)
 
-        def start(record=True, focused=False):
+        def start(record=True, focused=False, second_host=False):
             page.goto("https://discord.com" + path)
             simplified_dm(page)
+            if second_host:
+                page.evaluate("""id => row.insertAdjacentHTML('afterend',
+                    row.outerHTML.replaceAll(id,'100000000000100'))""", CONTINUATION)
             for name in ("filters", "dom", "diagnostics", "trace", "session"):
                 page.add_script_tag(content=(ROOT / "extension/live" / (name + ".js")).read_text(encoding="utf-8"))
             page.clock.pause_at(page.evaluate("new Date(Date.now()+1000).toISOString()"))
@@ -98,6 +101,142 @@ def first_scan_checks(browser):
 
         def focus():
             page.evaluate("focused=true; window.dispatchEvent(new Event('focus'))")
+
+        def assert_handoff_idle():
+            assert page.evaluate("!moves.length && !list.scrollTop && !actions.length && !sent.some(m=>m.state==='review')")
+            report = page.evaluate("discordWiperDiagnostics.latest()")
+            if report:
+                events = report["executionDiagnostics"]["events"]
+                assert not any(e["type"] in ("recognition positioning requested", "recognition to preparation",
+                    "inspection pin created", "reaction preparation checked", "dispatch") for e in events)
+                assert not any(s in str(report) for s in SECRETS + ("Same name", "https://", "<div"))
+                return [e for e in events if e["type"] == "reaction eligible" and e["source"] == "handoff"]
+
+        def check_retry(variant):
+            focus()
+            page.evaluate("scan()")
+            page.clock.run_for(1500)
+            review = page.evaluate("sent.at(-1)")
+            assert review["state"] == "review" and not any(review["dynamic"].values()), review
+            assert [(t["id"],t["held"]) for t in review["targets"]] == [
+                (OWN, False), (OTHER, False), (CONTINUATION, True)], review
+            assert review["targets"][-1]["variant"] == variant
+            report = page.evaluate("discordWiperDiagnostics.latest()")
+            if report:
+                events = report["executionDiagnostics"]["events"]
+                assert any(e["type"]=="reaction preparation checked" and e["executionHeld"] for e in events)
+                assert any(e["type"]=="scan complete" and e["held"]==1 and e["admitted"]==2 for e in events)
+                assert not any(e["type"]=="dispatch" for e in events)
+            return report
+
+        # Simulate focus return while Chromium delivers actual DOM mutations
+        # to the shipped observer. No test hooks in the session controller.
+        for record in (False, True):
+            for mode in ("close", "timeout", "stabilization", "invalidation"):
+                start(record)
+                page.clock.run_for(200)
+                if mode == "stabilization":
+                    focus()
+                    page.clock.run_for(75)
+                super_chip = mode in ("stabilization", "invalidation")
+                page.evaluate("chip=>row.querySelector('.reaction_fixture').outerHTML=chip",
+                              SUPER_CHIP if super_chip else NORMAL_CHIP)
+                page.evaluate("Promise.all([...document.images].map(i=>i.decode()))")
+                assert page.evaluate("discordWiperActionInProgress()")
+                if mode in ("close", "stabilization"):
+                    page.evaluate("session.close();session=connect()")
+                elif mode == "timeout":
+                    page.clock.run_for(1200)
+                    assert page.evaluate("sent.at(-1).note.includes('did not regain focus')")
+                else:
+                    page.evaluate("stamp.replaceWith(stamp.cloneNode(true))")
+                    assert page.evaluate("sent.at(-1).state==='ended'")
+                promoted = assert_handoff_idle()
+                report = check_retry("super" if super_chip else "normal")
+                if record:
+                    assert len(promoted)==1 and promoted[0]["executionHeld"]
+                    if mode in ("timeout", "invalidation"):
+                        first, = report["previousAttempts"]
+                        assert first["failed"] and promoted[0] in first["events"]
+                else:
+                    assert report is None
+                done(f"handoff promotion survives {mode}, recording {record}")
+
+        # A cancellation can precede observer delivery. A simultaneous
+        # invalidation can also stop processing before discovery is safe.
+        for mode in ("same-turn close", "row replacement", "duplicate", "conflicting variants", "selection changed"):
+            start()
+            markup = NORMAL_CHIP
+            if mode == "duplicate":
+                markup += NORMAL_CHIP
+            if mode == "conflicting variants":
+                markup += SUPER_CHIP
+            page.evaluate("""([html,mode]) => {
+                row.querySelector('.reaction_fixture').outerHTML=html;
+                if (mode==='same-turn close') session.close();
+                if (mode==='row replacement') row.replaceWith(row.cloneNode(true));
+            }""", [markup, mode])
+            if mode == "selection changed":
+                page.evaluate("row.querySelector('[aria-pressed]').ariaPressed='false'")
+            if mode in ("selection changed", "row replacement"):
+                assert page.evaluate("sent.at(-1).state==='ended'")
+            promoted = assert_handoff_idle()
+            if mode != "selection changed":
+                assert not promoted
+            page.evaluate("session.close()")
+            if mode in ("duplicate", "conflicting variants"):
+                page.evaluate("row.querySelectorAll('.reaction_fixture')[1].parentElement.remove()")
+            if mode == "selection changed":
+                page.evaluate("row.querySelector('[aria-pressed]').ariaPressed='true'")
+            page.evaluate("session=connect()")
+            check_retry("normal")
+            done("interrupted handoff fails closed on " + mode)
+
+        # Resolve an interrupted strip, then present a different initially
+        # interactive chip on that host outside any review. Only the original
+        # promoted identity should carry the hold into the third scan.
+        start()
+        page.evaluate("""chip=>{
+            row.querySelector('.reaction_fixture').outerHTML=chip;
+            session.close();
+            session=connect();
+        }""", NORMAL_CHIP)
+        check_retry("normal")
+        page.evaluate("""chip=>{
+            session.close();
+            row.querySelector('.reaction_fixture').parentElement.insertAdjacentHTML('afterend',chip);
+        }""", SUPER_CHIP.replace("👀","👍").replace("eyes,", "thumb,"))
+        page.evaluate("Promise.all([...document.images].map(i=>i.decode()))")
+        page.evaluate("session=connect();scan()")
+        page.clock.run_for(1500)
+        review = page.evaluate("sent.at(-1)")
+        assert review["state"]=="review"
+        assert [(t["variant"],t["held"]) for t in review["targets"] if t["id"]==CONTINUATION] == [
+            ("normal",True), ("super",False)]
+        done("resolved handoff hold stays specific to the promoted identity")
+
+        start(second_host=True)
+        other_super = SUPER_CHIP.replace("👀","👍").replace("eyes,", "thumb,")
+        page.evaluate("""([first,second,own]) => {
+            list.lastElementChild.querySelector('.reaction_fixture').outerHTML=second;
+            row.querySelector('.reaction_fixture').outerHTML=first+second;
+            list.insertAdjacentHTML('beforeend',list.firstElementChild.outerHTML.replaceAll(own,'100000000000098'));
+        }""", [NORMAL_CHIP,other_super,OWN])
+        page.evaluate("Promise.all([...document.images].map(i=>i.decode()))")
+        promoted = assert_handoff_idle()
+        assert len(promoted)==3 and len({e["row"] for e in promoted})==2 and all(e["executionHeld"] for e in promoted)
+        focus()
+        page.clock.run_for(3000)
+        review = page.evaluate("sent.at(-1)")
+        assert review["state"]=="review" and review["loaded"]==4 and page.evaluate("list.children.length===5")
+        assert {t["key"] for t in review["targets"] if t["held"]} == {
+            CONTINUATION+"/👀/normal", CONTINUATION+"/👍/super", "100000000000100/👍/super"}
+        assert [t["id"] for t in review["targets"] if not t["held"]] == [OWN, OTHER]
+        events = page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics.events")
+        types = [e["type"] for e in events]
+        assert types.index("recognition viewport stable") < types.index("recognition to preparation") < types.index("inspection pin created")
+        assert "dispatch" not in types and review["dynamic"]["selectedSuper"]==2
+        done("two original hosts, three promoted identities, one unrelated late row")
 
         for delay, record in ((0, True), (280, False), (280, True), (850, True)):
             start(record, not delay)

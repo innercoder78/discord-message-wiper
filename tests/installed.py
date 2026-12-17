@@ -14,7 +14,7 @@ from playwright.sync_api import sync_playwright
 from diagnostics import SECRETS
 from panel import Panel
 from first_scan import simplified_dm
-from live import ACCOUNT, PEER, account_strip_markup, masked_account_markup, scene_markup, wire_delete
+from live import ACCOUNT, PEER, NORMAL_CHIP, account_strip_markup, masked_account_markup, scene_markup, wire_delete
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.package import build
@@ -474,11 +474,21 @@ def run():
                 assert not page.locator("[role=menu],[role=dialog]").count()
                 print("PASS  installed pending-action cancellation via " + cancel)
 
-            for fail in (False, True):
+            for case in ("first scan", "positioning failure", "handoff promotion"):
+                fail = case != "first scan"
+                handoff = case == "handoff promotion"
                 path, html = scene_markup(True)
                 url = "https://discord.com" + path
                 page.goto(url)
-                simplified_dm(page, fail)
+                simplified_dm(page, case == "positioning failure")
+                if handoff:
+                    # Render on native focus return. Invalidate the timestamp
+                    # after observer delivery, before the first scroll.
+                    page.evaluate("""chip=>window.addEventListener('focus',event=>{
+                        if (!event.isTrusted || !document.hasFocus()) return;
+                        row.querySelector('.reaction_fixture').outerHTML=chip;
+                        queueMicrotask(()=>stamp.replaceWith(stamp.cloneNode(true)));
+                    },{once:true})""", NORMAL_CHIP)
                 page.evaluate("""window.focusEvents=[];
                     for (const type of ['blur','focus']) window.addEventListener(type,event=>{
                         if(event.isTrusted) focusEvents.push([type,document.hasFocus()]);
@@ -488,10 +498,13 @@ def run():
                 assert page.evaluate("focusEvents") == [["blur",False],["focus",True]]
                 if fail:
                     ui.wait("A reviewed row or reaction was replaced")
+                    if handoff:
+                        assert page.evaluate("!moves.length && !list.scrollTop && !actions.length")
                     ui.click("Scan again")
-                ui.wait("Fully verified during observation: 1")
+                ui.wait("1 reaction(s) held" if handoff else "Fully verified during observation: 1")
                 assert "1 reaction(s) held" in ui.text() and "3 loaded rows" in ui.text()
-                assert page.evaluate("!actions.length && moves.length && moves.every(m=>m[1]) && list.children.length===4")
+                assert page.evaluate("!actions.length && moves.length && moves.every(m=>m[1])")
+                assert page.evaluate("list.children.length") == (3 if handoff else 4)
                 ui.click("Close review")
                 reopen()
                 assert evaluate("!field('record-diagnostics').checked")
@@ -511,11 +524,18 @@ def run():
                 first = report["previousAttempts"][0] if fail else current
                 assert first["events"][0]["documentFocus"] is False
                 kinds = [e["type"] for e in first["events"]]
-                assert kinds.index("document focus changed") < kinds.index("recognition viewport stable") < kinds.index("recognition positioning requested")
-                assert "dispatch" not in kinds and page.evaluate("!actions.length")
+                if handoff:
+                    promoted, = [e for e in first["events"] if e.get("source")=="handoff"]
+                    assert promoted["executionHeld"] and "document focus changed" in kinds
+                    assert not {"recognition positioning requested","recognition to preparation","inspection pin created"} & set(kinds)
+                    assert any(e["type"]=="scan complete" and e["held"]==1 and e["admitted"]==2 for e in current["events"])
+                else:
+                    assert kinds.index("document focus changed") < kinds.index("recognition viewport stable") < kinds.index("recognition positioning requested")
+                assert "dispatch" not in kinds and not any(e["type"]=="dispatch" for e in current["events"])
+                assert page.evaluate("!actions.length")
                 if fail:
                     assert any(e.get("comparison")=="timestamp node replacement" for e in first["events"])
-                    print("PASS  installed failed attempt and successful retry in one downloaded report")
+                    print("PASS  installed failed attempt and successful retry in one downloaded report · " + case)
                 else:
                     assert not report["previousAttempts"] and "review invalidated" not in kinds
                     print("PASS  installed first recognition after native focus return with visible profile")
@@ -525,7 +545,7 @@ def run():
             assert not unexpected, unexpected
             print("PASS  installed popup focus handoff and direct recorded export after panel closure")
             browser.send("Browser.close")
-            print("15 installed checks, 0 failures")
+            print("16 installed checks, 0 failures")
 
 
 if __name__ == "__main__":
