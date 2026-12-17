@@ -103,6 +103,7 @@
           report.events.splice(32,1);
           report.omitted++;
         }
+        if (type === 'review invalidated') report.failed = true;
         report.events.push(entry);
       } catch { report.omitted++; }
     }

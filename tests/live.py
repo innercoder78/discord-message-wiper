@@ -1023,6 +1023,7 @@ def live_checks(browser):
         if delay:
             page.clock.run_for(delay)
         page.evaluate("""() => {
+            window.originalReport=discordWiperDiagnostics.latest();
             const control=document.querySelector('.toHold'), selfLink=document.querySelector('aside a');
             const composer=document.querySelector('[contenteditable]'), href=nav.getAttribute('href');
             const src=avatar.getAttribute('src'), srcset=avatar.getAttribute('srcset');
@@ -1161,7 +1162,9 @@ def live_checks(browser):
     ):
         navigation_scene()
         result = navigation_return(same_link + action)
-        events = page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics.events")
+        events = page.evaluate("originalReport.executionDiagnostics.events")
+        if label == "another conversation":
+            assert page.evaluate("!discordWiperDiagnostics.latest()")
         final = events_of("reaction preparation checked")[0]
         check("Test 22 unchanged link cannot mask " + label,
               not final["ready"] and not final["pinned"] and not events_of("dispatch") and
@@ -1177,7 +1180,8 @@ def live_checks(browser):
               not change["waitingForFocus"] and change["pinned"] == (delay == 225) and
               change["decision"] == "invalidate" and not events_of("reaction preparation checked")[0]["ready"])
 
-    # Test 21. Simulate the popup retaining focus while recognition scrolls.
+    # Test 21. Seed the two held chips with a focused recognition pass.
+    # A new popup then retains focus during the first held inspection.
     # The hit tests are real. Only the document focus signal is simulated.
     for recording in (False, True):
         for mutate in (False, True):
@@ -1194,13 +1198,20 @@ def live_checks(browser):
                         el.style.cssText='position:fixed;left:340px;top:'+(80+i*50)+'px;width:50px';
                     });
                 };
+            }""", NORMAL_CHIP + thumb)
+            scan()
+            page.clock.run_for(1400)
+            assert page.evaluate("sent.at(-1).dynamic.selectedNormal===2 && moves===1")
+            page.evaluate("""() => {
+                disconnect();
                 window.focused=false;
                 document.hasFocus=()=>focused;
                 const cover=document.createElement('div');
                 cover.id='fixture-cover';
                 cover.style.cssText='position:fixed;inset:0;z-index:12';
                 document.body.append(cover);
-            }""", NORMAL_CHIP + thumb)
+            }""")
+            reconnect()
             page.clock.pause_at(page.evaluate("new Date(Date.now()+1000).toISOString()"))
             scan(recordDiagnostics=recording)
             page.clock.run_for(250)
@@ -1216,7 +1227,7 @@ def live_checks(browser):
             page.clock.resume()
             result = page.evaluate("sent.at(-1)")
             check(f"Test 21 delayed focus and hit, account write {mutate}, recording {recording}",
-                  result["state"]=="review" and result["dynamic"]["selectedNormal"]==2 and
+                  result["state"]=="review" and not any(result["dynamic"].values()) and
                   [t["key"] for t in result["targets"] if t["held"]]==[eyes_normal,continuation+"/👍/normal"] and
                   page.evaluate("moves===1 && !gestures.length"))
             if recording:
@@ -1366,9 +1377,12 @@ def live_checks(browser):
     ):
         held_scene()
         scan_day(continuation,messages=False,recordDiagnostics=True)
+        page.evaluate("window.originalReport=discordWiperDiagnostics.latest()")
         chip.evaluate("el=>{" + mutation + "}")
         page.clock.run_for(900)
-        events = page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics.events")
+        events = page.evaluate("originalReport.executionDiagnostics.events")
+        if label == "changed conversation":
+            assert page.evaluate("!discordWiperDiagnostics.latest()")
         ends = [e for e in events if e["type"]=="reaction preparation checked"]
         check("preparation stops on " + label,
               any(e["type"]=="revisit verified" for e in events) and

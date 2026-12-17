@@ -21,7 +21,7 @@ The full suite now runs the shipped DOM adapter and action controller on interce
 
 The in-page tests drive the packaged scripts in a separate Chromium execution world with real keyboard and pointer input on the review controls. The fixtures distinguish event-driven toolbar reveal, focus-within and native CSS hover. A CSS-only toolbar stays hidden with the pointer away from the row. The executor then times out with zero clicks. DM and server cases cover the single-target gate, automatic inclusion after a confirmed trial, rejected menu bindings, unknown outcomes, duplicate launch, synthetic confirmation and panel removal.
 
-For the installed check, set `CHROMIUM` to a Chrome for Testing executable that permits unpacked extensions and run `python -X utf8 tests/installed.py` from an interactive desktop. Use Playwright 1.62 or later. The runner opens a headed, disposable browser profile and connects without Playwright’s default focus emulation. It checks that trusted toolbar input moves focus from the fixture to the popup, that Scan closes the popup, and that the fixture regains focus before any in-page input. The installed checks cover both conversation types, date and Everything scans, cancellation, reconciliation and unified diagnostic export after panel closure. All Discord URLs serve intercepted fixture bytes.
+For the installed check, set `CHROMIUM` to a Chrome for Testing executable that permits unpacked extensions and run `python -X utf8 tests/installed.py` from an interactive desktop. The runner uses the Playwright driver’s bundled Node and WebSocket utilities, verified with Playwright 1.66.0. It opens a headed, disposable browser profile. A single-client loopback test relay turns off Playwright’s focus emulation on the originating CDP session. The toolbar checks require actual focus transfer. It checks that trusted toolbar input moves focus from the fixture to the popup, that Scan closes the popup, and that the fixture regains focus before any in-page input. The installed checks cover both conversation types, date and Everything scans, cancellation, reconciliation and unified diagnostic export after panel closure. All Discord URLs serve intercepted fixture bytes.
 
 ## Fixture contract
 
@@ -64,6 +64,26 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 - Moderator cases exercise exact names and date bounds, distinct author counts, single and multiple selections, unresolved authors, operator-specific permission and both typed confirmations. The race cases change mode, permission, author selection or author identity during review, item delay, hover, menu, dialog and outcome observation. The paused reaction cases revoke permission before and after dispatch.
 
 ## Recorded validation
+
+### Test 24 first scan and retry evidence
+
+[Compatibility observations](../docs/live-compatibility.md#test-24-first-scan-and-retry-evidence) distinguish the initial failure from the focused retry. In PowerShell, resolve full Chromium in the same session used for the commands below.
+
+```powershell
+$env:CHROMIUM = python -c "from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()"
+if (!(Test-Path -LiteralPath $env:CHROMIUM)) { throw 'Full Chromium is missing' }
+python -X utf8 tests/first_scan.py
+python -X utf8 tests/run.py
+python -X utf8 tests/installed.py
+```
+
+The new offline DM fixture has a visible profile sidebar, a grouped peer message and a simplified reaction. It replaces timestamp evidence on premature scrolling and appends a row on promotion. The original code at `95cf65e` failed the 280 ms pre-scroll assertion. The revised scan waited for focus and stable geometry, inspected the original hosts and excluded the appended row. Synthetic cases cover an already-focused launch, delayed return, timeout, sampled loss, closure and relaunch, moving offsets, changed or reversed evidence, recording parity, redaction and twelve attempts with omission accounting. The existing two-chip obstruction test now seeds held controls before exercising the separate preparation wait.
+
+**Handoff regression.** Using the shipped observer and real intercepted DOM, a focused test on `635c26b` produced `held: false` after panel closure, timeout, closure during geometry sampling and timestamp invalidation. All four produced `held: true` after correction. The clock and focus signal are controlled in the headless cases. The fixtures also cover both recording settings, selection changes, duplicate and conflicting chips, closure before mutation delivery, replaced rows, separate reaction identities on the same message, multiple original hosts, and a late row outside the scan. They check for zero premature positioning, preparation and dispatch.
+
+On Windows with Python 3.13.17, Playwright 1.66.0 and full Chrome for Testing 160.0.8195.19, **1,217 checks passed with zero failures**. All 42 first-scan checks passed separately, including the 15 added for handoff holds. The suite retained 510 adapter and 36 diagnostic checks, including the deep ancestry case. All 108 intercepted production scenarios made zero automated clicks. The regional tests checked both pointer and keyboard picker presentation alongside existing partial edits, invalid dates, zoom, themes and inclusive filtering.
+
+**16 installed checks passed.** Playwright enabled focus emulation even when connected with `no_defaults=True`. A separate CDP session could not undo the override. The test relay forwards the driver's own command with emulation disabled. It uses the disposable browser’s random endpoint and is excluded from the extension. Trusted input, tab blur, popup closure, native focus return, first recognition, held inspection and a downloaded failure-plus-retry report were verified on intercepted markup. A separate installed case promotes the simplified reaction on trusted native focus return, then replaces the timestamp before positioning. The first attempt stops without scrolling. The downloaded report shows the handoff hold, followed by successful inspection on retry with the hold intact. The calendar opened, cancelled, selected and reopened for both fields. Windows screenshots of the actual open pickers showed the malformed empty segments on the base and **Select date** after the change. Brave, assistive technology and signed-in Discord remain untested.
 
 ### Test 22 selected navigation
 

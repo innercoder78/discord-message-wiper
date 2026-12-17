@@ -15,6 +15,7 @@ from preview import preview_checks
 from live import live_checks
 from panel import panel_checks
 from diagnostics import diagnostic_checks
+from first_scan import first_scan_checks
 
 ORIGIN = "https://dm-fixture.invalid"
 FILES = {
@@ -310,16 +311,27 @@ def date_widget_checks(page, start, end):
     page.evaluate("document.body.style.zoom=1")
     page.set_viewport_size({"width":480,"height":540})
     for field in (start, end):
+        field.click(position={"x":22,"y":18})
+        assert field.evaluate("el=>el.matches(':focus-within')")
         rect = widget(field, True)
         page.mouse.click((rect[0]+rect[2])/2, (rect[1]+rect[5])/2)
         assert field.evaluate("el=>el.matches(':open')")
+        widget(field, True)
         page.keyboard.press("Escape")
+        assert field.evaluate("el=>!el.matches(':open') && !el.value")
+        widget(field, True)
     name = page.locator("#display-name")
     name.focus()
     page.keyboard.press("Tab")
     assert start.evaluate("el=>el.matches(':focus-within') && getComputedStyle(el).outlineStyle==='solid'")
     widget(start, False)
+    page.keyboard.press("Alt+ArrowDown")
+    assert start.evaluate("el=>el.matches(':open')")
+    widget(start, True)
+    page.keyboard.press("Escape")
+    widget(start, True)
     page.keyboard.press("ArrowUp")
+    widget(start, False)
     name.focus()
     assert start.evaluate("el=>!el.value && el.validity.badInput")
     widget(start, False)
@@ -470,7 +482,7 @@ def run():
     assert popup in FILES
     errors = []
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM") or shutil.which("chromium"))
+        browser = pw.chromium.launch(chromium_sandbox=True, executable_path=os.getenv("CHROMIUM") or shutil.which("chromium"))
         ctx = browser.new_context(offline=True, service_workers="block", timezone_id="America/New_York")
 
         def local(route):
@@ -718,7 +730,7 @@ def run():
         page_host = urlsplit(page.url)._replace(path="", query="", fragment="").geturl()
         ctx.close()
         preview_count = preview_checks(browser, ORIGIN, page_host, ROOT)
-        live_count = live_checks(browser) + panel_checks(browser)
+        live_count = live_checks(browser) + panel_checks(browser) + first_scan_checks(browser)
         diagnostic_count = diagnostic_checks(browser)
         browser.close()
     for error in errors:
