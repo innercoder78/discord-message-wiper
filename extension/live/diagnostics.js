@@ -1,8 +1,12 @@
-// Keep the last recorded scan in this isolated document. Standalone snapshots are read-only.
+// Keep bounded timelines in this isolated document. Route keys never enter the report.
 ((inspect) => {
   'use strict';
   if (globalThis.discordWiperDiagnostics) return;
-  let recorded;
+  let recorded, route;
+  function latest() {
+    if (route !== location.pathname) recorded = undefined;
+    return recorded;
+  }
   function snapshot() {
     try { return inspect(); } catch { return {status:'incomplete'}; }
   }
@@ -10,17 +14,35 @@
   function collect() {
     const passive = snapshot();
     if (passive.status !== 'complete') return passive;
-    if (recorded?.executionDiagnostics) {
+    if (latest()?.executionDiagnostics) {
       recorded.currentSnapshot = passive.report;
     } else {
+      route = location.pathname;
       recorded = {...passive.report, inspection:passive.status, executionDiagnostics:null};
     }
     return {status:'complete', report:recorded};
   }
-  globalThis.discordWiperDiagnostics = Object.freeze({snapshot:collect, latest:() => recorded,
-    begin(trace) {
+  globalThis.discordWiperDiagnostics = Object.freeze({snapshot:collect, latest,
+    begin(trace,previous) {
       const passive = snapshot();
-      recorded = {...passive.report, schemaVersion:2, inspection:passive.status, executionDiagnostics:trace.report};
+      // Only Scan again within the same panel can extend this history. Keep
+      // the first attempt, first failure and newest attempts in time order.
+      const retry = previous && previous === latest();
+      const prior = retry ? [...previous.previousAttempts,previous.executionDiagnostics] : [];
+      const historyLimit = 3;
+      const omitted = retry ? {...previous.historyOmitted} : {attempts:0,events:0,surfaceChanges:0};
+      if (prior.length > historyLimit) {
+        const failure = prior.find(entry => entry.failed);
+        const index = prior[1] === failure ? 2 : 1;
+        const [drop] = prior.splice(index,1);
+        omitted.attempts++;
+        omitted.events += drop.events.length + drop.omitted;
+        omitted.surfaceChanges += drop.surfaceChangesOmitted;
+      }
+      trace.report.attempt = retry ? previous.executionDiagnostics.attempt + 1 : 1;
+      route = location.pathname;
+      recorded = {...passive.report, schemaVersion:2, inspection:passive.status, historyLimit,
+        historyOmitted:omitted,previousAttempts:prior,executionDiagnostics:trace.report};
       return recorded;
     }
   });

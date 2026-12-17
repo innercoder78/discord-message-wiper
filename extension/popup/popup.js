@@ -10,9 +10,33 @@
     function showEmptyState() {
       field.classList.toggle('empty', !field.value && field.validity.valid && !field.validity.badInput);
     }
-    field.addEventListener('input', showEmptyState);
+    // Native date fields can have keyboard focus on a segment even with
+    // the calendar open. Reveal segments for keyboard editing only. Some
+    // partial edits fire no input event, so let native validity win too.
+    field.addEventListener('pointerdown', () => field.classList.remove('editing'));
+    field.addEventListener('keydown', event => {
+      if (event.key === 'Escape' || event.key === 'F4' || (event.altKey && event.key === 'ArrowDown')) {
+        field.classList.remove('editing');
+      } else if (/^(?:[0-9]|Arrow.*|Home|End|PageUp|PageDown|Tab)$/.test(event.key)) {
+        field.classList.add('editing');
+      }
+    });
+    field.addEventListener('keyup', event => {
+      if (event.key === 'Tab') field.classList.add('editing');
+      if (event.key === 'Backspace' || event.key === 'Delete') {
+        field.classList.remove('editing');
+        showEmptyState();
+      }
+    });
+    field.addEventListener('input', () => {
+      field.classList.remove('editing');
+      showEmptyState();
+    });
     field.addEventListener('change', showEmptyState);
-    field.addEventListener('blur', showEmptyState);
+    field.addEventListener('blur', () => {
+      field.classList.remove('editing');
+      showEmptyState();
+    });
     showEmptyState();
   }
   function filter() {

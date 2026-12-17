@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import playwright
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 
@@ -12,6 +13,7 @@ from playwright.sync_api import sync_playwright
 
 from diagnostics import SECRETS
 from panel import Panel
+from first_scan import simplified_dm
 from live import ACCOUNT, PEER, account_strip_markup, masked_account_markup, scene_markup, wire_delete
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -41,8 +43,30 @@ def launch_chrome(chromium, profile):
             raise RuntimeError("Chrome for Testing did not open its local debugging endpoint.")
         finally:
             if process.poll() is None:
-                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.terminate()
             process.wait(timeout=10)
+
+
+@contextmanager
+def native_focus(endpoint):
+    # Playwright 1.66 sends the focus override even with no_defaults. It
+    # belongs to its private page session, so a separate CDP session cannot
+    # undo it. Forward the original session traffic with that override off.
+    driver = Path(playwright.__file__).parent / "driver"
+    node = driver / ("node.exe" if sys.platform == "win32" else "node")
+    with subprocess.Popen([node, Path(__file__).with_name("native-focus.js"), endpoint,
+                           driver / "package/lib/utilsBundle.js"], stdout=subprocess.PIPE, text=True) as relay:
+        try:
+            address = relay.stdout.readline().strip()
+            assert address.startswith("ws://127.0.0.1:"), "Local CDP relay failed to start"
+            yield address
+        finally:
+            if relay.poll() is None:
+                relay.terminate()
+            relay.wait(timeout=10)
 
 
 def run():
@@ -50,9 +74,7 @@ def run():
         package = Path(tmp) / "unpacked"
         build(package)
         chromium = os.getenv("CHROMIUM") or pw.chromium.executable_path
-        with launch_chrome(chromium, Path(tmp) / "profile") as endpoint:
-            # no_defaults keeps Playwright from enabling focus emulation on its
-            # own CDP session, where a later command on another session cannot undo it.
+        with launch_chrome(chromium, Path(tmp) / "profile") as chrome_endpoint, native_focus(chrome_endpoint) as endpoint:
             chrome = pw.chromium.connect_over_cdp(endpoint, no_defaults=True)
             ctx = chrome.contexts[0]
             ctx.set_offline(True)
@@ -255,23 +277,56 @@ def run():
             assert evaluate("field('from').disabled && field('to').disabled && field('scan').disabled && field('from').checkVisibility() && field('to').checkVisibility()")
             evaluate("field('all').click()")
             assert evaluate("!field('from').disabled && !field('to').disabled && field('from').value==='2026-11-09' && field('to').value==='2026-11-11'")
-            def click_popup(control):
+            def click_popup(control, indicator=False):
                 x, y = evaluate("""(id => {
                     const control = field(id);
                     control.scrollIntoView({block: 'center'});
                     const rect = control.getBoundingClientRect();
                     return [rect.x + rect.width / 2, rect.y + rect.height / 2];
                 })(""" + json.dumps(control) + ")")
+                if indicator:
+                    x = evaluate("field('" + control + "').getBoundingClientRect().right - 18")
                 for event in ("mousePressed", "mouseReleased"):
                     popup_command("Input.dispatchMouseEvent", {
                         "type": event, "x": x, "y": y, "button": "left", "clickCount": 1,
                     })
 
-            def launch(kind, dates=False, reactions=False, record=False):
+            def picker_key(key, code):
+                for event in ("rawKeyDown","keyUp"):
+                    popup_command("Input.dispatchKeyEvent", {"type":event, "key":key, "code":key,
+                                                          "windowsVirtualKeyCode":code})
+
+            for field in ("from","to"):
+                evaluate(f"fill('{field}','')")
+                empty = f"!field('{field}').value && field('{field}').nextElementSibling.offsetWidth > 0"
+                opened = f"field('{field}').matches(':open')"
+                click_popup(field)
+                assert evaluate(empty)
+                click_popup(field, indicator=True)
+                wait_for(opened)
+                assert evaluate(empty)
+                picker_key("Escape",27)
+                wait_for("!" + opened)
+                assert evaluate(empty)
+                click_popup(field, indicator=True)
+                wait_for(opened)
+                picker_key("Enter",13)
+                wait_for("!" + opened)
+                value = evaluate(f"field('{field}').value")
+                assert value and evaluate(f"field('{field}').nextElementSibling.offsetWidth === 0")
+                click_popup(field, indicator=True)
+                wait_for(opened)
+                picker_key("Escape",27)
+                wait_for("!" + opened)
+                assert evaluate(f"field('{field}').value") == value
+                print("PASS  native picker cue, cancellation, selection and reopening · " + field)
+
+            def launch(kind, dates=False, reactions=False, record=False, both=False):
                 # A real form click focuses the popup document if the toolbar opened
                 # with focus still in Chrome's UI.
+                evaluate("field('display-name').addEventListener('click',e=>window.trusted=e.isTrusted,{once:true})")
                 click_popup("display-name")
-                wait_for("document.hasFocus()")
+                wait_for("document.hasFocus() && window.trusted")
                 assert not page.evaluate("document.hasFocus()"), "The Discord fixture retained focus behind the toolbar popup."
                 evaluate("fill('kind'," + json.dumps(kind) + "); fill('display-name','Same name')")
                 if dates:
@@ -280,7 +335,7 @@ def run():
                     evaluate("field('all').click()")
                 if reactions:
                     evaluate("field('messages').click()")
-                else:
+                elif not both:
                     evaluate("field('reactions').click()")
                 if record:
                     evaluate("field('record-diagnostics').click()")
@@ -419,9 +474,58 @@ def run():
                 assert not page.locator("[role=menu],[role=dialog]").count()
                 print("PASS  installed pending-action cancellation via " + cancel)
 
+            for fail in (False, True):
+                path, html = scene_markup(True)
+                url = "https://discord.com" + path
+                page.goto(url)
+                simplified_dm(page, fail)
+                page.evaluate("""window.focusEvents=[];
+                    for (const type of ['blur','focus']) window.addEventListener(type,event=>{
+                        if(event.isTrusted) focusEvents.push([type,document.hasFocus()]);
+                    });""")
+                reopen()
+                launch("one-to-one", both=True, record=True)
+                assert page.evaluate("focusEvents") == [["blur",False],["focus",True]]
+                if fail:
+                    ui.wait("A reviewed row or reaction was replaced")
+                    ui.click("Scan again")
+                ui.wait("Fully verified during observation: 1")
+                assert "1 reaction(s) held" in ui.text() and "3 loaded rows" in ui.text()
+                assert page.evaluate("!actions.length && moves.length && moves.every(m=>m[1]) && list.children.length===4")
+                ui.click("Close review")
+                reopen()
+                assert evaluate("!field('record-diagnostics').checked")
+                report_file.unlink(missing_ok=True)
+                click_popup("export-diagnostics")
+                deadline = monotonic() + 8
+                while not report_file.exists() and monotonic() < deadline:
+                    page.wait_for_timeout(50)
+                execution = report_file.read_text(encoding="utf-8")
+                assert not any(s in execution for s in SECRETS + ("Same name","https://","<div","2026-11-11"))
+                report = json.loads(execution)
+                current = report["executionDiagnostics"]
+                assert current["attempt"] == (2 if fail else 1)
+                assert current["events"][-1]["type"] == "review closed"
+                assert any(e["type"]=="reaction preparation checked" and e["ready"] and e["executionHeld"]
+                           for e in current["events"])
+                first = report["previousAttempts"][0] if fail else current
+                assert first["events"][0]["documentFocus"] is False
+                kinds = [e["type"] for e in first["events"]]
+                assert kinds.index("document focus changed") < kinds.index("recognition viewport stable") < kinds.index("recognition positioning requested")
+                assert "dispatch" not in kinds and page.evaluate("!actions.length")
+                if fail:
+                    assert any(e.get("comparison")=="timestamp node replacement" for e in first["events"])
+                    print("PASS  installed failed attempt and successful retry in one downloaded report")
+                else:
+                    assert not report["previousAttempts"] and "review invalidated" not in kinds
+                    print("PASS  installed first recognition after native focus return with visible profile")
+                browser.send("Target.closeTarget", {"targetId":popup})
+                wait_closed(popup)
+
             assert not unexpected, unexpected
             print("PASS  installed popup focus handoff and direct recorded export after panel closure")
-            print("11 installed checks, 0 failures")
+            browser.send("Browser.close")
+            print("15 installed checks, 0 failures")
 
 
 if __name__ == "__main__":

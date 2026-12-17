@@ -82,14 +82,14 @@ small {
 .dates label { margin-bottom: 0; }
 .date-field { position: relative; }
 .date-field span { display: none; pointer-events: none; color: var(--muted); }
-.date-field input.empty:not(:focus-within):not(:invalid) + span { display: block; }
+.date-field input.empty:is(:not(.editing),:open):not(:invalid) + span { display: block; }
 .date-field input:disabled + span { color: GrayText; }
 
 /* Only fade the empty segment area. The input and calendar retain their
    native layout and hit targets. Other engines get the cue below the field. */
 @supports selector(input::-webkit-datetime-edit) {
-  .date-field input.empty:not(:focus-within):not(:invalid)::-webkit-datetime-edit { opacity: 0; }
-  .date-field input.empty:not(:focus-within):not(:invalid) + span {
+  .date-field input.empty:is(:not(.editing),:open):not(:invalid)::-webkit-datetime-edit { opacity: 0; }
+  .date-field input.empty:is(:not(.editing),:open):not(:invalid) + span {
     position: absolute;
     inset-inline-start: 11px;
     top: 50%;

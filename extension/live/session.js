@@ -26,7 +26,7 @@
     let evidence, trace, report, revealAfter, traceFinished;
     function log(type, collect) { if (!traceFinished) trace?.event(type,collect); }
     let lastFocus, focusChanges;
-    // Only the fresh document reading gates preparation. The history below
+    // Only the fresh document reading gates positioning and preparation. The history below
     // describes observation order, not what triggered a mutation.
     function sampleFocus() {
       const focused = document.hasFocus();
@@ -111,17 +111,23 @@
       traceFinished = true;
       update(note);
     }
-    function expire(note, reason = 'verification invalidated') {
+    function expire(note, reason = 'verification invalidated', comparison, row) {
       const trial = observation?.trial;
       if (trial) preparationEvent('reaction preparation checked',trial.target,trial.binding?.control,
         {ready:false,reason,invalidation:trial.invalidation || note,
           pinned:!!trial.pin});
-      log('review invalidated', () => ({state,reason:note}));
+      log('review invalidated', () => ({state,reason:note,comparison:comparison || reason,
+        row:trace.ref(row || trial?.target.row),stage:observation?.stage || state,documentFocus:document.hasFocus(),
+        pinned:!!trial?.pin,historyScroll:bound && trace.scrollport(historyScroller())}));
       retainFailure(note);
       proven.clear();
       bound = null;
       plan = [];
       end(note);
+    }
+    function expireError(error) {
+      const failure = error instanceof d.EvidenceError ? error : null;
+      expire(safeReason(error),undefined,failure?.comparison || 'unknown comparison',failure?.row);
     }
     function close() {
       if (signal.signal.aborted) return;
@@ -217,7 +223,7 @@
       }
       const anchors = [bound.list,bound.main,bound.nav,bound.panel,bound.self,bound.composer];
       if (records.some(r => Array.from(r.removedNodes).some(n => anchors.some(a => n.contains(a))))) {
-        expire('Conversation controls were replaced. Scan again.');
+        expire('Conversation controls were replaced. Scan again.',undefined,'removed monitored ancestor');
         return;
       }
       const target = queue[index];
@@ -225,12 +231,15 @@
       if (observation) {
         for (const r of records) {
           if (r.type === 'attributes' && r.attributeName === 'id' && observation.rows.has(r.target)) {
-            expire('A loaded scan row changed identity. Scan again.');
+            expire('A loaded scan row changed identity. Scan again.',undefined,'relevant ID attribute mutation',r.target);
             return;
           }
           for (const node of r.removedNodes) {
-            if ([...observation.rows].some(row => node.contains(row))) {
-              expire('A loaded scan row was replaced. Scan again.');
+            const row = [...observation.rows].find(row => node.contains(row));
+            if (row) {
+              expire('A loaded scan row was replaced. Scan again.',undefined,
+                node !== row ? 'removed monitored ancestor' : row.isConnected ? 'original row moved' :
+                d.all(bound.list,d.rows).some(el => el.id === row.id) ? 'different row node' : 'missing original row',row);
               return;
             }
           }
@@ -254,17 +263,31 @@
       if ((observation || watched.some(t => t.kind === 'reaction')) && rewrites.some(r =>
           ['href','src','contenteditable','aria-current','aria-selected','aria-readonly','aria-disabled'].includes(r.attributeName) &&
           [bound.composer,bound.nav,bound.self,bound.panel].some(el => el.contains(r.target)))) {
-        expire('Conversation, account or access evidence changed during verification. Scan again.');
+        expire('Conversation, account or access evidence changed during verification. Scan again.',undefined,'repeated scope attribute');
         return;
       }
-      if (watched.some(t => {
-        const anchors = t.kind === 'reaction' ? [t.row,t.authorRow,t.header,t.wrapper,t.authorWrapper,t.stamp,...(t.groupPath || [])] : [t.row];
+      // Before recognition completes, include original hosts that have no
+      // reaction target yet. Each host shares its anchors with its chips.
+      const checkingHosts = observation && observation.stage !== 'rebinding';
+      for (const t of checkingHosts ? observation.hosts : watched) {
+        const anchors = checkingHosts || t.kind === 'reaction' ? [t.row,t.authorRow,t.header,t.wrapper,t.authorWrapper,t.stamp,...(t.groupPath || [])] : [t.row];
         if (!reviewing && t.control) anchors.push(t.control,t.group,t.strip,t.accessories);
-        return removed.some(n => anchors.some(a => a && n.contains(a))) ||
-          records.some(r => r.type === 'attributes' && r.attributeName === 'id' && anchors.includes(r.target));
-      })) {
-        expire('A reviewed row or reaction was replaced. Scan again.');
-        return;
+        if (checkingHosts && rewrites.some(r =>
+            ['href','src','datetime','aria-labelledby','data-author-id'].includes(r.attributeName) &&
+            (t.header.contains(r.target) || anchors.includes(r.target)))) {
+          expire('Reviewed identity or selection evidence changed repeatedly. Scan again.',undefined,'repeated identity attribute',t.row);
+          return;
+        }
+        const lost = anchors.find(a => a && removed.some(n => n.contains(a)));
+        if (lost || records.some(r => r.type === 'attributes' && r.attributeName === 'id' && anchors.includes(r.target))) {
+          const comparison = !lost ? 'relevant ID attribute mutation' : !removed.includes(lost) ? 'removed monitored ancestor' :
+            lost === t.stamp ? 'timestamp node replacement' : lost === t.header ? 'header replacement' :
+            lost === t.wrapper ? 'wrapper replacement' : lost === t.authorWrapper ? 'author-wrapper replacement' :
+            lost === t.authorRow && lost !== t.row ? 'author-row node replacement' :
+            lost === t.row ? 'original row removed' : 'removed monitored ancestor';
+          expire('A reviewed row or reaction was replaced. Scan again.',undefined,comparison,t.row);
+          return;
+        }
       }
       try {
         checkScope();
@@ -280,7 +303,7 @@
             if (rewrites.some(r => ['href','datetime','aria-labelledby','aria-describedby','data-author-id',
                 'src','data-id','data-name','alt','aria-pressed','aria-selected','aria-checked','aria-label'].includes(r.attributeName) &&
                 (old?.group.contains(r.target) || t.header.contains(r.target) || r.target === t.stamp || r.target === t.wrapper))) {
-              d.reject('Reviewed identity or selection evidence changed repeatedly. Scan again.');
+              d.reject('Reviewed identity or selection evidence changed repeatedly. Scan again.','repeated identity or selection attribute',t.row);
             }
             const detached = old && removed.some(n => n.contains(old.control));
             if (refreshBinding(t,d.reactions(live),detached)) changed = true;
@@ -288,11 +311,11 @@
           if (observation) observation.discover(records);
           if (changed && state === 'review') publishReview();
         }
-      } catch (error) { expire(safeReason(error)); }
+      } catch (error) { expireError(error); }
     }
     const observer = new MutationObserver(mutations);
     observer.observe(document.documentElement, {subtree:true, childList:true, attributes:true, characterData:true});
-    function navigation() { if (bound) expire('Conversation or tab changed. Scan again.'); }
+    function navigation() { if (bound) expire('Conversation or tab changed. Scan again.','navigation or visibility change'); }
     window.navigation?.addEventListener('navigate', navigation, {signal:signal.signal});
     window.addEventListener('popstate', navigation, {signal:signal.signal});
     const focusLost = 'The Discord tab lost focus. Review the conversation again.';
@@ -305,7 +328,11 @@
     document.addEventListener('visibilitychange', navigation, {signal:signal.signal});
 
     function checkScope() {
-      if (!bound || !d.sameScope(bound, d.scope(filter.kind))) d.reject('Conversation, account or access changed. Scan again.');
+      const current = bound && d.scope(filter.kind);
+      if (!current || !d.sameScope(bound,current)) {
+        d.reject('Conversation, account or access changed. Scan again.',
+          current && current.operator !== bound.operator ? 'account or ownership mismatch' : 'scope mismatch');
+      }
       if (Intl.DateTimeFormat().resolvedOptions().timeZone !== filter.zone || (!filter.everything &&
           (ReviewFilters.boundary(filter.fromDate,false) !== filter.from || ReviewFilters.boundary(filter.toDate,true) !== filter.to))) d.reject('Local date rules changed. Scan again.');
     }
@@ -359,6 +386,17 @@
       const pass = observation;
       const until = performance.now() + 5000;
       let index = 0, rowDeadline;
+      // The popup cannot close until launch returns. Yield before the first
+      // recognition scroll, retaining the original scope, hosts and observer.
+      const handoff = pass.stage === 'recognition' && hosts.length && !lastFocus;
+      let baseline, since, samples, settleDeadline;
+      if (handoff) {
+        pass.stage = 'handoff';
+        pass.focusDeadline = performance.now() + 1000;
+        update('Waiting for Discord to regain focus. Close review to cancel.');
+        log('focus readiness waiting', () => ({stage:pass.stage,documentFocus:false,pinned:false,
+          row:trace.ref(hosts[0].row),historyScroll:trace.scrollport(scroller)}));
+      }
       function inspect(first) {
         if (!pass || observation !== pass || state !== 'scanning') return;
         try {
@@ -367,6 +405,40 @@
             d.reject('The message viewport or active surface changed. Scan again.');
           }
           observeScroll(pass,scroller);
+          if (pass.stage === 'handoff') {
+            const now = performance.now(), focused = sampleFocus();
+            if (pass.focusDeadline && now >= pass.focusDeadline) {
+              log('focus readiness timeout', () => ({stage:pass.stage,documentFocus:focused}));
+              return expire('Discord did not regain focus in time. Scan again.','focus timeout');
+            }
+            if (!focused) {
+              if (focusChanges) return expire(focusLost,'focus lost');
+              timer = setTimeout(() => inspect(true),50);
+              return;
+            }
+            if (pass.focusDeadline) {
+              pass.focusDeadline = null;
+              settleDeadline = now + 750;
+              log('focus readiness returned', () => ({stage:pass.stage,documentFocus:true}));
+              update('Checking reaction controls on already-loaded messages. Close review to cancel.');
+            }
+            if (now >= settleDeadline) return expire('The message viewport did not settle. Scan again.','viewport timeout');
+            const row = hosts[0].row;
+            const geometry = viewportGeometry(row,bound.list.getBoundingClientRect(),scroller);
+            if (!baseline || geometry.some((value,i) => Math.abs(value-baseline[i]) > 0.5)) {
+              baseline = geometry;
+              since = now;
+              samples = 0;
+            }
+            if (++samples < 4 || now-since < 150) {
+              timer = setTimeout(() => inspect(true),50);
+              return;
+            }
+            for (const host of pass.hosts) hostFor(host);
+            log('recognition viewport stable', () => ({samples,row:trace.ref(row),historyScroll:trace.scrollport(scroller)}));
+            pass.stage = 'recognition';
+          }
+          if (pass.stage === 'recognition' && hosts.length && !sampleFocus()) return expire(focusLost,'focus lost');
           if (index >= hosts.length || (first && performance.now() >= until)) {
             if (index < hosts.length) log('viewport budget reached', () => ({stage:pass.stage,remaining:hosts.length-index}));
             return finish();
@@ -411,7 +483,7 @@
             const cadence = pass.stage === 'recognition' ? 100 : 50;
             timer = setTimeout(() => inspect(false),Math.min(cadence,Math.max(0,rowDeadline-performance.now())));
           }
-        } catch (error) { expire(safeReason(error)); }
+        } catch (error) { expireError(error); }
       }
       inspect(true);
     }
@@ -553,7 +625,7 @@
             current.strip !== strip || current.countedLabel !== t.countedLabel) {
           log('reaction verification failed', () => ({row:trace.ref(t.row),variant:t.variant,
             reasons:[...reading.reasons],stripVerified:!!strip,uniqueMatch:!!current,selected:current?.pressed === 'true'}));
-          d.reject('Reviewed reaction identity, ownership or message strip changed. Scan again.');
+          d.reject('Reviewed reaction identity, ownership or message strip changed. Scan again.','reaction identity or ownership mismatch',t.row);
         }
       }
       if (!old && !current) return false;
@@ -566,6 +638,11 @@
       return true;
     }
     function scan(settings) {
+      // Pending records belong to the old review, never its successor.
+      const records = observer.takeRecords();
+      if (records.length) mutations(records);
+      if (state === 'review') log('review superseded', () => ({state}));
+      state = 'settings';
       queue = [];
       results = [];
       index = 0;
@@ -574,7 +651,7 @@
       lastFocus = document.hasFocus();
       focusChanges = 0;
       trace = settings?.recordDiagnostics === true ? createDiscordWiperTrace(panelHost) : null;
-      report = trace ? discordWiperDiagnostics.begin(trace) : null;
+      report = trace ? discordWiperDiagnostics.begin(trace,report) : null;
       log('scan', () => ({documentFocus:lastFocus,everything:settings.everything === true, messages:settings.messages === true, reactions:settings.reactions === true}));
       clearTimeout(timer);
       if (!['one-to-one','server-text'].includes(settings?.kind)) d.reject('Choose an available conversation type before scanning.');
@@ -622,7 +699,7 @@
         }
       }
       for (const row of nodes) {
-        if (ids.has(row.id)) d.reject('Two loaded rows have the same identity. Scan stopped.');
+        if (ids.has(row.id)) d.reject('Two loaded rows have the same identity. Scan stopped.','duplicate row identity',row);
         ids.add(row.id);
         if (unresolved.has(row.id)) {
           log('row held', () => ({row:trace.ref(row)}));
@@ -691,10 +768,18 @@
       const scroller = historyScroller();
       if (!scroller && !plan.some(held)) return finish();
       state = 'scanning';
-      const rows = new Set([...reactionHosts,...plan].flatMap(host => [host.row,host.authorRow,...(host.groupPath || [])]));
+      const hosts = [...reactionHosts,...plan.filter(t => t.kind === 'message')];
+      const rows = new Set(hosts.flatMap(host => [host.row,host.authorRow,...(host.groupPath || [])]));
       // Only this initial host list may contribute targets and only until the
       // recognition finishes. Preparation cannot expand the reviewed set.
       function discover(records) {
+        if (observation.stage === 'handoff') {
+          for (const host of hosts) {
+            if (records.some(r => host.row.contains(r.target) || host.authorRow.contains(r.target) ||
+                r.target.contains(host.row) || host.groupPath?.some(row => row.contains(r.target)))) hostFor(host);
+          }
+          return;
+        }
         if (observation.stage !== 'recognition') return;
         for (const host of reactionHosts) {
           if (records.some(r => host.row.contains(r.target))) {
@@ -704,7 +789,7 @@
       }
       const peerImage = bound.peer && d.single(d.visible(bound.nav,'img').filter(el =>
         el instanceof HTMLImageElement && d.account(el) === bound.peer));
-      observation = {rows,trial:null,excluded:new Set(),stage:'recognition',discover,peerImage};
+      observation = {rows,hosts,trial:null,excluded:new Set(),stage:'recognition',discover,peerImage};
       update('Checking reaction controls on already-loaded messages. Close review to cancel.');
       const recognitionHosts = scroller ? pending.slice(0,8) : [];
       if (pending.length > recognitionHosts.length) log('viewport budget reached', () => ({
@@ -716,7 +801,7 @@
           const requested = () => log('recognition positioning requested', () => ({
             row:trace.ref(host.row),historyScroll:trace.scrollport(scroller)
           }));
-          if (positionInHistory(anchor,scroller,requested)) observeScroll(observation,scroller);
+          if (reading.simplified.length && positionInHistory(anchor,scroller,requested)) observeScroll(observation,scroller);
           return false;
         }
         log('recognition viewport observed', () => ({row:trace.ref(host.row),historyScroll:trace.scrollport(scroller)}));
@@ -744,8 +829,12 @@
     function hostFor(t) {
       if (unresolved.has(t.rowId)) d.reject('Manually reconcile this message before acting on it.');
       const live = d.reviewedHost(t,bound);
-      if ((!filter.everything && !ReviewFilters.inDateRange(live.time,filter)) ||
-          (t.kind === 'message' && (live.author !== bound.operator || live.name !== filter.displayName))) d.reject('Reviewed row, author or timestamp changed. Scan again.');
+      if (!filter.everything && !ReviewFilters.inDateRange(live.time,filter)) {
+        d.reject('Reviewed row, author or timestamp changed. Scan again.','date-range mismatch',t.row);
+      }
+      if (t.kind === 'message' && (live.author !== bound.operator || live.name !== filter.displayName)) {
+        d.reject('Reviewed row, author or timestamp changed. Scan again.','account or ownership mismatch',t.row);
+      }
       return live;
     }
     function chipFor(t,host, observeAnimation = false) {
@@ -1043,7 +1132,7 @@
           evidence = null;
           end('Stopped. Remaining targets were left untouched.');
         }
-      } catch (error) { expire(safeReason(error)); }
+      } catch (error) { expireError(error); }
     }
     return {command, close};
   };

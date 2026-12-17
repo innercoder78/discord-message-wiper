@@ -24,7 +24,9 @@
   const visible = (root, selector) => all(root, selector).filter(shown);
   const enabled = el => shown(el) && !el.closest(':disabled,[aria-disabled="true"],[inert]');
   class EvidenceError extends Error {}
-  const reject = reason => { throw new EvidenceError(reason); };
+  const reject = (reason,comparison,row) => {
+    throw Object.assign(new EvidenceError(reason),{comparison,row});
+  };
   const label = el => (el.getAttribute('aria-label') || el.textContent).trim();
 
   // Only account-bearing avatar paths and profile links count. Default avatars,
@@ -210,11 +212,11 @@
     if (!nav) reject('The sidebar has no unique selected link for this conversation. Open the sidebar and select the conversation directly.');
     const {panel, self, operator} = currentAccount();
     const composer = single(writableComposers(main));
-    if (!composer) reject('Conversation access changed or its writable message box is unavailable.');
+    if (!composer) reject('Conversation access changed or its writable message box is unavailable.','access mismatch');
     let peer = null;
     if (guild === '@me') {
       peer = identity(visible(nav, 'img,a[href^="/users/"]'));
-      if (!peer || peer === operator) reject('The selected DM sidebar entry has no distinct peer account ID. Open a one-on-one DM with its sidebar visible.');
+      if (!peer || peer === operator) reject('The selected DM sidebar entry has no distinct peer account ID. Open a one-on-one DM with its sidebar visible.','account or ownership mismatch');
       const regions = headerRegions(main,list);
       const headerAccount = identity(regions.flatMap(region => visible(region,'img,a[href^="/users/"]')));
       if (headerAccount && headerAccount !== peer) reject('The DM header and selected sidebar peer disagree. Scan stopped.');
@@ -321,11 +323,30 @@
     return exclude('Group continuity');
   }
   function reviewedHost(t,bound) {
-    const row = single(all(bound.list,'[id="' + t.rowId + '"]'));
-    const live = row === t.row && rowInfo(row,bound);
-    if (!live || ['id','time','author','name','authorRow','authorRowId','header','wrapper','stamp'].some(key => live[key] !== t[key]) ||
-        (t.kind !== 'message' && t.groupPath && (live.authorWrapper !== t.authorWrapper || live.groupPath?.length !== t.groupPath.length ||
-          t.groupPath.some((row,i) => row !== live.groupPath[i])))) reject('Reviewed row, author or timestamp changed. Scan again.');
+    const fail = comparison => reject('Reviewed row, author or timestamp changed. Scan again.',comparison,t.row);
+    const matches = all(bound.list,'[id="' + t.rowId + '"]');
+    if (!matches.length) fail('missing original row');
+    if (matches.length > 1) fail('duplicate row identity');
+    if (matches[0] !== t.row) fail('different row node');
+    const live = rowInfo(t.row,bound,reason => {
+      if (reason === 'Group continuity' || reason === 'Grouped author relationship') fail('group ancestry change');
+      if (reason === 'Row-local account ID') fail('account or ownership mismatch');
+      fail('row information unavailable');
+    });
+    if (live.id !== t.id) fail('message identity mismatch');
+    if (live.time !== t.time) fail('timestamp value mismatch');
+    if (live.stamp !== t.stamp) fail('timestamp node replacement');
+    if (live.author !== t.author) fail('author identity mismatch');
+    if (live.name !== t.name) fail('display name mismatch');
+    if (live.authorRowId !== t.authorRowId) fail('author-row identity mismatch');
+    if (live.authorRow !== t.authorRow) fail('author-row node replacement');
+    if (live.header !== t.header) fail('header replacement');
+    if (live.wrapper !== t.wrapper) fail('wrapper replacement');
+    if (t.kind !== 'message' && t.groupPath) {
+      if (live.authorWrapper !== t.authorWrapper) fail('author-wrapper replacement');
+      if (live.groupPath?.length !== t.groupPath.length ||
+          t.groupPath.some((row,i) => row !== live.groupPath[i])) fail('group ancestry change');
+    }
     return live;
   }
   function rowSelectors(row,id) {

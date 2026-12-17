@@ -2,7 +2,7 @@
 
 This unpacked Chrome extension inspects messages loaded in the active Discord Web tab. It can use Discord’s visible controls to delete an identified message of yours or remove your selected reaction on a retained message. **One-on-one DMs and ordinary server text channels have experimental adapters. A passive server-channel diagnostic informed the structural checks. End-to-end actions in a signed-in client remain unverified.** Group DMs, announcements, threads, forum posts and voice chat remain unavailable.
 
-In Test 22, focus returned and two of three already-held reactions passed inspection. A selected sidebar mutation invalidated the first visit. Its cause remains unknown. During the one-second DM focus wait, inspection can now distinguish a verified same-value link or peer image write from a change. All three reactions stay held from execution. [Test 22 findings and next inspection](docs/live-compatibility.md#test-22-selected-navigation-during-focus-return)
+In Test 23 the first review stopped during recognition. A retry verified all three held controls. All three remain held from execution. The extension now waits for focus and stable history geometry before positioning simplified reactions after an unfocused launch. [Test 24 changes and inspection steps](docs/live-compatibility.md#test-24-first-scan-and-retry-evidence)
 
 ## Install for a controlled test
 
@@ -13,7 +13,7 @@ In Test 22, focus returned and two of three already-held reactions passed inspec
 5. Acknowledge permanent deletion, type `DELETE`, and choose **Start**. Keep the Discord tab in front. Progress shows confirmed deletions and reaction removals, skipped and failed targets, unknown outcomes and remaining work. **Pause** holds the current step, **Resume** rechecks it, **Skip** advances a paused target before its controls open, and **Stop** cancels remaining work.
 6. A confirmed test permits multiple matches of the same operation in that account, conversation and panel session. Normal and super reactions have separate proofs. **Scan again** reviews a fresh set and clears confirmation. To change filters, close the review and reopen the toolbar.
 
-**Dates.** Empty fields show **Select date**. Focus a field to edit its native segments or use the calendar icon. The browser controls the regional display. Native placeholders may still appear during editing or alongside the cue in other browser builds.
+**Dates.** Empty fields show **Select date** at rest and when you open the calendar with the pointer. Tab into a field or type to edit native date segments. The browser controls the regional display. Native placeholders may still appear during editing or alongside the cue in other browser builds.
 
 **Unknown means the action may already have taken effect.** An uncertain result stops the queue. Closing or losing the in-page panel after dispatch also blocks that message and its reactions in the same tab document. Check the exact target in Discord and dismiss any leftover menu or confirmation. Once you know the outcome, use **Resolve unknown actions** in the review panel to acknowledge the target and record manual reconciliation. Acting again requires a fresh scan and confirmation. Reloading or closing the Discord tab clears its in-memory record.
 
@@ -23,7 +23,7 @@ Check **Record Diagnostics** in the toolbar before opening a review. It starts u
 
 Look for **Recording scan diagnostics in this tab** in the review panel. Close the panel, reopen the toolbar in the same tab and click **Export Diagnostic Report**. Leave recording unchecked. Export reads the latest report directly from that document and requests a local download of `discord-wiper-diagnostics.json`. The toolbar identifies a recorded timeline or a passive snapshot without a timeline. If the report is missing, an operation is active, or the download could not start, the toolbar explains what happened.
 
-Closing the panel preserves a completed or cancelled timeline. The next recorded scan replaces it. Reloading or closing the Discord document clears its in-memory report.
+**Scan again** keeps the first attempt, the first failed scan and recent attempts in the same panel, up to four timelines including the current one. The report counts omitted attempts and events. Closing the panel preserves the report. Export from the same conversation before starting another recorded panel or reloading the document.
 
 For a read-only inspection, choose **Collect snapshot** and use the same export button. If the document already has a recorded scan, the report adds the current snapshot alongside the original scan and timeline. This works on a Discord channels view even when scanning is unavailable. Standalone inspection reads visible structure without interacting with Discord and is blocked during scrolling scans and during running or paused actions. The report uses relative times, structural samples, omission counts and local references. It omits names, message text, Discord IDs and private URLs.
 
