@@ -2,7 +2,7 @@
 
 This unpacked Chrome extension inspects messages loaded in the active Discord Web tab. It can use Discord’s visible controls to delete an identified message of yours or remove your selected reaction on a retained message. **One-on-one DMs and ordinary server text channels have experimental adapters. A passive server-channel diagnostic informed the structural checks. End-to-end actions in a signed-in client remain unverified.** Group DMs, announcements, threads, forum posts and voice chat remain unavailable.
 
-In Test 23 the first review stopped during recognition. A retry verified all three held controls. All three remain held from execution. The extension now waits for focus and stable history geometry before positioning simplified reactions after an unfocused launch. Reactions that become interactive during this wait stay held across **Scan again** and reopening review in the same document. [Test 24 changes and inspection steps](docs/live-compatibility.md#test-24-first-scan-and-retry-evidence)
+The first review can pause briefly while Discord regains focus and the message history settles. The extension scrolls only as far as needed to expose a clipped reaction strip. If a required identity disappears, the review stops without retrying. Newly recognized reactions remain held from execution across **Scan again** and reopening the panel in the same document. [Test 25 findings and inspection steps](docs/live-compatibility.md#test-25-first-review-after-recognition)
 
 ## Install for a controlled test
 

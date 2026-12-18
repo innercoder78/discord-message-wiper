@@ -13,7 +13,7 @@ from playwright.sync_api import sync_playwright
 
 from diagnostics import SECRETS
 from panel import Panel
-from first_scan import simplified_dm
+from first_scan import moving_history, simplified_dm
 from live import ACCOUNT, PEER, NORMAL_CHIP, account_strip_markup, masked_account_markup, scene_markup, wire_delete
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -542,10 +542,27 @@ def run():
                 browser.send("Target.closeTarget", {"targetId":popup})
                 wait_closed(popup)
 
+            # The extension runs in its installed isolated world. Only the
+            # intercepted page supplies the delayed movement and DOM changes.
+            page.goto(url)
+            simplified_dm(page)
+            moving_history(page, native=True)
+            reopen()
+            assert page.evaluate("!requests.length && list.children.length===10 && Math.abs(port.scrollTop-1903)<1")
+            launch("one-to-one", both=True)
+            ui.wait("3 reaction(s) held for recognition only.")
+            text = ui.text()
+            assert "6 messages · 6 standalone reactions. 10 loaded rows inspected." in text
+            assert "Start includes 6 message(s) and 3 reaction(s)." in text
+            assert "Start requires exactly one eligible target" in text
+            assert page.evaluate("!actions.length && !recycled && stamp.isConnected && list.children.length===11")
+            ui.click("Close review")
+            print("PASS  installed first review with delayed history movement and three execution holds")
+
             assert not unexpected, unexpected
             print("PASS  installed popup focus handoff and direct recorded export after panel closure")
             browser.send("Browser.close")
-            print("16 installed checks, 0 failures")
+            print("17 installed checks, 0 failures")
 
 
 if __name__ == "__main__":

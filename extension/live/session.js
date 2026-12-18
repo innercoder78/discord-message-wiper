@@ -202,6 +202,7 @@
         function describe(record,reason,decision) {
           log('inspection mutation', () => ({
             ...trace.inspectionMutation(record,bound,observation.peerImage),reason,decision,
+            ...trace.removal(record.removedNodes,trial.target,trial.binding),
             comparison:comparisons?.get(record)?.comparison || 'unknown',writes:comparisons?.get(record)?.writes,
             row:trace.ref(trial.target.row),chip:trace.ref(trial.binding?.control),
             pinned:!!trial.pin,waitingForFocus:!!observation.focusDeadline,documentFocus:lastFocus,focusChanges
@@ -270,9 +271,9 @@
         expire('Conversation, account or access evidence changed during verification. Scan again.',undefined,'repeated scope attribute');
         return;
       }
-      // Before recognition completes, include original hosts that have no
-      // reaction target yet. Each host shares its anchors with its chips.
-      const checkingHosts = observation && observation.stage !== 'rebinding';
+      // Keep the same original identity anchors through both passes,
+      // including grouped messages and hosts without a reaction target.
+      const checkingHosts = !!observation;
       for (const t of checkingHosts ? observation.hosts : watched) {
         const anchors = checkingHosts || t.kind === 'reaction' ? [t.row,t.authorRow,t.header,t.wrapper,t.authorWrapper,t.stamp,...(t.groupPath || [])] : [t.row];
         if (!reviewing && t.control) anchors.push(t.control,t.group,t.strip,t.accessories);
@@ -284,6 +285,9 @@
         }
         const lost = anchors.find(a => a && removed.some(n => n.contains(a)));
         if (lost || records.some(r => r.type === 'attributes' && r.attributeName === 'id' && anchors.includes(r.target))) {
+          if (lost) log('reviewed anchor removed', () => ({
+            stage:observation?.stage || state,row:trace.ref(t.row),...trace.removal(removed,t,t)
+          }));
           const comparison = !lost ? 'relevant ID attribute mutation' : !removed.includes(lost) ? 'removed monitored ancestor' :
             lost === t.stamp ? 'timestamp node replacement' : lost === t.header ? 'header replacement' :
             lost === t.wrapper ? 'wrapper replacement' : lost === t.authorWrapper ? 'author-wrapper replacement' :
@@ -310,6 +314,10 @@
               d.reject('Reviewed identity or selection evidence changed repeatedly. Scan again.','repeated identity or selection attribute',t.row);
             }
             const detached = old && removed.some(n => n.contains(old.control));
+            if (detached) log('reaction control removed', () => ({
+              stage:observation?.stage || state,row:trace.ref(t.row),chip:trace.ref(old.control),
+              ...trace.removal(removed,t,old)
+            }));
             if (refreshBinding(t,d.reactions(live),detached)) changed = true;
           }
           if (observation) observation.discover(records);
@@ -358,8 +366,23 @@
       const right = Math.min(innerWidth,pane.left + scroller.clientLeft + scroller.clientWidth);
       if (top >= bottom || left >= right) return false;
       const options = {behavior:'instant'};
-      if (rect.top < top || rect.bottom > bottom) options.top = scroller.scrollTop + (rect.top+rect.bottom-top-bottom)/2;
-      if (rect.left < left || rect.right > right) options.left = scroller.scrollLeft + (rect.left+rect.right-left-right)/2;
+      // Reveal the nearest edge. Centering can displace another original
+      // host by half a pane. Leave a pixel for fractional scroll rounding.
+      function offset(start,end,low,high) {
+        if (end-start >= high-low) {
+          if (start > low) return Math.ceil(start-low);
+          if (end < high) return Math.floor(end-high);
+          return 0;
+        }
+        const inset = Math.min(1,Math.max(0,(high-low-(end-start))/2));
+        if (start < low) return Math.floor(start-low-inset);
+        if (end > high) return Math.ceil(end-high+inset);
+        return 0;
+      }
+      const dy = offset(rect.top,rect.bottom,top,bottom);
+      const dx = offset(rect.left,rect.right,left,right);
+      if (dy) options.top = scroller.scrollTop + dy;
+      if (dx) options.left = scroller.scrollLeft + dx;
       if (options.top === undefined && options.left === undefined) return false;
       beforeScroll?.();
       scroller.scrollTo(options);
@@ -394,6 +417,15 @@
       // recognition scroll, retaining the original scope, hosts and observer.
       const handoff = pass.stage === 'recognition' && hosts.length && !lastFocus;
       let baseline, since, samples, settleDeadline;
+      function stable(geometry,now,required) {
+        if (!baseline || geometry.length !== baseline.length ||
+            geometry.some((value,i) => Math.abs(value-baseline[i]) > 0.5)) {
+          baseline = geometry;
+          since = now;
+          samples = 0;
+        }
+        return ++samples >= required && now-since >= (required-1)*50;
+      }
       if (handoff) {
         pass.stage = 'handoff';
         pass.focusDeadline = performance.now() + 1000;
@@ -429,12 +461,7 @@
             if (now >= settleDeadline) return expire('The message viewport did not settle. Scan again.','viewport timeout');
             const row = hosts[0].row;
             const geometry = viewportGeometry(row,bound.list.getBoundingClientRect(),scroller);
-            if (!baseline || geometry.some((value,i) => Math.abs(value-baseline[i]) > 0.5)) {
-              baseline = geometry;
-              since = now;
-              samples = 0;
-            }
-            if (++samples < 4 || now-since < 150) {
+            if (!stable(geometry,now,4)) {
               timer = setTimeout(() => inspect(true),50);
               return;
             }
@@ -442,8 +469,41 @@
             log('recognition viewport stable', () => ({samples,row:trace.ref(row),historyScroll:trace.scrollport(scroller)}));
             pass.stage = 'recognition';
           }
-          if (pass.stage === 'recognition' && hosts.length && !sampleFocus()) return expire(focusLost,'focus lost');
-          if (index >= hosts.length || (first && performance.now() >= until)) {
+          if (pass.stage !== 'rebinding' && hosts.length && !sampleFocus()) return expire(focusLost,'focus lost');
+          // A popup handoff can be followed by a second history adjustment
+          // after the chips render. Freeze discovery before waiting. Keep the
+          // original observer running and charge the wait to this pass.
+          const finished = index >= hosts.length || (first && performance.now() >= until);
+          if (finished && handoff && pass.positioned && plan.some(held)) {
+            const now = performance.now();
+            if (pass.stage !== 'settling') {
+              pass.stage = 'settling';
+              baseline = null;
+              settleDeadline = Math.min(until,now + 750);
+              log('history settling began', () => ({historyScroll:trace.scrollport(scroller)}));
+            }
+            if (now >= settleDeadline) return expire('The message viewport did not settle. Scan again.','viewport timeout');
+            const geometry = viewportGeometry(bound.list,bound.main.getBoundingClientRect(),scroller);
+            for (const host of hosts) {
+              const strip = d.reactions(hostFor(host)).boundStrip;
+              const row = host.row.getBoundingClientRect();
+              geometry.push(row.left,row.top,row.width,row.height,Number(!!strip));
+              if (strip) {
+                const rect = strip.getBoundingClientRect();
+                geometry.push(rect.left,rect.top,rect.width,rect.height);
+              }
+            }
+            // A single host can finish recognition after only 100 ms.
+            // Span the observed ~300 ms adjustment even in that case.
+            if (!stable(geometry,now,6)) {
+              timer = setTimeout(() => inspect(true),50);
+              return;
+            }
+            for (const host of pass.hosts) hostFor(host);
+            if (performance.now() >= settleDeadline) return expire('The message viewport did not settle. Scan again.','viewport timeout');
+            log('history settled', () => ({samples,historyScroll:trace.scrollport(scroller)}));
+          }
+          if (finished) {
             if (index < hosts.length) log('viewport budget reached', () => ({stage:pass.stage,remaining:hosts.length-index}));
             return finish();
           }
@@ -536,7 +596,10 @@
           const anchorPosition = () => ({row:trace.ref(t.row),anchor:trace.ref(anchor),
             variant:t.variant,reason:'simplified presentation',...trace.position(anchor)});
           log('revisit unavailable',anchorPosition);
-          if (positionInHistory(anchor,scroller)) log('revisit positioned',anchorPosition);
+          if (positionInHistory(anchor,scroller)) {
+            observeScroll(observation,scroller);
+            log('revisit positioned',anchorPosition);
+          }
         }
         return false;
       }
@@ -570,7 +633,10 @@
         } else if (['outside-viewport','viewport-clipped','scrollport-clipped'].includes(hit.state) && !trial.positioned) {
           trial.positioned = true;
           preparationEvent('reaction positioning requested',t,el,{adjustment:'history'},hit);
-          if (positionInHistory(el,scroller)) preparationEvent('reaction positioning checked',t,el,{adjustment:'history'});
+          if (positionInHistory(el,scroller)) {
+            observeScroll(observation,scroller);
+            preparationEvent('reaction positioning checked',t,el,{adjustment:'history'});
+          }
         }
         return false;
       }
@@ -818,7 +884,10 @@
           const requested = () => log('recognition positioning requested', () => ({
             row:trace.ref(host.row),historyScroll:trace.scrollport(scroller)
           }));
-          if (reading.simplified.length && positionInHistory(anchor,scroller,requested)) observeScroll(observation,scroller);
+          if (reading.simplified.length && positionInHistory(anchor,scroller,requested)) {
+            observation.positioned = true;
+            observeScroll(observation,scroller);
+          }
           return false;
         }
         log('recognition viewport observed', () => ({row:trace.ref(host.row),historyScroll:trace.scrollport(scroller)}));
