@@ -50,6 +50,76 @@ def simplified_dm(page, fail=False):
     page.evaluate("Promise.all([...document.images].map(i=>i.decode()))")
 
 
+def moving_history(page, native=False):
+    """Synthetic renderer with an outer history scroller and a leading recycle boundary."""
+    thumb = NORMAL_CHIP.replace("👀", "👍").replace("eyes,", "thumb,")
+    heart = NORMAL_CHIP.replace("👀", "💙").replace("eyes,", "heart,")
+    page.evaluate("""async ([own,mid,one,two,three,native]) => {
+        list.onscroll = null;
+        list.style.cssText = 'margin:0';
+        window.port = document.createElement('div');
+        port.style.cssText='overflow:auto;overflow-anchor:none;height:480px;width:655px';
+        list.before(port);
+        port.append(list);
+        head.querySelector('.reaction_test').outerHTML =
+            '<div id="message-accessories-'+mid+'"><div role="group" class="reactions_fixture" '+
+            'id="message-reactions-'+mid+'">'+three+'</div></div>';
+        head.firstElementChild.setAttribute('aria-describedby','message-reactions-'+mid);
+        row.insertAdjacentHTML('afterend',row.outerHTML.replaceAll('100000000000099','100000000000100'));
+        window.nextHost = row.nextElementSibling;
+        const template = list.firstElementChild;
+        template.style.height='600px';
+        for (let i=0;i<6;i++) list.insertAdjacentHTML('beforeend',
+            template.outerHTML.replaceAll(own,'10000000000011'+i));
+        list.lastElementChild.className='systemMessage_fixture';
+        const displays = [two,one].map(html=>{
+            const box=document.createElement('div');
+            box.innerHTML=html;
+            return [...box.children];
+        });
+        await Promise.all([...document.images,...displays.flat().map(el=>el.querySelector('img'))].map(i=>i.decode()));
+        window.promote = () => [row,nextHost].forEach((host,i)=>{
+            host.querySelector('.reaction_fixture').replaceWith(...displays[i]);
+        });
+        port.scrollTop=1903;
+        window.requests=[];
+        window.recycled=false;
+        window.removeParent=el=>el.parentElement.replaceWith(el.parentElement.cloneNode(true));
+        window.late=()=>{};
+        const boundary = head.getBoundingClientRect().bottom - port.getBoundingClientRect().top + port.scrollTop - 80;
+        function positioned() {
+            requests.push(port.scrollTop);
+            if (requests.length!==1) return;
+            const recycle=port.scrollTop<boundary;
+            setTimeout(promote,24);
+            setTimeout(()=>{port.scrollTop-=10},130);
+            setTimeout(()=>{
+                port.scrollTop-=12;
+                list.insertAdjacentHTML('beforeend',template.outerHTML.replaceAll(own,'100000000000199'));
+                row.querySelector('[id^=message-content]').append(document.createElement('span'));
+                if (recycle) {
+                    recycled=true;
+                    removeParent(stamp);
+                }
+                late();
+            },300);
+        }
+        // Installed scripts use a separate world. Let Chromium deliver
+        // the real scroll event there, and use the virtual clock elsewhere.
+        if (native) {
+            // Drain the initial scroll before listening. Windows display
+            // scaling can round the actual offset to fractional CSS pixels.
+            await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+            port.addEventListener('scroll',positioned,{once:true});
+        } else {
+            port.scrollTo=options=>{
+                Element.prototype.scrollTo.call(port,options);
+                positioned();
+            };
+        }
+    }""", [OWN, OTHER, NORMAL_CHIP, NORMAL_CHIP + thumb, NORMAL_CHIP + thumb + heart, native])
+
+
 def first_scan_checks(browser):
     passed = 0
     with browser.new_context(offline=True, service_workers="block", timezone_id="UTC") as ctx:
@@ -71,9 +141,11 @@ def first_scan_checks(browser):
 
         ctx.route("**/*", local)
 
-        def start(record=True, focused=False, second_host=False):
+        def start(record=True, focused=False, second_host=False, moving=False):
             page.goto("https://discord.com" + path)
             simplified_dm(page)
+            if moving:
+                moving_history(page)
             if second_host:
                 page.evaluate("""id => row.insertAdjacentHTML('afterend',
                     row.outerHTML.replaceAll(id,'100000000000100'))""", CONTINUATION)
@@ -128,6 +200,167 @@ def first_scan_checks(browser):
                 assert any(e["type"]=="scan complete" and e["held"]==1 and e["admitted"]==2 for e in events)
                 assert not any(e["type"]=="dispatch" for e in events)
             return report
+
+        def moving_start(record=True, setup=""):
+            start(record=record, moving=True)
+            page.clock.run_for(266)
+            assert page.evaluate("!requests.length && port.scrollTop===1903")
+            if setup:
+                page.evaluate("() => {" + setup + "}")
+            focus()
+
+        def timeline():
+            report = page.evaluate("discordWiperDiagnostics.latest()")
+            assert not any(token in str(report) for token in SECRETS + (
+                "Same name", "https://", "<div", CONTINUATION, "100000000000100", "💙", "👍"))
+            if report:
+                current = report["executionDiagnostics"]
+                assert not current["omitted"] and not any(e["type"]=="dispatch" for e in current["events"])
+                return current["events"]
+
+        def check_holds():
+            review = page.evaluate("sent.at(-1)")
+            assert review["state"]=="review" and len(review["targets"])==12, review
+            assert {t["key"] for t in review["targets"] if t["held"]} == {
+                CONTINUATION+"/👀/normal", CONTINUATION+"/👍/normal", "100000000000100/👀/normal"}
+            assert sum(t["kind"]=="message" for t in review["targets"])==6
+            assert sum(t["id"]==OTHER and not t["held"] for t in review["targets"])==3
+            return review
+
+        for record in (False, True):
+            moving_start(record)
+            page.clock.run_for(2000)
+            review = check_holds()
+            assert review["loaded"]==10 and review["excluded"]==1 and review["dynamic"]["selectedNormal"]==3
+            assert page.evaluate("requests.length===1 && !recycled && list.children.length===11 && stamp.isConnected")
+            events = timeline()
+            if record:
+                kinds = [e["type"] for e in events]
+                assert kinds.count("scan")==1 and kinds.count("recognition positioning requested")==1
+                assert kinds.index("recognition viewport stable") < kinds.index("recognition positioning requested")
+                assert kinds.count("interactive reactions observed")==2 and kinds.count("history scroll changed")==3
+                shift, = [e for e in events if e["type"]=="history scroll changed" and e["stage"]=="settling"]
+                stable, = [e for e in events if e["type"]=="history settled"]
+                assert stable["samples"]>=6 and stable["ms"]-shift["ms"]>=250
+                assert kinds.index("history settled") < kinds.index("recognition to preparation") < kinds.index("revisit verified")
+                prepared = [e for e in events if e["type"]=="reaction preparation checked"]
+                assert len(prepared)==3 and all(e["ready"] and e["executionHeld"] for e in prepared)
+            else:
+                assert events is None
+            done(f"nearest edge avoids recycling through delayed history movement, recording {record}")
+
+        # A temporarily clipped control would trigger a second positioning
+        # request if preparation ran as soon as the second host was observed.
+        moving_start(setup="setTimeout(()=>port.scrollTop+=70,350)")
+        page.clock.run_for(454)
+        assert page.evaluate("requests.length===1 && port.scrollTop>requests[0]")
+        page.evaluate("port.scrollTop=requests[0]")
+        page.clock.run_for(2000)
+        check_holds()
+        assert page.evaluate("requests.length===1")
+        assert not any(e["type"]=="reaction positioning requested" for e in timeline())
+        done("no corrective scroll while the outer history is moving")
+
+        moving_start(setup="port.scrollTop=840; promote()")
+        page.clock.run_for(2000)
+        check_holds()
+        assert page.evaluate("!requests.length")
+        assert not any(e["type"]=="recognition positioning requested" for e in timeline())
+        done("already interactive visible hosts require no positioning")
+
+        for label,mutation,comparison in (
+            ("timestamp ancestor","removeParent(stamp)", "removed monitored ancestor"),
+            ("header ancestor","removeParent(author)", "removed monitored ancestor"),
+            ("row replacement","row.replaceWith(row.cloneNode(true))","different row node"),
+            ("row reversal","const id=row.id;row.id+='0';row.id=id","relevant ID attribute mutation"),
+            ("author",f"author.href='/users/{ACCOUNT}'","author identity mismatch"),
+            ("time","stamp.dateTime='2024-01-01T00:00:00Z'","timestamp value mismatch"),
+            ("group","head.firstElementChild.classList.remove('groupStart_fixture')","group ancestry change"),
+            ("account",f"document.querySelector('aside a').href='/users/{PEER}'","account or ownership mismatch"),
+            ("access","document.querySelector('[contenteditable]').contentEditable='false'","access mismatch"),
+            ("permission reversal","const c=document.querySelector('[contenteditable]');c.contentEditable='false';c.contentEditable='true'",
+             "repeated scope attribute"),
+            ("ownership","chip.ariaPressed='false'","reaction identity or ownership mismatch"),
+            ("selection reversal","chip.ariaPressed='false';chip.ariaPressed='true'","repeated identity or selection attribute"),
+            ("missing","chip.parentElement.remove()","reaction identity or ownership mismatch"),
+            ("duplicate","chip.parentElement.after(chip.parentElement.cloneNode(true))","reaction identity or ownership mismatch"),
+            ("hidden","chip.hidden=true","reaction identity or ownership mismatch"),
+        ):
+            moving_start(setup="late=()=>{const chip=row.querySelector('[aria-pressed]');"+mutation+"}")
+            page.clock.run_for(2000)
+            assert page.evaluate("sent.at(-1).state==='ended' && !sent.some(m=>m.state==='review')"), label
+            events = timeline()
+            failure, = [e for e in events if e["type"]=="review invalidated"]
+            assert failure["stage"]=="settling" and failure["comparison"]==comparison, (label,failure)
+            assert not any(e["type"]=="inspection pin created" for e in events)
+            if label.endswith("ancestor"):
+                removed, = [e for e in events if e["type"]=="reviewed anchor removed"]
+                assert removed["anchorKind"]==label.split()[0] and removed["relationship"]=="ancestor"
+                assert removed["anchor"]!=removed["removedRoot"] and removed["row"]==failure["row"]
+            if label=="timestamp ancestor":
+                # Remove only the newly loaded fixture row before a manual retry.
+                page.evaluate("list.lastElementChild.remove();scan()")
+                page.clock.run_for(1900)
+                check_holds()
+                prior, = page.evaluate("discordWiperDiagnostics.latest().previousAttempts")
+                assert prior["failed"] and prior["events"]==events
+                page.evaluate("session.close();session=connect();scan()")
+                page.clock.run_for(1900)
+                check_holds()
+            done("settling rejects " + label)
+
+        for label,change,comparison in (
+            ("close","session.close()",None),
+            ("navigation","window.dispatchEvent(new PopStateEvent('popstate'))","navigation or visibility change"),
+            ("focus loss","focused=false","focus lost"),
+            ("moving history","setInterval(()=>port.scrollTop+=2,45)","viewport timeout"),
+            ("moving second host","setInterval(()=>nextHost.style.transform='translateY('+(port.scrollTop+performance.now())+'px)',45)",
+             "viewport timeout"),
+        ):
+            moving_start()
+            page.clock.run_for(434)
+            assert any(e["type"]=="history settling began" for e in timeline())
+            page.evaluate(change)
+            page.clock.run_for(2000)
+            events = timeline()
+            if comparison:
+                failure, = [e for e in events if e["type"]=="review invalidated"]
+                assert failure["stage"]=="settling" and failure["comparison"]==comparison, failure
+            else:
+                assert events[-2]["type"]=="scan cancelled" and events[-1]["type"]=="review closed"
+            assert not any(e["type"]=="recognition to preparation" for e in events)
+            assert page.evaluate("requests.length===1 && !sent.some(m=>m.state==='review')")
+            done("settling stops on " + label)
+
+        for kind in ("timestamp","reaction control","obstruction"):
+            moving_start()
+            page.clock.run_for(800)
+            assert any(e["type"]=="revisit verified" and e["hit"]=="available" for e in timeline())
+            if kind=="obstruction":
+                page.evaluate("""() => {
+                    const blocker=document.createElement('div');
+                    blocker.style.cssText='position:fixed;inset:0;z-index:12';
+                    document.body.append(blocker);
+                }""")
+            else:
+                page.evaluate("removeParent(stamp)" if kind=="timestamp" else "removeParent(row.querySelector('[aria-pressed]'))")
+            page.clock.run_for(2200)
+            events = timeline()
+            first = next(e for e in events if e["type"]=="reaction preparation checked")
+            assert not first["ready"] and first["executionHeld"]
+            if kind!="obstruction":
+                change = next(e for e in events if e["type"]=="inspection mutation")
+                assert change["anchorKind"]==kind and change["relationship"]=="ancestor"
+                assert change["reason"]=="anchor changed" and change["decision"]=="invalidate"
+            if kind=="timestamp":
+                failure, = [e for e in events if e["type"]=="review invalidated"]
+                assert failure["stage"]=="rebinding" and failure["comparison"]=="removed monitored ancestor"
+                assert failure["reason"]=="A reviewed row or reaction was replaced. Scan again."
+                assert first["hit"]=="available" and page.evaluate("sent.at(-1).state==='ended'")
+            else:
+                check_holds()
+                assert first["reason"]==("timeout" if kind=="obstruction" else "presentation replaced")
+            done("held trial rejects " + kind)
 
         # Simulate focus return while Chromium delivers actual DOM mutations
         # to the shipped observer. No test hooks in the session controller.

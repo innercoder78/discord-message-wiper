@@ -70,6 +70,22 @@
         tag:tags.has(el.localName) ? el.localName : 'other',role:roles.has(role) ? role : null,
         namespaced:attributeName ? record.attributeNamespace !== null : undefined};
     }
+    // A mutation target can be a neutral parent. Describe the original
+    // monitored node and the subtree that actually contained it instead.
+    function removal(removed,t,binding) {
+      if (!removed.length) return;
+      const anchors = [['row',t.row],['author row',t.authorRow],['header',t.header],
+        ['wrapper',t.wrapper],['author wrapper',t.authorWrapper],['timestamp',t.stamp],
+        ...(t.groupPath || []).map(row => ['group member',row]),
+        ['reaction control',binding?.control],['reaction group',binding?.group],
+        ['reaction strip',binding?.strip],['accessories',binding?.accessories]];
+      for (const [anchorKind,anchor] of anchors) {
+        if (!anchor) continue;
+        const root = [...removed].find(node => node.contains(anchor));
+        if (root) return {anchorKind,anchor:ref(anchor),removedRoot:ref(root),
+          relationship:root === anchor ? 'direct' : 'ancestor'};
+      }
+    }
     function position(el, sample) {
       if (!el) return null;
       const r = sample?.rect || el.getBoundingClientRect();
@@ -230,6 +246,6 @@
       try { surfaceSnapshot(watch,'after dispatch',watch.observer.takeRecords()); }
       catch { report.omitted++; }
     }
-    return {event, ref, position, scrollport, inspectionMutation, report, watchAction, afterDispatch, finishAction};
+    return {event, ref, position, scrollport, inspectionMutation, removal, report, watchAction, afterDispatch, finishAction};
   };
 })();

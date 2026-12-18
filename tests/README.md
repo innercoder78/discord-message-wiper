@@ -65,6 +65,22 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 
 ## Recorded validation
 
+### Test 25 history movement
+
+Verified base `cef4c4474e506119d87f4ac4d0632ac1f3fe11b6`. Use the [Windows commands below](#test-24-first-scan-and-retry-evidence). The new cases run in `first_scan.py`, the full runner and the installed toolbar test.
+
+The intercepted DM has an open profile sidebar, six eligible own messages, one special row, three initially interactive normal reactions and two grouped continuations. The outer history scrollport starts at 1903. The fixture promotes both simplified strips 24 ms after positioning, shifts history at 130 and 300 ms, appends an unrelated row and changes presentation. Crossing a synthetic leading boundary also replaces the parent of a monitored timestamp at 300 ms. This models a possible failure mechanism. The live mutation and source of movement remain unknown.
+
+| Simulated focus return at 266 ms | Observed behavior |
+| --- | --- |
+| Verified base | Centering moved history to 668. Preparation began at 652 ms. The ancestor replacement ended the scan at 750 ms with an available hit and zero dispatches. |
+| Nearest edge alone, with transient clipping | History moved to 882 and avoided recycling. Preparation still requested a second scroll at 652 ms. |
+| Nearest edge and settling, same transient clipping | One positioning request. History settled at 1002 ms before preparation. Review completed with all three holds and no clicks. |
+
+On Windows, Python 3.13.17, Playwright 1.66.0 and Chrome for Testing 160.0.8195.19 passed **69 focused checks** and **1,244 full-suite checks**, including the focused checks, with zero failures. The 108 intercepted production scenarios recorded zero automated clicks. The new cases exercise both recording modes, original scope, independently moving hosts, interrupted waits, controlled replacements, changed and reverted evidence, trial invalidation, retry history and holds across reopening.
+
+**17 headed installed checks passed** with a disposable offline profile. The new installed case uses real popup focus transfer and the outer element’s native scroll event. The fixture supplies the delayed rendering and offsets. The panel showed six messages, six standalone reactions, ten original rows, three held reactions and a blocked experimental Start on the first attempt. No action was confirmed in this case. These checks do not establish signed-in Discord or Brave compatibility.
+
 ### Test 24 first scan and retry evidence
 
 [Compatibility observations](../docs/live-compatibility.md#test-24-first-scan-and-retry-evidence) distinguish the initial failure from the focused retry. In PowerShell, resolve full Chromium in the same session used for the commands below.
