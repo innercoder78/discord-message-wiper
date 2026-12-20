@@ -434,6 +434,124 @@ def first_scan_checks(browser):
             assert sorted(int(t["id"])-int(CONTINUATION) for t in chips)==[0]*(count-4)+[2,5,5,5]
             return review
 
+        def check_totals():
+            review = page.evaluate("sent.at(-1)")
+            counts = review["counts"]
+            targets = review["targets"]
+            assert counts["revision"] == review["revision"] and counts["documentScan"] == review["documentScan"]
+            assert counts["eligible"] == len(targets)
+            assert counts["messages"] == sum(t["kind"]=="message" for t in targets) == 6
+            assert counts["reactions"] == len(targets)-6 == counts["recognized"]-counts["excludedReactions"]
+            assert counts["held"] == sum(t["held"] for t in targets)
+            assert counts["admittedReactions"] == counts["reactions"]-counts["held"] == counts["admitted"]-6
+            assert counts["hitTestable"] == sum(t.get("controlState")=="available" for t in targets)
+            for field in ("dynamic","loaded","excluded","incompleteReactionRows","reactionExclusions"):
+                assert counts[field] == review[field]
+            if review["recording"]:
+                attempt = page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics")
+                assert attempt["review"] == counts and attempt["documentScan"] == counts["documentScan"]
+                complete, = [e for e in attempt["events"] if e["type"]=="scan complete"]
+                assert {k:complete[k] for k in counts} == counts
+            return counts
+
+        # One unreadable sibling blocks all three identities on the last strip.
+        # Animate from first paint, before the observer sees any complete reading.
+        def animation(duration):
+            return """const paint=promote;
+                window.promote=()=>{
+                    paint();
+                    const img=peers[2].querySelector('.reaction_fixture img');
+                    img.classList.add('hideEmoji_fixture');
+                    setTimeout(()=>img.classList.remove('hideEmoji_fixture'),""" + str(duration) + """);
+                }"""
+
+        for delay,offset in ((300,None),(825,1970)):
+            outcomes = []
+            for record in (False,True):
+                events = launch_span(record,change="",setup=animation(delay),offset=offset)
+                span_review(6)
+                counts = check_totals()
+                assert counts["dynamic"]["selectedNormal"]==6 and not counts["incompleteReactionRows"]
+                assert counts["held"]==6 and counts["admitted"]==6 and not counts["excludedReactions"]
+                outcomes.append((counts,page.evaluate("requests")))
+                if record:
+                    assert not any(e["type"]=="viewport visit timed out" for e in events)
+                    observed = [e for e in events if e["type"]=="interactive reactions observed"]
+                    positioned = next(e for e in events if e["type"]=="recognition positioning requested")
+                    assert len(observed)==3 and observed[-1]["ms"]-positioned["ms"]>=30+delay+50
+                done(f"stable artwork after {delay} ms · recording {record}")
+            assert outcomes[0]==outcomes[1]
+
+        for lost in (False,True):
+            events = launch_span(change="heading.remove()" if lost else "",setup=animation(5000))
+            counts = check_totals()
+            assert counts["dynamic"]["selectedNormal"]==3 and counts["dynamic"]["rows"]==2
+            assert counts["incompleteReactionRows"]==1+lost and counts["excludedReactions"]==2*lost
+            assert counts["reactions"]==counts["held"]==3-2*lost and counts["admitted"]==6
+            timeout, = [e for e in events if e["type"]=="viewport visit timed out"]
+            assert timeout["budgetMs"]==1000 and timeout["reasons"]==["Reaction artwork is temporarily animating."]
+            assert not any(e["type"]=="inspection pin created" and e["row"]==timeout["row"] for e in events)
+            page.clock.run_for(2000)
+            assert check_totals()==counts
+            done(f"persistent animation excludes the strip only · simultaneous heading loss {lost}")
+
+        # A late single clean reading cannot satisfy the stable evidence rule.
+        launch_span(change="",setup=animation(1140))
+        counts = check_totals()
+        assert counts["recognized"]==6 and counts["held"]==3 and counts["excludedReactions"]==3
+        assert any("stabilize" in reason for reason in counts["reactionExclusions"])
+        done("one complete sample just before timeout stays outside review")
+
+        events = launch_span(change="",setup="const paint=promote;window.promote=()=>setTimeout(paint,505)")
+        span_review(6)
+        assert check_totals()["held"]==6
+        assert sum(e["type"]=="recognition positioning requested" for e in events)==1
+        done("delayed simplified strip uses spare time with no second positioning request")
+
+        start(focused=True,span=dict(preloaded=True,offset=515,setup="""
+            port.style.height='4000px';
+            window.art=peers[2].querySelector('.reaction_fixture img');
+            art.classList.add('shakeReaction_fixture')"""))
+        page.clock.run_for(650)
+        assert page.evaluate("sent.at(-1).state==='scanning' && !requests.length")
+        page.evaluate("art.classList.remove('shakeReaction_fixture')")
+        page.clock.run_for(1800)
+        counts = check_totals()
+        assert counts["dynamic"]==dict(initialRows=0,visited=1,rows=1,selectedNormal=3,selectedSuper=0)
+        assert counts["loaded"]==12 and counts["held"]==counts["admittedReactions"]==3
+        assert page.evaluate("!requests.length")
+        done("initial animation settles without a scrollport and only recovered reactions are held")
+
+        start(span=dict(change="",setup="""const paint=promote;
+            window.promote=()=>{
+                paint();
+                for(const el of peers.slice(1)) el.querySelector('.reaction_fixture img').classList.add('hideEmoji_fixture');
+            };
+            for(let i=10;i<16;i++) {
+                const clone=peers[2].outerHTML.replaceAll(peers[2].id.split('-').at(-1),String(100000000000100+i));
+                list.insertAdjacentHTML('beforeend',clone);
+            }
+            port.scrollTop=port.scrollHeight"""))
+        page.clock.run_for(850)
+        focus()
+        page.clock.run_for(6000)
+        counts = check_totals()
+        assert counts["loaded"]==16 and counts["held"]==2 and counts["incompleteReactionRows"]==8
+        events = timeline()
+        assert any(e["type"]=="viewport budget reached" for e in events)
+        assert next(e["ms"] for e in events if e["type"]=="history settled") < 5000
+        done("a slow handoff and mixed timeouts reserve settlement within the recognition budget")
+
+        for change in ("session.close()", "focused=false", "window.dispatchEvent(new Event('popstate'))",
+                       f"document.querySelector('aside a').href='/users/{PEER}'",
+                       "document.querySelector('[contenteditable]').contentEditable='false'",
+                       "peers[2].replaceWith(peers[2].cloneNode(true))","peers[2].after(peers[2].cloneNode(true))"):
+            events = launch_span(change="setTimeout(()=>{"+change+"},550)",setup=animation(950))
+            assert page.evaluate("!sent.some(m=>m.state==='review')")
+            assert any(e["type"] in ("scan cancelled","review invalidated") for e in events)
+            assert not any(e["type"]=="inspection pin created" for e in events)
+            done("extended observation stops on interruption or conflicting context")
+
         for change,offset,height,record in (
             ("heading.remove()",None,773,True),
             ("heading.remove()",None,773,False),
@@ -466,6 +584,7 @@ def first_scan_checks(browser):
 
         events = launch_span(preloaded=True,offset=515)
         review = span_review(6,12,False)
+        assert check_totals()["admittedReactions"]==6
         assert review["excluded"]==2 and not review["dynamic"]["initialRows"]
         assert page.evaluate("!heading && !requests.length")
         assert all(e["source"]=="initial" for e in events if e["type"]=="reaction eligible")
@@ -485,9 +604,21 @@ def first_scan_checks(browser):
 
         launch_span(change="regroup()")
         span_review(4)
+        first = check_totals()
+        assert first["excludedReactions"]==2 and first["documentScan"]==1
         page.evaluate("extra.remove(); session.close();session=connect();scan()")
         page.clock.run_for(4000)
         span_review(6,11)
+        second = check_totals()
+        assert second["documentScan"]==2 and second["recognized"]==6
+        page.evaluate("scan()")
+        page.clock.run_for(4000)
+        span_review(6,11)
+        third = check_totals()
+        page.evaluate("session.close()")
+        report = page.evaluate("discordWiperDiagnostics.latest()")
+        assert third["documentScan"]==3 and third==report["executionDiagnostics"]["review"]
+        assert [a["review"] for a in report["previousAttempts"]]==[first,second]
         done("excluded peer selections stay held on explicit reopen with valid grouping")
 
         events = launch_span(focused=True, setup="""const render=promote;

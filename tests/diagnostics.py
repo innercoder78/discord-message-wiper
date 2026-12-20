@@ -684,11 +684,26 @@ def diagnostic_checks(browser):
                 assert page.evaluate("!pins && !claims && discordWiperActionInProgress()")
                 page.evaluate("delete document.hasFocus")
             ui.wait("Checking reaction controls" if cancel else "Fully verified during observation: 1")
+            panel_text = ui.text()
             ui.click("Close review")
             open_popup()
-            events = download()["executionDiagnostics"]["events"]
+            attempt = download()["executionDiagnostics"]
+            events = attempt["events"]
             assert any(e["type"] == ("scan cancelled" if cancel else "scan complete") for e in events)
             assert events[-1]["type"] == "review closed" and all(e["type"] != "dispatch" for e in events)
+            if cancel:
+                assert "review" not in attempt
+            else:
+                review = attempt["review"]
+                assert f"Scan {attempt['documentScan']} · Review {review['revision']}" in panel_text
+                assert f"{review['reactions']} standalone reactions" in panel_text
+                assert f"{review['held']} reaction held for recognition only" in panel_text
+                assert f"Start includes {review['messages']} messages and {review['admittedReactions']} reactions" in panel_text
+                assert f"{review['dynamic']['selectedNormal']} selected normal reaction" in panel_text
+                hits = review["hitTestable"]
+                assert f"{hits} reaction control{'s' if hits!=1 else ''} passed hit testing" in panel_text
+                complete, = [e for e in events if e["type"]=="scan complete"]
+                assert {k:complete[k] for k in review}==review
             if delayed:
                 kinds = [e["type"] for e in events]
                 assert kinds.index("focus readiness waiting") < kinds.index("document focus changed") < kinds.index("viewport stabilization began")

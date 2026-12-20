@@ -510,8 +510,8 @@ def run():
                     if handoff:
                         assert page.evaluate("!moves.length && !list.scrollTop && !actions.length")
                     ui.click("Scan again")
-                ui.wait("1 reaction(s) held" if handoff else "Fully verified during observation: 1")
-                assert "1 reaction(s) held" in ui.text() and "3 loaded rows" in ui.text()
+                ui.wait("1 reaction held" if handoff else "Fully verified during observation: 1")
+                assert "1 reaction held" in ui.text() and "3 loaded rows" in ui.text()
                 assert page.evaluate("!actions.length && moves.length && moves.every(m=>m[1])")
                 assert page.evaluate("list.children.length") == (3 if handoff else 4)
                 ui.click("Close review")
@@ -556,10 +556,10 @@ def run():
             reopen()
             assert page.evaluate("!requests.length && list.children.length===10 && Math.abs(port.scrollTop-1903)<1")
             launch("one-to-one", both=True)
-            ui.wait("3 reaction(s) held for recognition only.")
+            ui.wait("3 reactions held for recognition only.")
             text = ui.text()
             assert "6 messages · 6 standalone reactions. 10 loaded rows inspected." in text
-            assert "Start includes 6 message(s) and 3 reaction(s)." in text
+            assert "Start includes 6 messages and 3 reactions." in text
             assert "Start requires exactly one eligible target" in text
             assert page.evaluate("!actions.length && !recycled && stamp.isConnected && list.children.length===11")
             ui.click("Close review")
@@ -581,12 +581,12 @@ def run():
                 assert page.evaluate("!actions.length && document.querySelector('header button').ariaLabel==='Hide User Profile'")
                 if preloaded:
                     assert "6 messages · 6 standalone reactions. 12 loaded rows inspected." in text
-                    assert "Start includes 6 message(s) and 6 reaction(s)." in text
+                    assert "Start includes 6 messages and 6 reactions." in text
                     assert page.evaluate("!heading && !requests.length")
                 else:
                     assert "6 messages · 4 standalone reactions. 10 loaded rows inspected." in text
-                    assert "4 reaction(s) held for recognition only." in text
-                    assert "Start includes 6 message(s) and 0 reaction(s)." in text
+                    assert "4 reactions held for recognition only." in text
+                    assert "Start includes 6 messages and 0 reactions." in text
                     assert page.evaluate("requests.length===1 && row.isConnected && !heading.isConnected && !stamp.isConnected")
                 ui.click("Close review")
                 print("PASS  installed SPAN heading with native focus return · preloaded", preloaded)
@@ -602,7 +602,7 @@ def run():
             reopen()
             assert page.evaluate("heading.isConnected")
             launch("one-to-one", both=True, record=True)
-            ui.wait("3 reaction(s) held for recognition only.")
+            ui.wait("3 reactions held for recognition only.")
             assert "6 messages · 6 standalone reactions. 10 loaded rows inspected." in ui.text()
             assert page.evaluate("!heading.isConnected && avatar.isConnected && stamp.isConnected && !actions.length")
             ui.click("Close review")

@@ -99,6 +99,9 @@
     const scan = button(panel,'Scan again', () => session.command({cmd:'scan',filter:settings}));
     button(panel,'Close review', () => session.close());
 
+    function quantity(n,noun) {
+      return n + ' ' + noun + (n === 1 ? '' : 's');
+    }
     function render(msg) {
       const busy = ['scanning','paused','running'].includes(msg.state);
       recording.hidden = !msg.recording;
@@ -123,29 +126,27 @@
       if (msg.state === 'review') {
         revision = msg.revision;
         scope.textContent = msg.kind + ' · ' + msg.title;
-        const messages = msg.targets.filter(t => t.kind === 'message').length;
-        const reactions = msg.targets.length - messages;
-        counts.textContent = messages + (messages === 1 ? ' message · ' : ' messages · ') +
-          reactions + (reactions === 1 ? ' standalone reaction. ' : ' standalone reactions. ') +
-          msg.loaded + ' loaded rows inspected. ' + msg.excluded + ' rows lacked usable evidence.';
+        const {messages,reactions,held,admittedReactions,hitTestable,excludedReactions,dynamic} = msg.counts;
+        counts.textContent = 'Scan ' + msg.documentScan + ' · Review ' + revision + ' · ' +
+          quantity(messages,'message') + ' · ' + quantity(reactions,'standalone reaction') + '. ' +
+          quantity(msg.loaded,'loaded row') + ' inspected. ' + quantity(msg.excluded,'row') + ' lacked usable evidence.';
         for (const [reason,count] of Object.entries(msg.exclusions)) counts.textContent += ' ' + reason + ' (' + count + ').';
-        if (msg.incompleteReactionRows) counts.textContent += ' Unverified reaction controls on ' + msg.incompleteReactionRows + ' row(s).';
+        if (msg.incompleteReactionRows) counts.textContent += ' Incomplete reaction evidence on ' + quantity(msg.incompleteReactionRows,'row') + '.';
         for (const [reason,count] of Object.entries(msg.reactionExclusions)) {
           counts.textContent += ' ' + reason + ' (' + count + (count === 1 ? ' row)' : ' rows)');
         }
-        if (msg.dynamic.initialRows) {
-          const {initialRows,visited,rows,selectedNormal,selectedSuper} = msg.dynamic;
-          counts.textContent += ' Initially simplified: ' + initialRows + ' row(s). Checked in the message viewport: ' + visited +
-            '. Fully verified during observation: ' +
-            rows + ' row(s), ' + selectedNormal + ' selected normal and ' + selectedSuper +
-            ' selected Super Reactions.';
+        if (dynamic.initialRows || dynamic.visited) {
+          const {initialRows,visited,rows,selectedNormal,selectedSuper} = dynamic;
+          counts.textContent += ' Initially simplified: ' + quantity(initialRows,'row') +
+            '. Checked in the message viewport: ' + visited + '. Fully verified during observation: ' +
+            quantity(rows,'row') + ', ' + quantity(selectedNormal,'selected normal reaction') + ' and ' +
+            quantity(selectedSuper,'selected Super Reaction') + '.';
         }
+        if (excludedReactions) counts.textContent += ' Excluded before review: ' + quantity(excludedReactions,'previously recognized reaction') + '.';
         const admitted = msg.targets.filter(t => !t.held);
-        const held = msg.targets.length - admitted.length;
-        const available = msg.targets.filter(t => t.controlState === 'available').length;
-        if (reactions) counts.textContent += ' At last check, ' + available + ' reaction control(s) passed hit testing. ' +
-          held + ' reaction(s) held for recognition only. Start includes ' + messages + ' message(s) and ' +
-          (reactions-held) + ' reaction(s).';
+        if (reactions) counts.textContent += ' At last check, ' + quantity(hitTestable,'reaction control') + ' passed hit testing. ' +
+          quantity(held,'reaction') + ' held for recognition only. Start includes ' + quantity(messages,'message') + ' and ' +
+          quantity(admittedReactions,'reaction') + '.';
         keys = admitted.map(t => t.key);
         const needsTest = admitted.some(t => !msg.proven.includes(t.capability));
         blocked = needsTest && keys.length !== 1;

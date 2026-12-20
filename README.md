@@ -4,7 +4,7 @@ This unpacked Chrome extension inspects messages loaded in the active Discord We
 
 Open review immediately or after scrolling to load older messages. You can leave the profile sidebar open and start anywhere in the loaded history. Review may pause for focus and move the history pane to inspect reaction controls. Later arrivals stay outside the scan.
 
-If a peer's username and timestamp disappear together during the initial reaction check, review can exclude that row’s reactions and continue with independently verified targets. Look for **Peer heading changed during discovery** in the counts. A shared heading or a change during final verification can still stop review. There is no automatic retry. Newly recognized reactions stay held across **Scan again** and reopening the panel in the same document. [Test 27 results and limits](docs/live-compatibility.md#test-27-peer-heading-loss)
+Review can wait briefly for simplified controls or animating artwork on already-loaded rows. The observation counts describe what appeared during those checks. **Standalone reactions** are the ones retained for review. A peer’s username and timestamp disappearing together can exclude that row’s reactions even after observation. A shared heading or a change during final verification can still stop review. Newly recognized reactions stay held across **Scan again** and reopening the panel in the same document. [Test 28 changes and limits](docs/live-compatibility.md#test-28-first-launch-observation-and-review-counts)
 
 ## Install for a controlled test
 
@@ -25,7 +25,9 @@ Check **Record Diagnostics** in the toolbar before opening a review. It starts u
 
 Look for **Recording scan diagnostics in this tab** in the review panel. Close the panel, reopen the toolbar in the same tab and click **Export Diagnostic Report**. Leave recording unchecked. Export reads the latest report directly from that document and requests a local download of `discord-wiper-diagnostics.json`. The toolbar identifies a recorded timeline or a passive snapshot without a timeline. If the report is missing, an operation is active, or the download could not start, the toolbar explains what happened.
 
-**Scan again** keeps the first attempt, the first failed scan and recent attempts in the same panel, up to four timelines including the current one. The report counts omitted attempts and events. Closing the panel preserves the report. Export from the same conversation before starting another recorded panel or reloading the document.
+Match **Scan** and **Review** beside the panel counts to `documentScan` and `revision` in `executionDiagnostics.review`. A change in the current controls can update the review revision. The scan number advances even when recording is off, so an earlier report can still be identified. These numbers apply only within the same tab document.
+
+Closing the panel preserves the report. **Scan again** and recorded panel reopens on the same conversation path keep up to four timelines, favoring the first attempt, the first failure and recent attempts. Earlier timelines appear in `previousAttempts`. Export before navigating or reloading. The report counts omitted attempts and events.
 
 For a read-only inspection, choose **Collect snapshot** and use the same export button. If the document already has a recorded scan, the report adds the current snapshot alongside the original scan and timeline. This works on a Discord channels view even when scanning is unavailable. Standalone inspection reads visible structure without interacting with Discord and is blocked during scrolling scans and during running or paused actions. The report uses relative times, structural samples, omission counts and local references. It omits names, message text, Discord IDs and private URLs.
 

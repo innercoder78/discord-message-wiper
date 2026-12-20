@@ -12,6 +12,7 @@
   // message until a complete reading can supply exact reaction identities.
   const pendingHandoffs = new Set();
   let attemptId = 0;
+  let documentScan = 0;
   let active;
   globalThis.discordWiperActionInProgress = () => active?.isBusy() === true;
   // Called only inside the extension's isolated world. The page has no message or event command bridge.
@@ -71,7 +72,7 @@
       if (signal.signal.aborted) return;
       const path = location.pathname;
       const pending = [...unresolved.values()].filter(t => path === t.path || path.startsWith(t.path + '/'));
-      render({...message, recording:!!report, unresolved:pending.map(({attempt,key,rowId}) => ({attempt,key,rowId}))});
+      render({...message, documentScan, recording:!!report, unresolved:pending.map(({attempt,key,rowId}) => ({attempt,key,rowId}))});
     }
     function update(note) {
       const outcomes = {messages:0, reactions:0, Failed:0, Skipped:0, Unknown:0};
@@ -510,6 +511,8 @@
       // The popup cannot close until launch returns. Yield before the first
       // recognition scroll, retaining the original scope, hosts and observer.
       const handoff = pass.stage === 'recognition' && hosts.length && !lastFocus;
+      // Leave room for history settling and the timer turn that starts it.
+      const visitUntil = handoff ? until - 850 : until;
       let baseline, since, samples, settleDeadline;
       function stable(geometry,now,required) {
         if (!baseline || geometry.length !== baseline.length ||
@@ -571,7 +574,7 @@
             index++;
             first = true;
           }
-          const finished = index >= hosts.length || (first && performance.now() >= until);
+          const finished = index >= hosts.length || (first && performance.now() >= visitUntil);
           if (finished && handoff && pass.positioned && plan.some(held)) {
             const now = performance.now();
             if (pass.stage !== 'settling') {
@@ -635,11 +638,29 @@
               update('Checking reaction controls on already-loaded messages. Close review to cancel.');
             }
           }
-          if (first) rowDeadline = pass.focusDeadline || Math.min(until,now + 500);
+          const recognizing = pass.stage === 'recognition';
+          if (first) {
+            rowDeadline = pass.focusDeadline || Math.min(visitUntil,now + 500);
+            if (recognizing) {
+              // Spend only spare time on delayed rendering. Keep the usual
+              // visit for later rows where the remaining pass allows it.
+              const spareUntil = visitUntil - (hosts.length-index-1)*500;
+              pass.visit = {host,start:now,deadline:Math.max(rowDeadline,Math.min(spareUntil,now + 700)),
+                limit:Math.min(spareUntil,now + 1000)};
+            }
+          }
+          const reading = d.reactions(hostFor(host));
+          if (recognizing) {
+            if (reading.reasons.has(d.reactionReason.animation)) {
+              pass.visit.deadline = Math.max(pass.visit.deadline,pass.visit.limit);
+            }
+            rowDeadline = pass.visit.deadline;
+          }
           const expired = !pass.focusDeadline && performance.now() >= rowDeadline;
-          const done = visit(host,d.reactions(hostFor(host)),first,expired,scroller,rowDeadline);
+          const done = visit(host,reading,first,expired,scroller,rowDeadline);
           if (done || expired) {
-            if (!done) log('viewport visit timed out', () => ({row:trace.ref(host.row),stage:pass.stage}));
+            if (!done) log('viewport visit timed out', () => ({row:trace.ref(host.row),stage:pass.stage,
+              reasons:[...reading.reasons],budgetMs:recognizing ? Math.round(rowDeadline-pass.visit.start) : 500}));
             index++;
             timer = setTimeout(() => inspect(true),0);
           } else {
@@ -759,9 +780,9 @@
       return false;
     }
 
-    function publishReview() {
+    function publishReview(initial = false) {
       revision++;
-      post({...reviewSummary, state, revision, proven:[...proven], targets:plan.map(t => {
+      const targets = plan.map(t => {
         const {key,kind,capability,id,emoji,variant} = t;
         const target = {key,kind,capability,id,emoji,variant,held:held(t)};
         if (kind === 'reaction') {
@@ -769,7 +790,20 @@
           target.controlState = binding ? d.reactionHit(binding.control,panelHost).state : 'simplified';
         }
         return target;
-      })});
+      });
+      // One reading of the frozen plan and current bindings per revision.
+      // Keep only aggregate decisions outside the bounded event ring.
+      const messages = targets.filter(t => t.kind === 'message').length;
+      const reactions = targets.length - messages;
+      const heldCount = targets.filter(t => t.held).length;
+      const {loaded,excluded,incompleteReactionRows,dynamic,reactionExclusions,recognized} = reviewSummary;
+      const counts = Object.freeze({documentScan,revision,loaded,excluded,incompleteReactionRows,dynamic,
+        reactionExclusions,recognized,excludedReactions:recognized-reactions,
+        eligible:targets.length,messages,reactions,held:heldCount,admitted:targets.length-heldCount,
+        admittedReactions:reactions-heldCount,hitTestable:targets.filter(t => t.controlState === 'available').length});
+      if (trace) trace.report.review = counts;
+      log(initial ? 'scan complete' : 'review updated', () => counts);
+      post({...reviewSummary, state, revision, counts, proven:[...proven], targets});
     }
     function refreshBinding(t,reading,detached = false) {
       if (outstanding || unresolved.has(t.rowId)) d.reject('An unsettled action prevents reaction binding.');
@@ -820,7 +854,9 @@
       lastFocus = document.hasFocus();
       focusChanges = 0;
       trace = settings?.recordDiagnostics === true ? createDiscordWiperTrace(panelHost) : null;
-      report = trace ? discordWiperDiagnostics.begin(trace,report) : null;
+      documentScan++;
+      if (trace) trace.report.documentScan = documentScan;
+      report = trace ? discordWiperDiagnostics.begin(trace) : null;
       log('scan', () => ({documentFocus:lastFocus,everything:settings.everything === true, messages:settings.messages === true, reactions:settings.reactions === true}));
       clearTimeout(timer);
       if (!['one-to-one','server-text'].includes(settings?.kind)) d.reject('Choose an available conversation type before scanning.');
@@ -839,8 +875,9 @@
       let excluded = 0, incompleteReactionRows = 0;
       const exclusions = {};
       const reasonsByHost = new Map();
-      const reactionHosts = [], pending = [];
-      const simplifiedHosts = [];
+      const reactionHosts = [];
+      const pending = new Set(), animating = new Set(), simplifiedHosts = new Set();
+      const confirmed = new Set();
       const observed = {visited:0, rows:0, selectedNormal:0, selectedSuper:0};
       function exclude(reason) {
         exclusions[reason] = (exclusions[reason] || 0) + 1;
@@ -849,7 +886,7 @@
       plan = [];
       bindings.clear();
       const recognized = new Set();
-      function recognize(host,reading,source) {
+      function recognize(host,reading,source,holdOnly = false) {
         const strip = reading.boundStrip;
         const dynamic = source !== 'initial';
         const pendingHold = pendingHandoffs.has(host.reactionScope);
@@ -860,9 +897,11 @@
           const suffix = '/' + chip.emoji + '/' + chip.variant;
           const key = host.id + suffix;
           if (recognized.has(key)) continue;
-          const t = Object.freeze({...host,kind:'reaction',key,scopedKey:host.reactionScope + suffix,
+          const scopedKey = host.reactionScope + suffix;
+          if (dynamic || pendingHold) heldIdentities.add(scopedKey);
+          if (holdOnly) continue;
+          const t = Object.freeze({...host,kind:'reaction',key,scopedKey,
             capability:'reaction/' + chip.variant, emoji:chip.emoji,variant:chip.variant,countedLabel:chip.countedLabel,messageStrip});
-          if (dynamic || pendingHold) heldIdentities.add(t.scopedKey);
           recognized.add(key);
           bindings.set(t,chip);
           plan.push(t);
@@ -901,9 +940,11 @@
           const reading = d.reactions(host);
           reactionHosts.push(host);
           reasonsByHost.set(row,reading.reasons);
-          if (reading.simplified.length) {
-            simplifiedHosts.push(host);
-            if (reading.reasons.size === 1 && reading.boundStrip) pending.push(host);
+          if (reading.simplified.length) simplifiedHosts.add(host);
+          if (reading.boundStrip && reading.reasons.size &&
+              [...reading.reasons].every(reason => reason === d.reactionReason.unavailable || reason === d.reactionReason.animation)) {
+            if (reading.reasons.has(d.reactionReason.animation)) animating.add(host);
+            pending.add(host);
           }
           recognize(host,reading,'initial');
         }
@@ -915,6 +956,9 @@
           for (const host of reactionHosts) {
             const reading = d.reactions(hostFor(host));
             reasonsByHost.set(host.row,reading.reasons);
+            if (pending.has(host) && !confirmed.has(host) && !reading.reasons.size) {
+              reading.reasons.add('Reaction controls did not stabilize within the observation budget.');
+            }
             readings.set(host.row,reading);
           }
           for (const t of plan) {
@@ -935,22 +979,41 @@
           }
         }
         plan = Object.freeze(plan.map(t => Object.freeze(t)));
-        const dynamic = {initialRows:simplifiedHosts.length,...observed};
-        log('scan complete', () => ({loaded:nodes.length, excluded, eligible:plan.length,
-          held:plan.filter(held).length, admitted:plan.filter(t => !held(t)).length,incompleteReactionRows,dynamic}));
+        const dynamic = Object.freeze({initialRows:simplifiedHosts.size,...observed});
         state = 'review';
         reviewSummary = {title:bound.title,kind:bound.peer ? 'One-on-one DM' : 'Server text channel',
-          excluded,exclusions,reactionExclusions,incompleteReactionRows,dynamic,loaded:nodes.length};
-        publishReview();
+          excluded,exclusions,reactionExclusions,incompleteReactionRows,dynamic,loaded:nodes.length,recognized:recognized.size};
+        publishReview(true);
       }
-      if (!pending.length && !plan.some(held)) return finish();
+      if (!pending.size && !plan.some(held)) return finish();
       const scroller = historyScroller();
-      if (!scroller && !plan.some(held)) return finish();
+      const recognitionHosts = [...(scroller ? pending : animating)].slice(0,8);
+      if (!recognitionHosts.length && !plan.some(held)) return finish();
       state = 'scanning';
       const hosts = [...reactionHosts,...plan.filter(t => t.kind === 'message')];
       const rows = new Set(hosts.flatMap(host => [host.row,host.authorRow,...(host.groupPath || [])]));
       // Only this initial host list may contribute targets and only until the
       // recognition finishes. Preparation cannot expand the reviewed set.
+      const samples = new Map(), remainingHosts = new Set(recognitionHosts);
+      function sample(host,reading,source) {
+        if (reading.reasons.size || !reading.verified.length || !reading.boundStrip) {
+          samples.delete(host);
+          return false;
+        }
+        // Track holds immediately, even on cancellation. Only two complete
+        // readings on the same controls can survive into preparation.
+        recognize(host,reading,source);
+        const prior = samples.get(host);
+        const now = performance.now();
+        if (prior && prior.chips.length === reading.verified.length && prior.chips.every((c,i) => {
+          const next = reading.verified[i];
+          return c.control === next.control && c.group === next.group && c.strip === next.strip &&
+            c.accessories === next.accessories && c.emoji === next.emoji && c.variant === next.variant &&
+            c.countedLabel === next.countedLabel && c.pressed === next.pressed && c.enabled === next.enabled;
+        })) return now-prior.since >= 50;
+        samples.set(host,{since:now,chips:reading.verified});
+        return false;
+      }
       function discover(records) {
         const handoff = observation.stage === 'handoff';
         if (!handoff && observation.stage !== 'recognition') return;
@@ -959,7 +1022,16 @@
           if (changed && host.reactionScope) {
             // Recognition is passive. Positioning and preparation still wait
             // for focus and stable geometry, even for a fully verified chip.
-            recognize(host,d.reactions(hostFor(host)),handoff ? 'handoff' : 'viewport');
+            const reading = d.reactions(hostFor(host));
+            const source = handoff ? 'handoff' : 'viewport';
+            if (remainingHosts.has(host) &&
+                (observation.visit?.host !== host || performance.now() < observation.visit.deadline)) {
+              sample(host,reading,source);
+            } else {
+              // A new selection outside its visit cannot enter the plan,
+              // or lose its dynamic provenance on a later scan.
+              recognize(host,reading,source,true);
+            }
           } else if (handoff && (changed || records.some(r => host.authorRow.contains(r.target) ||
               r.target.contains(host.row) || host.groupPath?.some(row => row.contains(r.target))))) {
             hostFor(host);
@@ -970,8 +1042,9 @@
         el instanceof HTMLImageElement && d.account(el) === bound.peer));
       const headings = [];
       for (const host of pending) {
+        if (!simplifiedHosts.has(host)) continue;
         const proof = d.discoveryHeading(host,bound);
-        if (proof && hosts.every(h => h.header !== host.header || pending.includes(h))) {
+        if (proof && hosts.every(h => h.header !== host.header || (pending.has(h) && simplifiedHosts.has(h)))) {
           headings.push({host,...proof});
           // A retained SPAN group start must keep the same independent
           // evidence through preparation, review and confirmation.
@@ -981,44 +1054,56 @@
       // Irreversible within this scan. Neither later mutations nor a visit
       // still scheduled on the original snapshot may rediscover this host.
       const retired = new Set();
-      function retire(host) {
-        retired.add(host);
-        pendingHandoffs.add(host.reactionScope);
-        hosts.splice(hosts.indexOf(host),1);
-        reactionHosts.splice(reactionHosts.indexOf(host),1);
+      function discardSelections(host) {
+        remainingHosts.delete(host);
+        samples.delete(host);
         plan = plan.filter(t => {
           if (t.row !== host.row) return true;
           bindings.delete(t);
           return false;
         });
+      }
+      function retire(host) {
+        retired.add(host);
+        pendingHandoffs.add(host.reactionScope);
+        hosts.splice(hosts.indexOf(host),1);
+        reactionHosts.splice(reactionHosts.indexOf(host),1);
+        discardSelections(host);
         reasonsByHost.set(host.row,new Set(['Peer heading changed during discovery. Reactions excluded.']));
       }
       observation = {rows,hosts,trial:null,excluded:new Set(),stage:'recognition',discover,peerImage,retired,retire,
         headings,headers:new Map()};
       update('Checking reaction controls on already-loaded messages. Close review to cancel.');
-      const recognitionHosts = scroller ? pending.slice(0,8) : [];
+      for (const host of pending) pendingHandoffs.add(host.reactionScope);
       if (recognitionHosts.length && !lastFocus) {
         for (const host of simplifiedHosts) pendingHandoffs.add(host.reactionScope);
       }
-      if (pending.length > recognitionHosts.length) log('viewport budget reached', () => ({
-        stage:'recognition',remaining:pending.length-recognitionHosts.length}));
-      visitRows(recognitionHosts,scroller,(host,reading,first) => {
+      if (pending.size > recognitionHosts.length) log('viewport budget reached', () => ({
+        stage:'recognition',remaining:pending.size-recognitionHosts.length}));
+      visitRows(recognitionHosts,scroller,(host,reading,first,expired,port,deadline) => {
+        if (expired) {
+          discardSelections(host);
+          return false;
+        }
+        const stable = sample(host,reading,'viewport');
         if (first) {
           observed.visited++;
           const anchor = reading.boundStrip || reading.simplified[0];
           const requested = () => log('recognition positioning requested', () => ({
             row:trace.ref(host.row),historyScroll:trace.scrollport(scroller)
           }));
-          if (reading.simplified.length && positionInHistory(anchor,scroller,requested)) {
+          if (reading.simplified.length && positionInHistory(anchor,port,requested)) {
             observation.positioned = true;
             observeScroll(observation,scroller);
           }
           return false;
         }
-        log('recognition viewport observed', () => ({row:trace.ref(host.row),historyScroll:trace.scrollport(scroller)}));
-        if (reading.reasons.size || !reading.verified.length || !reading.boundStrip) return false;
+        log('recognition viewport observed', () => ({row:trace.ref(host.row),historyScroll:trace.scrollport(port),
+          reasons:[...reading.reasons],budgetMs:Math.round(deadline-observation.visit.start)}));
+        if (!stable || performance.now() >= deadline) return false;
+        remainingHosts.delete(host);
+        confirmed.add(host);
         observed.rows++;
-        recognize(host,reading,'viewport');
         for (const c of reading.verified.filter(c => c.enabled && c.pressed === 'true')) {
           if (c.variant === 'super') observed.selectedSuper++;
           else observed.selectedNormal++;
@@ -1029,6 +1114,7 @@
         // End discovery once. Verify the original host universe before any
         // trial and build new, held targets from fresh selected controls.
         for (const host of hosts) hostFor(host);
+        for (const host of remainingHosts) discardSelections(host);
         if (observation.headers.size) {
           plan = plan.map(t => {
             if (!observation.headers.has(t.header)) return t;

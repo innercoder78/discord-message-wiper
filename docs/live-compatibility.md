@@ -511,6 +511,32 @@ If closure precedes observer delivery or conflicting evidence prevents identific
 
 **Next inspection.** In a refreshed controlled DM, leave the profile sidebar visible. Enable recording, both operations and Everything, supply the exact Display Name and open review once. Let the scan settle without interacting. Compare loaded, eligible and held counts. If it stops, use **Scan again** in that same panel once. Close and export in the same conversation. Check attempt numbers, focus, offsets, comparison category and holds. Separately open, cancel, select and clear both date fields. Never confirm or start an action. Share only sanitized counts and categories. Live compatibility and release remain unverified.
 
+## Test 28 first launch observation and review counts
+
+**Evidence.** All three reported DM launches reached review. The 10-row scan recorded one isolated peer heading loss and a separate timeout with animating artwork. The two 12-row scans began with interactive controls. The renderer’s reason for changing the heading, the effect of scroll position and the time until the artwork would have stabilized are unknown. Different loaded histories can contain different targets.
+
+**What changed.** Recognition still visits at most eight original hosts in five seconds. A simplified strip can use up to 700 ms and animating artwork up to 1,000 ms when spare time remains after allowing 500 ms for each later visit. A focus handoff reserves the last 850 ms for the existing history stability check and scheduling. Timeouts can shorten or skip visits. Recognition moves only a clipped simplified strip in the bound history. An initially animating strip can settle in place even without a scrollport. A scan with fully interactive controls needs no new wait.
+
+A mutation can establish a hold immediately. Retaining a newly discovered selection requires two complete readings at least 50 ms apart with matching controls, placement, identities, variants and selection evidence, including a fresh timed check before the deadline. A timeout excludes unconfirmed selections. Existing identity conflicts can still stop the scan. Preparation retains its separate five-second budget, 500 ms per target, and inspection-only pins. No recovery grants execution eligibility.
+
+The nested heading carries the original timestamp. A later copy of the heading, or a continuation pointing to newly loaded history, cannot establish continuity of that node. Test 27’s isolated exclusion remains final for that scan. The separate profile-link case still requires the independent evidence described in Test 26.
+
+**Reading the counts.** The initial passive snapshot samples the page before discovery. The following fields describe one recorded review.
+
+| Field in `executionDiagnostics.review` | Meaning |
+| --- | --- |
+| `documentScan`, `revision` | Match both numbers to the panel in this document. |
+| `dynamic` | Initial simplified rows, visits and stable observations during discovery. A subsequently excluded row can still contribute. |
+| `recognized`, `excludedReactions` | Unique selected identities recognized, and how many were dropped before freezing the plan. Unreadable controls have no inferred identity or count. |
+| `incompleteReactionRows`, `reactionExclusions` | Rows with incomplete evidence and reasons by row. Reasons can overlap. |
+| `messages`, `reactions`, `eligible` | Frozen message and standalone reaction counts and their sum. |
+| `held`, `admittedReactions`, `admitted` | Held reactions, remaining reactions and all targets included by Start. The experimental gate can still block Start. |
+| `hitTestable` | Reaction controls passing the hit test at this revision, including any held ones. |
+
+The panel and recorder share the same aggregate reading. `scan complete` records the initial revision. A binding change clears consent and records `review updated`. The latest aggregate survives event truncation and closure. Export retrieves the retained report without recounting the page. Losing a heading after observation explains how six observations can leave four standalone reactions. It cannot explain different observation totals for the same frozen scan. The earlier screen and export lacked a verified pairing. No serialization fault was established.
+
+**Next controlled proof.** Subject to [Discord’s automation policy](https://support.discord.com/hc/en-us/articles/115002192352-Automated-User-Accounts-Self-Bots), compare separate fresh DM views at immediate launch, an intermediate offset and after preloading. Keep the profile visible, choose both operations and Everything, and record one untouched review each. Note the scan and review numbers, original scope, timeout reasons, observed and retained totals, holds, Start subset and hit count. Close without starting, export in the same tab and compare the matching revision. Check for zero dispatches. Share only sanitized totals. Offline fixtures cannot establish signed-in or native toolbar behavior. Platform authorization and release remain on hold.
+
 ## Test 27 peer heading loss
 
 **What the two observations establish.** With the DM profile visible, the immediate scan started unfocused. It verified six own messages and identified six selected normal reactions on three peer hosts after focus returned and the history moved. All six reactions were held. After the second host visit, the first peer row remained connected while the H3 containing the username was removed. No replacement username was present at that observation. The scan stopped during recognition, before any inspection pin. There was one attempt and no action.
@@ -561,7 +587,7 @@ Scope, access, focus, active surfaces and original hosts remain under observatio
 
 **Record Diagnostics** captures a read-only snapshot before the scan and retains its execution timeline in the same report. A failed scope check can coexist with individually verified row evidence. The popup can export the report after the panel closes or collect a standalone snapshot. [Recording and export](../README.md#record-diagnostics)
 
-Each recorded panel starts at attempt 1. The latest timeline remains in `executionDiagnostics`. Up to three earlier timelines appear in chronological order in `previousAttempts`. Retention favors the initial attempt and first failed review. `historyOmitted` counts dropped attempts, their total events including prior omissions, and their omitted surface changes. Each timeline has its own relative clock, element references, scan boundary and terminal events. A replacement document has no report. Retrieval and passive refresh check the conversation path before exposing a recorded timeline.
+Recorded attempts advance across rescans and panel reopens on the same document path. The document scan number also advances for unrecorded scans. The latest timeline remains in `executionDiagnostics`. Up to three earlier timelines appear in chronological order in `previousAttempts`. Retention favors the initial attempt and first failed review. `historyOmitted` counts dropped attempts, their total events including prior omissions, and their omitted surface changes. Each timeline has its own relative clock, element references, scan boundary and terminal events. A replacement document has no report. Retrieval and passive refresh check the conversation path before exposing a recorded timeline.
 
 A failed comparison can now identify the original row, missing or duplicate identity, timestamp value or node, author, Display Name, group ancestry, wrapper, header, access or monitored removal. Unclassified failures keep a fixed fallback category. The report contains no compared values. Relative timestamps and report-local references describe execution. The passive node graph and timeline each number their own elements. Hit tests capture ancestry, viewport and scroll geometry, focus and panel overlap. The timeline retains up to six More candidates per observation and 384 events, preserving the first 32 and the latest entries with an omission count.
 

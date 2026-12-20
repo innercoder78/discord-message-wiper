@@ -197,12 +197,18 @@ def panel_checks(browser):
                 }""",NORMAL_CHIP)
                 reaction_only = {**settings,"messages":False,"reactions":True}
                 assert isolated("launchDiscordWiper(" + json.dumps(reaction_only) + ",location.href)") == "opened"
-                ui.wait("Start includes 0 message(s) and 1 reaction(s)")
+                ui.wait("Start includes 0 messages and 1 reaction")
+                original = isolated("discordWiperDiagnostics.latest().executionDiagnostics.review")
+                assert original["admittedReactions"]==1 and not original["held"]
                 ui.click("I confirm this is a controlled test conversation and understand these actions are irreversible.")
                 ui.click("Type DELETE to confirm")
                 page.keyboard.type("DELETE")
                 page.locator('.reactionInner_fixture').evaluate("el=>el.replaceWith(el.cloneNode(true))")
-                ui.wait("1 reaction(s) held for recognition only. Start includes 0 message(s) and 0 reaction(s)")
+                ui.wait("1 reaction held for recognition only. Start includes 0 messages and 0 reactions")
+                updated = isolated("discordWiperDiagnostics.latest().executionDiagnostics.review")
+                assert updated["documentScan"]==original["documentScan"] and updated["revision"]==original["revision"]+1
+                assert updated["held"]==1 and not updated["admittedReactions"]
+                assert f"Scan {updated['documentScan']} · Review {updated['revision']}" in ui.text()
                 assert ui.evaluate("""function(){return this.querySelectorAll('input[type=checkbox]').length===1 &&
                     !this.querySelector('input[type=checkbox]').checked && this.querySelector('input[type=text]').value==='' &&
                     [...this.querySelectorAll('button')].find(b=>b.textContent==='Start').disabled}""")
@@ -212,6 +218,7 @@ def panel_checks(browser):
                 # Keep the rebound identity and the original loaded host across panel reopens.
                 # Its fixed fixture control sits under the actual closed-shadow panel.
                 ui.click("Close review")
+                assert updated == isolated("discordWiperDiagnostics.latest().executionDiagnostics.review")
                 page.locator('.reactionInner_fixture').evaluate("""el=>{
                     el.style.cssText='position:fixed;bottom:34px;right:32px;width:44px;height:38px';
                     const list=el.closest('ol');
@@ -223,14 +230,14 @@ def panel_checks(browser):
                 for recording in (False, True):
                     options = {**reaction_only,"recordDiagnostics":recording}
                     assert isolated("launchDiscordWiper(" + json.dumps(options) + ",location.href)") == "opened"
-                    ui.wait("1 reaction(s) held for recognition only.")
+                    ui.wait("1 reaction held for recognition only.")
                     assert ui.evaluate("""function(){
                         const close=[...this.querySelectorAll('button')].find(b=>b.textContent==='Close review');
                         const r=close.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
                         return document.elementFromPoint(x,y)===this.host && this.elementFromPoint(x,y)===close &&
                             this.host.getBoundingClientRect().left < 20;
                     }""")
-                    assert "1 reaction control(s) passed hit testing" in ui.text()
+                    assert "1 reaction control passed hit testing" in ui.text()
                     if recording:
                         events = isolated("discordWiperDiagnostics.latest().executionDiagnostics.events")
                         before = next(e for e in events if e['type']=='revisit verified')
