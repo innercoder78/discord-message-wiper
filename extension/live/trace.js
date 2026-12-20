@@ -83,7 +83,10 @@
         if (!anchor) continue;
         const root = [...removed].find(node => node.contains(anchor));
         if (root) return {anchorKind,anchor:ref(anchor),removedRoot:ref(root),
-          relationship:root === anchor ? 'direct' : 'ancestor'};
+          relationship:root === anchor ? 'direct' : 'ancestor',
+          ...(anchorKind === 'header' ? {removedTag:tags.has(root.localName) ? root.localName : 'other',
+            rowConnected:t.row.isConnected,headerConnected:anchor.isConnected,
+            headerCandidate:!!t.authorRow.querySelector('[id^="message-username-"]')} : {})};
       }
     }
     function position(el, sample) {

@@ -65,6 +65,21 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 
 ## Recorded validation
 
+### Test 26 preliminary heading verification
+
+The intercepted first-scan fixture loads ten rows with a profile sidebar, a reply, media and a peer group. One special message is excluded. Six own messages and three normal reactions (one custom) qualify initially. Two simplified hosts supply another three selected normal reactions after positioning. A later arrival cannot enter the original scope. The second movement and heading swap occur independently of the earlier recycling threshold.
+
+| First attempt | Verified result |
+| --- | --- |
+| Base `aa192d979c9b4c4dbee7cfdb6232a8c2917cf04a` | Focus returned at 261 ms. Nearest-edge positioning at 450 ms moved history from 1731 to 1222. At 868 ms, with offset 603, removal of the username ancestor ended settling before any pin or review. |
+| Same fixture with preliminary verification | One review with six messages, six reactions, three held, nine admitted and zero actions. No automatic retry. Recording on and off produced the same targets. |
+
+The 418 ms timer belongs only to the fixture. Additional cases cover promotion and replacement in one delivery, direct opening at the bottom, preloaded history at the top, middle and near the bottom, different pane sizes and CSS zoom. Negative cases include same-name account changes, reversals, missing and conflicting evidence, duplicate identities, group breaks, lost hosts, repeated replacements, post-discovery swaps and confirmation with a queued mutation. Earlier focus, hold, cancellation, obstruction and timeout tests still run unchanged.
+
+Windows, Python 3.13.17, Playwright 1.66.0 and Chrome for Testing 160.0.8195.19 passed **96 focused checks**, **1,271 full-suite checks** (including the focused checks, 510 adapter checks and 36 diagnostic checks) and **18 headed installed checks** with zero failures. All 108 intercepted production scenarios recorded zero automated clicks. Native focus transfer and the heading transition at 110% browser zoom passed in a disposable offline profile.
+
+The first installed run encountered a Windows sharing error reading a just-created report. The harness now waits for the same download to become readable within the existing eight-second deadline. The successful rerun retained every assertion. These fixtures cannot establish the structure of a live replacement or compatibility with Brave.
+
 ### Test 25 history movement
 
 Verified base `cef4c4474e506119d87f4ac4d0632ac1f3fe11b6`. Use the [Windows commands below](#test-24-first-scan-and-retry-evidence). The new cases run in `first_scan.py`, the full runner and the installed toolbar test.

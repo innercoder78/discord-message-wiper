@@ -13,7 +13,7 @@ from playwright.sync_api import sync_playwright
 
 from diagnostics import SECRETS
 from panel import Panel
-from first_scan import moving_history, simplified_dm
+from first_scan import heading_history, moving_history, simplified_dm
 from live import ACCOUNT, PEER, NORMAL_CHIP, account_strip_markup, masked_account_markup, scene_markup, wire_delete
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -92,6 +92,8 @@ def run():
                     route.fulfill(body=html, content_type="text/html; charset=utf-8")
                 elif route.request.url in (
                     "https://discord.com/assets/emoji.svg",
+                    "https://discord.com/assets/media.svg",
+                    "https://cdn.discordapp.com/emojis/100000000000000001.png",
                     f"https://cdn.discordapp.com/avatars/{ACCOUNT}/abcd.png",
                     f"https://cdn.discordapp.com/avatars/{PEER}/abcd.png",
                 ):
@@ -250,10 +252,20 @@ def run():
             browser.send("Browser.setDownloadBehavior", {"behavior": "allow", "downloadPath": str(downloads)})
             evaluate("field('export-diagnostics').click()")
             report_file = downloads / "discord-wiper-diagnostics.json"
-            deadline = monotonic() + 8
-            while monotonic() < deadline and not report_file.exists():
-                page.wait_for_timeout(50)
-            report_text = report_file.read_text(encoding="utf-8")
+
+            def read_download():
+                # On Windows the final filename can appear before the
+                # browser releases its write handle. Never repeat the export.
+                deadline = monotonic() + 8
+                while True:
+                    try:
+                        return report_file.read_text(encoding="utf-8")
+                    except (FileNotFoundError, PermissionError):
+                        if monotonic() >= deadline:
+                            raise
+                        page.wait_for_timeout(50)
+
+            report_text = read_download()
             assert not any(secret in report_text for secret in SECRETS + ("Same name",)), report_text
             report = json.loads(report_text)
             assert report["schemaVersion"] == 2 and report["extensionVersion"] == "1.2.0"
@@ -408,11 +420,8 @@ def run():
                 assert evaluate("!field('record-diagnostics').checked && !field('recover-diagnostics')")
                 report_file.unlink(missing_ok=True)
                 evaluate("field('export-diagnostics').click()")
-                deadline = monotonic() + 8
-                while not report_file.exists() and monotonic() < deadline:
-                    page.wait_for_timeout(50)
+                execution = read_download()
                 assert evaluate("field('diagnostic-status').textContent.includes('Recorded scan timeline')")
-                execution = report_file.read_text(encoding="utf-8")
                 assert not any(s in execution for s in SECRETS + ("Same name","https://","<div"))
                 recorded = json.loads(execution)
                 assert recorded["inspection"] == "complete" and recorded["messages"]["selectorMatches"] == 2
@@ -510,10 +519,7 @@ def run():
                 assert evaluate("!field('record-diagnostics').checked")
                 report_file.unlink(missing_ok=True)
                 click_popup("export-diagnostics")
-                deadline = monotonic() + 8
-                while not report_file.exists() and monotonic() < deadline:
-                    page.wait_for_timeout(50)
-                execution = report_file.read_text(encoding="utf-8")
+                execution = read_download()
                 assert not any(s in execution for s in SECRETS + ("Same name","https://","<div","2026-11-11"))
                 report = json.loads(execution)
                 current = report["executionDiagnostics"]
@@ -559,10 +565,27 @@ def run():
             ui.click("Close review")
             print("PASS  installed first review with delayed history movement and three execution holds")
 
+            page.goto(url)
+            reopen()
+            assert abs(evaluate("chrome.tabs.setZoom(1.1).then(()=>chrome.tabs.getZoom())") - 1.1) < 0.01
+            browser.send("Target.closeTarget", {"targetId":popup})
+            wait_closed(popup)
+            simplified_dm(page)
+            moving_history(page)
+            heading_history(page, 1731, 560, 1, "swap()", native=True)
+            reopen()
+            assert page.evaluate("heading.isConnected")
+            launch("one-to-one", both=True, record=True)
+            ui.wait("3 reaction(s) held for recognition only.")
+            assert "6 messages · 6 standalone reactions. 10 loaded rows inspected." in ui.text()
+            assert page.evaluate("!heading.isConnected && avatar.isConnected && stamp.isConnected && !actions.length")
+            ui.click("Close review")
+            print("PASS  installed heading transition at 110% browser zoom")
+
             assert not unexpected, unexpected
             print("PASS  installed popup focus handoff and direct recorded export after panel closure")
             browser.send("Browser.close")
-            print("17 installed checks, 0 failures")
+            print("18 installed checks, 0 failures")
 
 
 if __name__ == "__main__":

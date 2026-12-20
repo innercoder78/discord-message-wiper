@@ -120,6 +120,68 @@ def moving_history(page, native=False):
     }""", [OWN, OTHER, NORMAL_CHIP, NORMAL_CHIP + thumb, NORMAL_CHIP + thumb + heart, native])
 
 
+def heading_history(page, offset, height, zoom, mutation, native=False):
+    """A peer group head and a continuation. No recycle threshold or input after launch."""
+    custom = (NORMAL_CHIP.replace('data-name="👀"', 'data-id="100000000000000001"')
+              .replace("eyes", "PrivateEmoji").replace("👀", "PrivateEmoji")
+              .replace("/assets/emoji.svg", "https://cdn.discordapp.com/emojis/100000000000000001.png"))
+    if not native:
+        page.set_viewport_size({"width": 1560, "height": 1060})
+    page.evaluate("""async ([id,peer,custom,offset,height,zoom]) => {
+        port.style.cssText='overflow:auto;overflow-anchor:none;height:'+height+'px;width:1012px';
+        document.body.style.zoom=zoom;
+        head.querySelectorAll('[aria-pressed]')[2].parentElement.parentElement.outerHTML=custom;
+        window.wrapper=row.firstElementChild;
+        wrapper.classList.add('groupStart_fixture');
+        for (const w of [wrapper,nextHost.firstElementChild]) {
+            w.setAttribute('aria-labelledby',w.getAttribute('aria-labelledby').replace(
+                head.querySelector('a').id,'message-username-'+id));
+        }
+        stamp.parentElement.parentElement.style.visibility='visible';
+        wrapper.insertAdjacentHTML('afterbegin',
+            '<div class="repliedMessage_fixture"><span>Reply</span></div>'+
+            '<img class="avatar_fixture" width="16" height="16" src="https://cdn.discordapp.com/avatars/'+peer+'/abcd.png">'+
+            '<h3><a id="message-username-'+id+'" href="/users/'+peer+'">Same name</a></h3>');
+        wrapper.querySelector('[id^=message-content]').insertAdjacentHTML('beforeend',
+            '<img width="16" height="16" src="/assets/media.svg">');
+        window.heading=wrapper.querySelector('h3');
+        window.avatar=wrapper.querySelector('.avatar_fixture');
+        await Promise.all([...document.images].map(i=>i.decode()));
+        const strip=row.querySelector('[role=group]');
+        const delta=(strip.getBoundingClientRect().top-port.getBoundingClientRect().top)/zoom+port.scrollTop;
+        list.firstElementChild.style.height=(600+1223-delta)+'px';
+        for(const item of [...list.children].slice(4)) item.style.height='380px';
+        port.scrollTop=port.scrollHeight;
+        if(offset!==null) port.scrollTop=offset<0 ? port.scrollTop+offset : offset;
+        window.before=port.scrollTop;
+        window.swap=()=> {
+            const fresh=heading.cloneNode(true);
+            fresh.className='header_interactive';
+            heading.replaceWith(fresh);
+        };
+        window.positioned=()=> {
+            setTimeout(()=>{promote(); if (window.early) late();},24);
+            setTimeout(()=>{
+                port.scrollTop=603;
+                list.insertAdjacentHTML('beforeend',list.firstElementChild.outerHTML.replaceAll(
+                    list.firstElementChild.id.split('-').at(-1),'100000000000199'));
+                if (!window.early) late();
+            },418);
+        };
+        port.scrollTo=options=>{
+            Element.prototype.scrollTo.call(port,options);
+            requests.push(port.scrollTop);
+            if(requests.length===1) positioned();
+        };
+    }""", [CONTINUATION, PEER, custom, offset, height, zoom])
+    page.evaluate("() => {window.late=()=>{" + mutation + "}}")
+    if native:
+        page.evaluate("""async () => {
+            await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+            port.addEventListener('scroll',positioned,{once:true});
+        }""")
+
+
 def first_scan_checks(browser):
     passed = 0
     with browser.new_context(offline=True, service_workers="block", timezone_id="UTC") as ctx:
@@ -141,11 +203,13 @@ def first_scan_checks(browser):
 
         ctx.route("**/*", local)
 
-        def start(record=True, focused=False, second_host=False, moving=False):
+        def start(record=True, focused=False, second_host=False, moving=False, presentation=None):
             page.goto("https://discord.com" + path)
             simplified_dm(page)
             if moving:
                 moving_history(page)
+                if presentation:
+                    heading_history(page, *presentation)
             if second_host:
                 page.evaluate("""id => row.insertAdjacentHTML('afterend',
                     row.outerHTML.replaceAll(id,'100000000000100'))""", CONTINUATION)
@@ -212,7 +276,7 @@ def first_scan_checks(browser):
         def timeline():
             report = page.evaluate("discordWiperDiagnostics.latest()")
             assert not any(token in str(report) for token in SECRETS + (
-                "Same name", "https://", "<div", CONTINUATION, "100000000000100", "💙", "👍"))
+                "Same name", "https://", "<div", "100000000000000001", "PrivateEmoji", CONTINUATION, "100000000000100", "💙", "👍"))
             if report:
                 current = report["executionDiagnostics"]
                 assert not current["omitted"] and not any(e["type"]=="dispatch" for e in current["events"])
@@ -226,6 +290,103 @@ def first_scan_checks(browser):
             assert sum(t["kind"]=="message" for t in review["targets"])==6
             assert sum(t["id"]==OTHER and not t["held"] for t in review["targets"])==3
             return review
+
+        def launch_heading(mutation="swap()", offset=1731, height=773, zoom=1, record=True):
+            start(record=record, moving=True, presentation=(offset,height,zoom,mutation))
+            page.clock.run_for(261)
+            assert page.evaluate("!requests.length && port.scrollTop===before")
+            focus()
+            page.clock.run_for(3600)
+
+        for offset,height,zoom,record in (
+            (1731,773,1,True), (1731,773,1,False), (None,650,1,True),
+            (0,620,1,True), (-40,710,0.9,True), (1980,565,1.1,True),
+        ):
+            launch_heading(offset=offset,height=height,zoom=zoom,record=record)
+            review = check_holds()
+            assert review["loaded"]==10 and review["excluded"]==1 and review["dynamic"]["selectedNormal"]==3
+            assert sum((t.get("emoji") or "").startswith("custom/") for t in review["targets"])==1
+            assert page.evaluate("""!heading.isConnected && avatar.isConnected && stamp.isConnected &&
+                list.children.length===11 && sent.filter(m=>m.state==='review').length===1 &&
+                !sent.some(m=>m.state==='ended')""")
+            events = timeline()
+            if record:
+                assert sum(e["type"]=="scan" for e in events)==1
+                checked, = [e for e in events if e["type"]=="preliminary heading checked"]
+                assert checked["verified"] and checked["rowConnected"] and not checked["headerConnected"]
+                assert checked["stage"]=="settling" and checked["relationship"]=="ancestor"
+                first = next(e for e in events if e["type"]=="recognition positioning requested")
+                assert checked["ms"]-first["ms"]==418
+                if offset==1731:
+                    assert first["historyScroll"]["scroll"][1]==1731
+                    assert page.evaluate("requests[0]===1222 && port.clientHeight===773")
+                    assert checked["historyScroll"]["scroll"][1]==603
+                assert not any(e["type"]=="inspection pin created" and e["ms"]<=checked["ms"] for e in events)
+                assert all(e["executionHeld"] for e in events if e["type"]=="reaction preparation checked")
+            else:
+                assert not events
+            done(f"first review after heading swap · offset {offset}, height {height}, zoom {zoom}, recording {record}")
+
+        start(moving=True, presentation=(1731,773,1,"swap()"))
+        page.evaluate("window.early=true")
+        page.clock.run_for(261)
+        focus()
+        page.clock.run_for(3600)
+        check_holds()
+        assert any(e["type"]=="preliminary heading checked" and e["verified"] and
+                   e["stage"]=="recognition" and e["removedTag"]=="h3" for e in timeline())
+        done("one delivery promotes both strips and changes the heading")
+
+        for label,mutation in (
+            ("same name, other account",f"swap();wrapper.querySelector('h3 a').href='/users/{ACCOUNT}'"),
+            ("changed account link",f"const h=heading.cloneNode(true);h.firstChild.href='/users/{ACCOUNT}';heading.replaceWith(h)"),
+            ("reverted author",f"const a=heading.firstChild;a.href='/users/{ACCOUNT}';a.href='/users/{PEER}';swap()"),
+            ("reverted timestamp","const t=stamp.dateTime;stamp.dateTime='2025-01-01T00:00:00Z';stamp.dateTime=t;swap()"),
+            ("access reversal","const c=document.querySelector('[contenteditable]');c.contentEditable='false';c.contentEditable='true';swap()"),
+            ("replaced avatar","avatar.replaceWith(avatar.cloneNode());swap()"),
+            ("missing heading","heading.remove()"),
+            ("missing profile link","const h=heading.cloneNode(true);h.firstChild.removeAttribute('href');heading.replaceWith(h)"),
+            ("conflicting author",f"const h=heading.cloneNode(true);h.dataset.authorId='{ACCOUNT}';heading.replaceWith(h)"),
+            ("ambiguous heading","const h=heading.cloneNode(true);h.append(h.firstChild.cloneNode(true));heading.replaceWith(h)"),
+            ("duplicate row","row.after(row.cloneNode(true));swap()"),
+            ("replacement row","row.replaceWith(row.cloneNode(true))"),
+            ("unloaded host","nextHost.remove();swap()"),
+            ("broken group","nextHost.firstElementChild.removeAttribute('aria-labelledby');swap()"),
+            ("second swap","swap();const h=wrapper.querySelector('h3');h.replaceWith(h.cloneNode(true))"),
+            ("selection reversal","const c=row.querySelector('[aria-pressed]');c.ariaPressed='false';c.ariaPressed='true';swap()"),
+            ("competing avatar","avatar.after(avatar.cloneNode());swap()"),
+        ):
+            launch_heading(mutation)
+            assert page.evaluate("sent.at(-1).state==='ended' && !sent.some(m=>m.state==='review')"), label
+            assert not any(e["type"]=="inspection pin created" for e in timeline())
+            done("preliminary heading rejects " + label)
+
+        launch_heading()
+        check_holds()
+        page.evaluate("""() => {
+            const h=wrapper.querySelector('h3');
+            h.replaceWith(h.cloneNode(true));
+            session.command({cmd:'start',ack:true,typed:'DELETE',revision:sent.at(-1).revision,
+                keys:sent.at(-1).targets.filter(t=>!t.held).map(t=>t.key)});
+        }""")
+        assert page.evaluate("sent.at(-1).state==='ended' && !sent.some(m=>m.state==='running')")
+        assert any(e["type"]=="review invalidated" and e["stage"]=="review" for e in timeline())
+        page.evaluate("list.lastElementChild.remove(); session.close();session=connect();scan()")
+        page.clock.run_for(3000)
+        check_holds()
+        done("final heading locked before confirmation and holds survive reopening")
+
+        launch_heading()
+        check_holds()
+        page.evaluate("avatar.replaceWith(avatar.cloneNode())")
+        assert page.evaluate("sent.at(-1).state==='ended'")
+        done("final independent avatar is locked")
+
+        launch_heading("setTimeout(swap,400)")
+        assert page.evaluate("sent.at(-1).state==='ended' && !sent.some(m=>m.state==='review')")
+        assert any(e["type"]=="review invalidated" and e["stage"]=="rebinding" for e in timeline())
+        done("no heading change during held inspection")
+        page.set_viewport_size({"width":1280,"height":720})
 
         for record in (False, True):
             moving_start(record)
