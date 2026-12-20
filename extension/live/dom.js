@@ -322,6 +322,24 @@
     }
     return exclude('Group continuity');
   }
+  // Only a peer group head with independent account evidence outside
+  // the heading can survive a preliminary presentation change.
+  function discoveryHeading(host,bound) {
+    const {row,wrapper,header,author,stamp} = host;
+    if (!bound.peer || author !== bound.peer || row !== host.authorRow || row.parentElement !== bound.list ||
+        !wrapper?.matches(groupStart) || !wrapper.contains(stamp) || !matchesGroupHead(host,header.id) ||
+        !(wrapper.getAttribute('aria-labelledby') || '').split(/\s+/).includes(header.id)) return null;
+    const owned = el => el.closest(rows) === row && !el.closest(content + ',' + surfaces);
+    const heading = single(all(row,'h2,h3,[role="heading"]').filter(owned));
+    const avatar = single(all(row,avatarSelector).filter(owned));
+    if (!heading || heading !== header.parentElement || !heading.matches('h3') ||
+        heading.contains(stamp) || !shown(avatar) || !wrapper.contains(avatar) || heading.contains(avatar) ||
+        avatar.hasAttribute('srcset') || !avatar.complete || !avatar.naturalWidth ||
+        avatar.src !== avatar.currentSrc || account(avatar) !== author ||
+        single(all(row,'a[href]').filter(owned)) !== header || account(header) !== author ||
+        heading.querySelector('time,button,[role="button"],[aria-pressed]')) return null;
+    return {heading,avatar,parent:heading.parentElement};
+  }
   function reviewedHost(t,bound) {
     const fail = comparison => reject('Reviewed row, author or timestamp changed. Scan again.',comparison,t.row);
     const matches = all(bound.list,'[id="' + t.rowId + '"]');
@@ -342,7 +360,7 @@
     if (live.authorRow !== t.authorRow) fail('author-row node replacement');
     if (live.header !== t.header) fail('header replacement');
     if (live.wrapper !== t.wrapper) fail('wrapper replacement');
-    if (t.kind !== 'message' && t.groupPath) {
+    if (t.groupPath) {
       if (live.authorWrapper !== t.authorWrapper) fail('author-wrapper replacement');
       if (live.groupPath?.length !== t.groupPath.length ||
           t.groupPath.some((row,i) => row !== live.groupPath[i])) fail('group ancestry change');
@@ -871,7 +889,7 @@
     return visible(surface, selector).filter(el => !el.closest(content + ',' + rows) && el.closest(surfaces) === surface);
   }
   globalThis.DiscordWiperDOM = Object.freeze({rows, surfaces, all, single, shown, enabled, visible, label, reject,
-    scope, sameScope, rowInfo, reviewedHost, reactions, exactChip, prepareReaction, reactionMutation, reactionReason, inspectMore, clickability, reactionHit, uniqueId, menuEvidence, boundToRow, surfaceControls, feedback,
+    scope, sameScope, rowInfo, discoveryHeading, reviewedHost, reactions, exactChip, prepareReaction, reactionMutation, reactionReason, inspectMore, clickability, reactionHit, uniqueId, menuEvidence, boundToRow, surfaceControls, feedback,
     EvidenceError, account, currentAccount, accountPanels, profileControls, activeRoute, selectedLinks, writableComposers,
     accountSources, rowSelectors,
     headerSelector, toolbarSelector, headerRegions, dmHeaderEvidence, channelIconNames, reactionPlacement, controls,

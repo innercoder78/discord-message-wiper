@@ -191,6 +191,59 @@
       }
       return comparisons;
     }
+    // A heading is provisional only for an originally simplified peer group.
+    // No inspection pin or authorization exists at this boundary.
+    function inspectHeading(candidate,records,removed) {
+      const {host,avatar,parent,heading} = candidate;
+      const {row,header} = host;
+      const replacement = records.find(r => r.removedNodes[0] === heading);
+      const fresh = replacement?.addedNodes[0];
+      const changed = records.some(r => heading.contains(r.target) || fresh?.contains(r.target) ||
+        avatar === r.target || (r.type === 'attributes' && [host.wrapper,row,host.stamp].includes(r.target)) ||
+        (r !== replacement && r.target === parent && r.type === 'childList'));
+      if (changed || removed.some(n => n.contains(avatar))) {
+        d.reject('Author or date evidence changed during discovery. Scan again.','discovery evidence changed',row);
+      }
+      if (!replacement) return;
+      const members = observation.hosts.filter(h => h.header === header);
+      const targets = plan.filter(t => t.header === header);
+      let verified = false;
+      try {
+        if (!['recognition','settling'].includes(observation.stage) || observation.trial ||
+            replacement.target !== parent || replacement.removedNodes.length !== 1 ||
+            replacement.addedNodes.length !== 1 || fresh?.parentElement !== parent ||
+            heading.isConnected || header.isConnected || !heading.contains(header) ||
+            observation.headers.has(header) || !targets.every(held)) return;
+        checkScope();
+        const next = d.rowInfo(row,bound);
+        const proof = next && d.discoveryHeading(next,bound);
+        if (proof?.heading !== fresh || proof.parent !== parent || proof.avatar !== avatar) return;
+        for (const member of members) {
+          const live = hostFor({...member,header:next.header});
+          const reading = d.reactions(live);
+          const selected = reading.verified.filter(c => c.pressed === 'true');
+          const prior = targets.filter(t => t.row === member.row);
+          // Promotion and heading replacement may share a delivery. Only
+          // recognition can still add verified, execution-held selections.
+          if (!reading.boundStrip || reading.reasons.size || !selected.length ||
+              selected.some(c => !c.enabled || !c.countedLabel || c.strip !== reading.boundStrip) ||
+              (observation.stage === 'settling' && selected.length !== prior.length) ||
+              !prior.every(t =>
+                d.exactChip({...t,...bindings.get(t)},reading)?.pressed === 'true')) return;
+        }
+        observation.headers.set(header,Object.freeze({...proof,header:next.header}));
+        candidate.heading = fresh;
+        verified = true;
+      } finally {
+        log('preliminary heading checked', () => ({
+          stage:observation.stage,row:trace.ref(row),...trace.removal(removed,host),
+          replacementPresent:!!fresh?.isConnected,verified,historyScroll:trace.scrollport(historyScroller())
+        }));
+      }
+    }
+    function currentHeader(t) {
+      return observation?.headers.get(t.header)?.header || t.header;
+    }
     function mutations(records) {
       if (!bound) return;
       const trial = observation?.trial;
@@ -266,30 +319,42 @@
         ['paused','running'].includes(state) ? queue.slice(index + (phase === 'outcome' && !checkingReaction ? 1 : 0)) : [];
       const removed = records.flatMap(r => [...r.removedNodes]);
       if ((observation || watched.some(t => t.kind === 'reaction')) && rewrites.some(r =>
-          ['href','src','contenteditable','aria-current','aria-selected','aria-readonly','aria-disabled'].includes(r.attributeName) &&
+          ['href','src','contenteditable','aria-current','aria-selected','aria-readonly','aria-disabled','disabled','inert'].includes(r.attributeName) &&
           [bound.composer,bound.nav,bound.self,bound.panel].some(el => el.contains(r.target)))) {
         expire('Conversation, account or access evidence changed during verification. Scan again.',undefined,'repeated scope attribute');
         return;
+      }
+      if (observation) {
+        try {
+          for (const candidate of observation.headings) inspectHeading(candidate,records,removed);
+        } catch (error) { return expireError(error); }
       }
       // Keep the same original identity anchors through both passes,
       // including grouped messages and hosts without a reaction target.
       const checkingHosts = !!observation;
       for (const t of checkingHosts ? observation.hosts : watched) {
-        const anchors = checkingHosts || t.kind === 'reaction' ? [t.row,t.authorRow,t.header,t.wrapper,t.authorWrapper,t.stamp,...(t.groupPath || [])] : [t.row];
+        const header = currentHeader(t);
+        const proof = t.headingProof;
+        if (proof && records.some(r => r.target === proof.avatar || proof.heading.contains(r.target) ||
+            [...r.removedNodes].some(n => n.contains(proof.avatar)))) {
+          expire('Reviewed author evidence changed. Scan again.',undefined,'author evidence changed',t.row);
+          return;
+        }
+        const anchors = [t.row,t.authorRow,header,t.wrapper,t.authorWrapper,t.stamp,...(t.groupPath || [])];
         if (!reviewing && t.control) anchors.push(t.control,t.group,t.strip,t.accessories);
         if (checkingHosts && rewrites.some(r =>
             ['href','src','datetime','aria-labelledby','data-author-id'].includes(r.attributeName) &&
-            (t.header.contains(r.target) || anchors.includes(r.target)))) {
+            (header.contains(r.target) || anchors.includes(r.target)))) {
           expire('Reviewed identity or selection evidence changed repeatedly. Scan again.',undefined,'repeated identity attribute',t.row);
           return;
         }
         const lost = anchors.find(a => a && removed.some(n => n.contains(a)));
         if (lost || records.some(r => r.type === 'attributes' && r.attributeName === 'id' && anchors.includes(r.target))) {
           if (lost) log('reviewed anchor removed', () => ({
-            stage:observation?.stage || state,row:trace.ref(t.row),...trace.removal(removed,t,t)
+            stage:observation?.stage || state,row:trace.ref(t.row),...trace.removal(removed,{...t,header},t)
           }));
           const comparison = !lost ? 'relevant ID attribute mutation' : !removed.includes(lost) ? 'removed monitored ancestor' :
-            lost === t.stamp ? 'timestamp node replacement' : lost === t.header ? 'header replacement' :
+            lost === t.stamp ? 'timestamp node replacement' : lost === header ? 'header replacement' :
             lost === t.wrapper ? 'wrapper replacement' : lost === t.authorWrapper ? 'author-wrapper replacement' :
             lost === t.authorRow && lost !== t.row ? 'author-row node replacement' :
             lost === t.row ? 'original row removed' : 'removed monitored ancestor';
@@ -310,7 +375,7 @@
             const old = bindings.get(t);
             if (rewrites.some(r => ['href','datetime','aria-labelledby','aria-describedby','data-author-id',
                 'src','data-id','data-name','alt','aria-pressed','aria-selected','aria-checked','aria-label'].includes(r.attributeName) &&
-                (old?.group.contains(r.target) || t.header.contains(r.target) || r.target === t.stamp || r.target === t.wrapper))) {
+                (old?.group.contains(r.target) || currentHeader(t).contains(r.target) || r.target === t.stamp || r.target === t.wrapper))) {
               d.reject('Reviewed identity or selection evidence changed repeatedly. Scan again.','repeated identity or selection attribute',t.row);
             }
             const detached = old && removed.some(n => n.contains(old.control));
@@ -869,7 +934,15 @@
       }
       const peerImage = bound.peer && d.single(d.visible(bound.nav,'img').filter(el =>
         el instanceof HTMLImageElement && d.account(el) === bound.peer));
-      observation = {rows,hosts,trial:null,excluded:new Set(),stage:'recognition',discover,peerImage};
+      const headings = [];
+      for (const host of pending) {
+        const proof = d.discoveryHeading(host,bound);
+        if (proof && hosts.every(h => h.header !== host.header || pending.includes(h))) {
+          headings.push({host,...proof});
+        }
+      }
+      observation = {rows,hosts,trial:null,excluded:new Set(),stage:'recognition',discover,peerImage,
+        headings,headers:new Map()};
       update('Checking reaction controls on already-loaded messages. Close review to cancel.');
       const recognitionHosts = scroller ? pending.slice(0,8) : [];
       if (recognitionHosts.length && !lastFocus) {
@@ -901,6 +974,24 @@
         log('interactive reactions observed', () => ({row:trace.ref(host.row)}));
         return true;
       },() => {
+        // End discovery once. Verify the original host universe before any
+        // trial and build new, held targets from fresh selected controls.
+        for (const host of hosts) hostFor(host);
+        if (observation.headers.size) {
+          plan = plan.map(t => {
+            if (!observation.headers.has(t.header)) return t;
+            const live = hostFor(t);
+            const reading = d.reactions(live);
+            const chip = d.exactChip({...t,...bindings.get(t)},reading);
+            if (!held(t) || !reading.boundStrip || reading.reasons.size || chip?.pressed !== 'true') {
+              d.reject('Reaction evidence changed before review. Scan again.','reaction identity or ownership mismatch',t.row);
+            }
+            const target = Object.freeze({...t,...live,headingProof:observation.headers.get(t.header)});
+            bindings.delete(t);
+            bindings.set(target,chip);
+            return target;
+          });
+        }
         observation.stage = 'rebinding';
         const heldTargets = plan.filter(held);
         log('recognition to preparation', () => ({held:heldTargets.length,historyScroll:trace.scrollport(scroller)}));
@@ -914,7 +1005,16 @@
     }
     function hostFor(t) {
       if (unresolved.has(t.rowId)) d.reject('Manually reconcile this message before acting on it.');
-      const live = d.reviewedHost(t,bound);
+      const header = currentHeader(t);
+      const live = d.reviewedHost(header === t.header ? t : {...t,header},bound);
+      const proof = t.headingProof || observation?.headers.get(t.header);
+      if (proof) {
+        const head = live.row === live.authorRow ? live : d.rowInfo(live.authorRow,bound);
+        const fresh = head && d.discoveryHeading(head,bound);
+        if (fresh?.avatar !== proof.avatar || fresh.heading !== proof.heading || fresh.parent !== proof.parent) {
+          d.reject('Reviewed author evidence changed. Scan again.','author evidence changed',t.row);
+        }
+      }
       if (!filter.everything && !ReviewFilters.inDateRange(live.time,filter)) {
         d.reject('Reviewed row, author or timestamp changed. Scan again.','date-range mismatch',t.row);
       }
