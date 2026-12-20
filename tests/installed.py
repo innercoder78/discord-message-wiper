@@ -13,7 +13,7 @@ from playwright.sync_api import sync_playwright
 
 from diagnostics import SECRETS
 from panel import Panel
-from first_scan import heading_history, moving_history, simplified_dm
+from first_scan import heading_history, moving_history, simplified_dm, span_history
 from live import ACCOUNT, PEER, NORMAL_CHIP, account_strip_markup, masked_account_markup, scene_markup, wire_delete
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -565,6 +565,32 @@ def run():
             ui.click("Close review")
             print("PASS  installed first review with delayed history movement and three execution holds")
 
+            for preloaded in (False, True):
+                page.goto(url)
+                simplified_dm(page)
+                span_history(page, height=560, preloaded=preloaded, native=True)
+                page.evaluate("""window.focusEvents=[];
+                    for (const type of ['blur','focus']) window.addEventListener(type,event=>{
+                        if(event.isTrusted) focusEvents.push([type,document.hasFocus()]);
+                    });""")
+                reopen()
+                launch("one-to-one", both=True, record=True)
+                ui.wait("6 standalone reactions" if preloaded else "Peer heading changed during discovery")
+                text = ui.text()
+                assert page.evaluate("focusEvents") == [["blur",False],["focus",True]]
+                assert page.evaluate("!actions.length && document.querySelector('header button').ariaLabel==='Hide User Profile'")
+                if preloaded:
+                    assert "6 messages · 6 standalone reactions. 12 loaded rows inspected." in text
+                    assert "Start includes 6 message(s) and 6 reaction(s)." in text
+                    assert page.evaluate("!heading && !requests.length")
+                else:
+                    assert "6 messages · 4 standalone reactions. 10 loaded rows inspected." in text
+                    assert "4 reaction(s) held for recognition only." in text
+                    assert "Start includes 6 message(s) and 0 reaction(s)." in text
+                    assert page.evaluate("requests.length===1 && row.isConnected && !heading.isConnected && !stamp.isConnected")
+                ui.click("Close review")
+                print("PASS  installed SPAN heading with native focus return · preloaded", preloaded)
+
             page.goto(url)
             reopen()
             assert abs(evaluate("chrome.tabs.setZoom(1.1).then(()=>chrome.tabs.getZoom())") - 1.1) < 0.01
@@ -585,7 +611,7 @@ def run():
             assert not unexpected, unexpected
             print("PASS  installed popup focus handoff and direct recorded export after panel closure")
             browser.send("Browser.close")
-            print("18 installed checks, 0 failures")
+            print("20 installed checks, 0 failures")
 
 
 if __name__ == "__main__":

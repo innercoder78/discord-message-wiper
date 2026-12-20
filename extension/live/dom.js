@@ -322,8 +322,9 @@
     }
     return exclude('Group continuity');
   }
-  // Only a peer group head with independent account evidence outside
-  // the heading can survive a preliminary presentation change.
+  // Identify two distinct peer presentations before positioning. Only the
+  // profile-link form can prove a successor. The nested time form can only
+  // identify a host to exclude if its heading disappears.
   function discoveryHeading(host,bound) {
     const {row,wrapper,header,author,stamp} = host;
     if (!bound.peer || author !== bound.peer || row !== host.authorRow || row.parentElement !== bound.list ||
@@ -333,11 +334,26 @@
     const heading = single(all(row,'h2,h3,[role="heading"]').filter(owned));
     const avatar = single(all(row,avatarSelector).filter(owned));
     if (!heading || heading !== header.parentElement || !heading.matches('h3') ||
-        heading.contains(stamp) || !shown(avatar) || !wrapper.contains(avatar) || heading.contains(avatar) ||
+        !shown(avatar) || !wrapper.contains(avatar) || heading.contains(avatar) ||
         avatar.hasAttribute('srcset') || !avatar.complete || !avatar.naturalWidth ||
         avatar.src !== avatar.currentSrc || account(avatar) !== author ||
-        single(all(row,'a[href]').filter(owned)) !== header || account(header) !== author ||
-        heading.querySelector('time,button,[role="button"],[aria-pressed]')) return null;
+        heading.querySelector('button,[aria-pressed]')) return null;
+    const links = all(row,'a[href]').filter(owned);
+    const buttons = all(heading,'[role="button"]');
+    // The username may itself be clickable. It supplies no account identity.
+    const username = single(buttons);
+    const labels = heading.getAttribute('aria-labelledby');
+    if (header.matches('span') && !links.length && heading.parentElement === avatar.parentElement &&
+        (!buttons.length || (username?.parentElement === header && shown(username) &&
+          username.matches('span:is([class^="username_"],[class*=" username_"])[aria-expanded="false"]'))) &&
+        (labels === null || labels.trim().split(/\s+/).join(' ') === header.id + ' ' + stamp.id) &&
+        single(all(heading,'time')) === stamp && stamp.id === 'message-timestamp-' + host.id &&
+        uniqueId(stamp) && single(wrapper.getAttribute('aria-labelledby').split(/\s+/)
+          .filter(token => token.startsWith('message-timestamp-'))) === stamp.id) {
+      return {heading,avatar,parent:heading.parentElement,nestedTime:true};
+    }
+    if (buttons.length || heading.contains(stamp) || heading.querySelector('time') ||
+        single(links) !== header || account(header) !== author) return null;
     return {heading,avatar,parent:heading.parentElement};
   }
   function reviewedHost(t,bound) {

@@ -182,6 +182,117 @@ def heading_history(page, offset, height, zoom, mutation, native=False):
         }""")
 
 
+def span_history(page, change="heading.remove()", offset=None, height=773, preloaded=False,
+                 setup="", native=False):
+    """Separate peer group starts. Only the preloaded case begins with a peer continuation."""
+    thumb = NORMAL_CHIP.replace("👀", "👍").replace("eyes,", "thumb,")
+    custom = (NORMAL_CHIP.replace('data-name="👀"', 'data-id="100000000000000001"')
+              .replace("eyes", "PrivateEmoji").replace("👀", "PrivateEmoji")
+              .replace("/assets/emoji.svg", "https://cdn.discordapp.com/emojis/100000000000000001.png"))
+    if not native:
+        page.set_viewport_size({"width": 1560, "height": 1060})
+    page.evaluate("""async ([template,base,self,peer,chips,offset,height,preloaded]) => {
+        list.onscroll=null;
+        const simple=row.querySelector('.reaction_fixture').outerHTML;
+        list.replaceChildren();
+        list.style.cssText='margin:0;padding:0';
+        window.port=document.createElement('div');
+        port.style.cssText='overflow:auto;overflow-anchor:none;width:1012px;height:'+height+'px';
+        list.before(port);
+        port.append(list);
+        const id=i=>String(BigInt(base)+BigInt(i));
+        function message(i,account,source=i) {
+            const box=document.createElement('div');
+            box.innerHTML=template.replaceAll(base,id(i));
+            const item=box.firstElementChild, w=item.firstElementChild;
+            item.style.height='175px';
+            const time=w.querySelector('time').parentElement.parentElement;
+            const body=document.createElement('div');
+            w.prepend(body);
+            if (source===i) {
+                w.classList.add('groupStart_fixture');
+                time.style.visibility='visible';
+                time.className='timestamp_fixture timestampInline_fixture';
+                body.innerHTML='<img class="avatar_fixture clickable_fixture" aria-hidden="true" width="16" height="16" '+
+                    'src="https://cdn.discordapp.com/avatars/'+account+'/abcd.png">'+
+                    (account===peer ? '<img class="avatarDecoration_fixture" aria-hidden="true" width="16" height="16" src="/assets/media.svg">' : '')+
+                    '<h3 class="header_fixture" aria-labelledby="message-username-'+id(i)+' message-timestamp-'+id(i)+'">'+
+                    '<span class="headerText_fixture" id="message-username-'+id(i)+'">'+
+                    '<span class="username_fixture clickable_fixture" role="button" tabindex="0" '+
+                    'aria-expanded="false">Same name</span></span></h3>';
+                body.lastElementChild.append(time);
+            } else {
+                body.append(time);
+                w.setAttribute('aria-labelledby',w.getAttribute('aria-labelledby').replace(id(i),id(source)));
+            }
+            return item;
+        }
+        function special(i) {
+            const el=message(i,self);
+            el.className='systemMessage_fixture';
+            return el;
+        }
+        if (preloaded) list.append(special(-2),message(-1,peer));
+        window.row=message(0,peer,preloaded ? -1 : 0);
+        window.peers=[row,message(2,peer),message(5,peer)];
+        list.append(row,message(1,self),peers[1],message(3,self),message(4,self),peers[2],
+            message(6,self),message(7,self,6),message(8,self,6),special(9));
+        window.wrapper=row.firstElementChild;
+        window.heading=wrapper.querySelector('h3');
+        window.stamp=wrapper.querySelector('time');
+        window.avatar=wrapper.querySelector('.avatar_fixture');
+        window.older=message(-1,peer);
+        window.extra=message(-2,self);
+        window.regroup=()=>{
+            list.prepend(extra,older);
+            const time=stamp.parentElement.parentElement.cloneNode(true);
+            time.style.visibility='hidden';
+            heading.remove();
+            avatar.remove();
+            wrapper.querySelector('.avatarDecoration_fixture').remove();
+            wrapper.firstElementChild.append(time);
+            wrapper.classList.remove('groupStart_fixture');
+            wrapper.setAttribute('aria-labelledby',wrapper.getAttribute('aria-labelledby').replace(id(0),id(-1)));
+        };
+        const displays=chips.map((html,i)=>{
+            const box=document.createElement('div');
+            box.innerHTML=html;
+            peers[i].querySelector('[role=group]').insertAdjacentHTML('afterbegin',simple.repeat([2,3,5][i]));
+            return box;
+        });
+        window.promote=()=>peers.forEach((el,i)=>{
+            const strip=el.querySelector('[role=group]');
+            strip.querySelectorAll('.reaction_fixture').forEach(c=>c.remove());
+            strip.prepend(...displays[i].children);
+        });
+        if (preloaded) promote();
+        await Promise.all([...document.images,...displays.flatMap(b=>[...b.querySelectorAll('img')])].map(i=>i.decode()));
+        const top=row.querySelector('[role=group]').getBoundingClientRect().top-port.getBoundingClientRect().top;
+        list.style.paddingTop=(1296-top)+'px';
+        list.style.paddingBottom=(3077-port.scrollHeight)+'px';
+        port.scrollTop=offset ?? port.scrollHeight;
+        window.before=port.scrollTop;
+        window.requests=[];
+        window.positioned=()=>{
+            requests.push(port.scrollTop);
+            if (requests.length!==1) return;
+            setTimeout(promote,30);
+            setTimeout(()=>{port.scrollTop=603;late()},258);
+        };
+    }""", [grouped_markup(CONTINUATION, CONTINUATION, False), CONTINUATION, ACCOUNT, PEER,
+           [NORMAL_CHIP + thumb, NORMAL_CHIP, NORMAL_CHIP + thumb + custom], offset, height, preloaded])
+    page.evaluate("() => {window.late=()=>{" + change + "};" + setup + "}")
+    if native:
+        page.evaluate("""async () => {
+            await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+            port.addEventListener('scroll',positioned,{once:true});
+        }""")
+    else:
+        page.evaluate("""() => {
+            port.scrollTo=options=>{Element.prototype.scrollTo.call(port,options);positioned()};
+        }""")
+
+
 def first_scan_checks(browser):
     passed = 0
     with browser.new_context(offline=True, service_workers="block", timezone_id="UTC") as ctx:
@@ -203,9 +314,11 @@ def first_scan_checks(browser):
 
         ctx.route("**/*", local)
 
-        def start(record=True, focused=False, second_host=False, moving=False, presentation=None):
+        def start(record=True, focused=False, second_host=False, moving=False, presentation=None, span=None):
             page.goto("https://discord.com" + path)
             simplified_dm(page)
+            if span is not None:
+                span_history(page, **span)
             if moving:
                 moving_history(page)
                 if presentation:
@@ -290,6 +403,170 @@ def first_scan_checks(browser):
             assert sum(t["kind"]=="message" for t in review["targets"])==6
             assert sum(t["id"]==OTHER and not t["held"] for t in review["targets"])==3
             return review
+
+        def launch_span(record=True, focused=False, **options):
+            start(record=record, focused=focused, span=options)
+            if not focused:
+                page.clock.run_for(245)
+                assert page.evaluate("!requests.length && port.scrollTop===before")
+                focus()
+            page.clock.run_for(4200)
+            assert page.evaluate("sent.filter(m=>m.state==='review').length<=1 && !actions.length")
+            events = timeline()
+            if record:
+                assert sum(e["type"]=="scan" for e in events)==1
+                assert not page.evaluate("discordWiperDiagnostics.latest().previousAttempts.length")
+            else:
+                assert not events
+            return events
+
+        def span_review(count, loaded=10, held=True):
+            review = page.evaluate("sent.at(-1)")
+            assert review["state"]=="review" and review["loaded"]==loaded, review
+            assert not page.evaluate("sent.some(m=>m.state==='ended'||m.state==='running')")
+            assert page.evaluate("document.querySelector('header button').ariaLabel==='Hide User Profile'")
+            messages = [t for t in review["targets"] if t["kind"]=="message"]
+            assert {t["id"] for t in messages}=={str(int(CONTINUATION)+i) for i in (1,3,4,6,7,8)}
+            assert len(messages)==6 and all(not t["held"] for t in messages)
+            chips = [t for t in review["targets"] if t["kind"]=="reaction"]
+            assert len(chips)==count and all(t["held"]==held and t["variant"]=="normal" for t in chips)
+            assert sum(t["emoji"].startswith("custom/") for t in chips)==1
+            assert sorted(int(t["id"])-int(CONTINUATION) for t in chips)==[0]*(count-4)+[2,5,5,5]
+            return review
+
+        for change,offset,height,record in (
+            ("heading.remove()",None,773,True),
+            ("heading.remove()",None,773,False),
+            ("heading.remove();setTimeout(()=>avatar.after(heading.cloneNode(true)),90)",0,620,True),
+            ("regroup()",1970,575,True),
+            ("heading.remove();setTimeout(regroup,80)",420,665,True),
+            ("heading.replaceWith(heading.cloneNode(true))",None,720,True),
+            ("heading.remove();list.prepend(extra)",120,545,True),
+        ):
+            events = launch_span(record,change=change,offset=offset,height=height)
+            review = span_review(4)
+            assert review["incompleteReactionRows"]==1 and review["dynamic"]["initialRows"]==3
+            assert any("Peer heading" in reason for reason in review["reactionExclusions"])
+            if record:
+                eligible = [e for e in events if e["type"]=="reaction eligible"]
+                assert len(eligible)==6 and len({e["row"] for e in eligible})==3
+                assert all(e["executionHeld"] and e["source"]=="viewport" for e in eligible)
+                assert sum(e["identity"]=="custom asset" for e in eligible)==1
+                loss, = [e for e in events if e["type"]=="peer reactions excluded"]
+                assert loss["rowConnected"] and not loss["headerConnected"] and loss["removedTag"]=="h3"
+                assert loss["relationship"]=="ancestor" and loss["anchorKind"]=="header"
+                assert not any(e["type"]=="reaction preparation checked" and e["row"]==loss["row"] for e in events)
+                if height==773:
+                    request = next(e for e in events if e["type"]=="recognition positioning requested")
+                    assert page.evaluate("before===2304 && requests[0]===1295")
+                    assert loss["historyScroll"]["scroll"][1]==603 and loss["ms"]-request["ms"]==258
+                    assert loss["stage"]=="recognition" and not loss["headerCandidate"]
+                    assert sum(e["type"]=="interactive reactions observed" and e["ms"]<loss["ms"] for e in events)==2
+            done(f"nested peer heading exclusion · {offset}, {height}, recording {record}")
+
+        events = launch_span(preloaded=True,offset=515)
+        review = span_review(6,12,False)
+        assert review["excluded"]==2 and not review["dynamic"]["initialRows"]
+        assert page.evaluate("!heading && !requests.length")
+        assert all(e["source"]=="initial" for e in events if e["type"]=="reaction eligible")
+        assert not any(e["type"]=="recognition positioning requested" for e in events)
+        done("preloaded peer continuation uses its original author group without positioning")
+
+        launch_span(change="list.prepend(extra)")
+        span_review(6)
+        page.evaluate("""() => {
+            heading.remove();
+            session.command({cmd:'start',ack:true,typed:'DELETE',revision:sent.at(-1).revision,
+                keys:sent.at(-1).targets.filter(t=>!t.held).map(t=>t.key)});
+        }""")
+        assert page.evaluate("sent.at(-1).state==='ended' && !sent.some(m=>m.state==='running')")
+        assert any(e["type"]=="review invalidated" and e["stage"]=="review" for e in timeline())
+        done("stable SPAN group keeps six holds and drains pending heading removal before Start")
+
+        launch_span(change="regroup()")
+        span_review(4)
+        page.evaluate("extra.remove(); session.close();session=connect();scan()")
+        page.clock.run_for(4000)
+        span_review(6,11)
+        done("excluded peer selections stay held on explicit reopen with valid grouping")
+
+        events = launch_span(focused=True, setup="""const render=promote;
+            window.promote=()=>{heading.remove();setTimeout(render,30)}""", change="")
+        span_review(4)
+        assert sum(e["type"]=="reaction eligible" for e in events)==4
+        page.evaluate("avatar.after(heading);scan()")
+        page.clock.run_for(4000)
+        span_review(6)
+        done("focused loss before promotion skips the current visit and keeps a pending hold on rescan")
+
+        events = launch_span(change="setTimeout(()=>heading.remove(),110)")
+        span_review(4)
+        assert any(e["type"]=="peer reactions excluded" and e["stage"]=="settling" for e in events)
+        done("late loss during settling excludes only the original peer host")
+
+        launch_span(change="regroup();older.remove()")
+        span_review(4)
+        done("invalid regrouping cannot contribute targets or admit earlier history")
+
+        launch_span(change="heading.remove()",
+                    setup="avatar.remove()")
+        review = span_review(4)
+        assert review["excluded"]==2 and "Row-local account ID" in review["exclusions"]
+        done("a decorative image cannot identify the initial author")
+
+        for label,setup in (
+            ("extra heading control","heading.append(heading.querySelector('[role=button]').cloneNode(true))"),
+            ("wrong time reference","heading.setAttribute('aria-labelledby',peers[1].querySelector('h3').getAttribute('aria-labelledby'))"),
+            ("unrelated button","heading.querySelector('[role=button]').className='other_fixture'"),
+        ):
+            events = launch_span(setup=setup)
+            assert page.evaluate("sent.at(-1).state==='ended' && !sent.some(m=>m.state==='review')")
+            assert any(e["type"]=="reviewed anchor removed" for e in events)
+            done("no heading exception for " + label)
+
+        for label,change in (
+            ("same name, other account",f"avatar.src=avatar.src.replace('{PEER}','{ACCOUNT}')"),
+            ("conflicting avatar",f"const a=avatar.cloneNode();a.src=a.src.replace('{PEER}','{ACCOUNT}');avatar.after(a)"),
+            ("decorative image alone","avatar.remove()"),
+            ("reverted identity","const s=avatar.src;avatar.src='/assets/media.svg';avatar.src=s"),
+            ("reverted timestamp","const t=stamp.dateTime;stamp.dateTime='2024-01-01T00:00:00Z';stamp.dateTime=t"),
+            ("timestamp replacement","const t=stamp.cloneNode(true);t.dateTime='2024-01-01T00:00:00Z';stamp.replaceWith(t)"),
+            ("duplicate original","row.after(row.cloneNode(true));heading.remove()"),
+            ("missing identity","row.removeAttribute('id');heading.remove()"),
+            ("row replacement","row.replaceWith(row.cloneNode(true))"),
+            ("contradictory grouping","wrapper.setAttribute('aria-labelledby',peers[1].firstElementChild.getAttribute('aria-labelledby'))"),
+            ("missing group start","wrapper.classList.remove('groupStart_fixture')"),
+            ("conflicting group references","regroup();wrapper.setAttribute('aria-labelledby','missing')"),
+            ("reverted selection on lost host","const c=row.querySelector('[aria-pressed]');c.ariaPressed='false';c.ariaPressed='true';heading.remove()"),
+            ("replaced excluded row","heading.remove();setTimeout(()=>row.replaceWith(row.cloneNode(true)),80)"),
+            ("duplicate after exclusion","heading.remove();setTimeout(()=>row.after(row.cloneNode(true)),80)"),
+            ("reverted access","const c=document.querySelector('[contenteditable]');c.contentEditable='false';c.contentEditable='true';heading.remove()"),
+            ("reverted selection","const c=peers[1].querySelector('[aria-pressed]');c.ariaPressed='false';c.ariaPressed='true';heading.remove()"),
+            ("lost control","peers[1].querySelector('[aria-pressed]').replaceWith(document.createElement('button'));heading.remove()"),
+            ("navigation","window.dispatchEvent(new Event('popstate'))"),
+            ("focus loss","focused=false;window.dispatchEvent(new Event('blur'))"),
+            ("continuous movement","setInterval(()=>port.scrollTop+=5,40);heading.remove()"),
+            ("during preparation","setTimeout(()=>heading.remove(),425)"),
+        ):
+            events = launch_span(change=change)
+            assert page.evaluate("sent.at(-1).state==='ended' && !sent.some(m=>m.state==='review')"), label
+            if label=="continuous movement":
+                assert any("did not settle" in e.get("reason","") for e in events)
+            done("nested peer heading stops on " + label)
+
+        launch_span(setup="""const member=peers[1], w=member.firstElementChild;
+            const time=member.querySelector('time').parentElement.parentElement;
+            w.firstElementChild.replaceChildren(time);
+            w.classList.remove('groupStart_fixture');
+            w.setAttribute('aria-labelledby',w.getAttribute('aria-labelledby').replace(
+                member.id.split('-').at(-1),row.id.split('-').at(-1)));
+            row.after(member)""")
+        assert page.evaluate("sent.at(-1).state==='ended' && !sent.some(m=>m.state==='review')")
+        done("a shared peer heading cannot be isolated from its continuation")
+
+        launch_span(change="session.close()")
+        assert page.evaluate("!sent.some(m=>m.state==='review')")
+        done("nested heading cancellation")
 
         def launch_heading(mutation="swap()", offset=1731, height=773, zoom=1, record=True):
             start(record=record, moving=True, presentation=(offset,height,zoom,mutation))
