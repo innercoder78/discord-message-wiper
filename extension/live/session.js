@@ -193,9 +193,38 @@
     }
     // A heading is provisional only for an originally simplified peer group.
     // No inspection pin or authorization exists at this boundary.
-    function inspectHeading(candidate,records,removed) {
+    function inspectHeading(candidate,records,removed,rewrites) {
       const {host,avatar,parent,heading} = candidate;
       const {row,header} = host;
+      if (candidate.nestedTime) {
+        // No successor can inherit this host. Keep the original row under
+        // observation even when its reactions have left the candidate set.
+        if (observation.retired.has(host)) {
+          if (!d.uniqueId(row)) d.reject('A loaded scan row changed identity. Scan again.');
+          return;
+        }
+        const loss = records.some(r => r.target === parent && [...r.removedNodes].includes(heading));
+        if (records.some(r => heading.contains(r.target) || r.target === avatar) ||
+            rewrites.some(r => row.contains(r.target) && ['aria-pressed','aria-selected','aria-checked',
+              'aria-labelledby','data-author-id','datetime','src','href','aria-disabled','disabled'].includes(r.attributeName)) ||
+            (!loss && removed.some(n => n.contains(avatar)))) {
+          d.reject('Author or date evidence changed during discovery. Scan again.','discovery evidence changed',row);
+        }
+        if (loss && ['recognition','settling'].includes(observation.stage) && !observation.trial &&
+            !heading.isConnected && !header.isConnected && heading.contains(header) &&
+            row.parentElement === bound.list && d.uniqueId(row) && host.wrapper.parentElement === row &&
+            !removed.some(n => n.contains(host.wrapper)) &&
+            observation.hosts.every(h => h === host || h.authorRow !== row) &&
+            plan.every(t => t.row !== row || held(t))) {
+          observation.retire(host);
+          log('peer reactions excluded', () => ({
+            stage:observation.stage,row:trace.ref(row),...trace.removal(removed,host),
+            timestampConnected:host.stamp.isConnected,avatarConnected:avatar.isConnected,
+            historyScroll:trace.scrollport(historyScroller())
+          }));
+        }
+        return;
+      }
       const replacement = records.find(r => r.removedNodes[0] === heading);
       const fresh = replacement?.addedNodes[0];
       const changed = records.some(r => heading.contains(r.target) || fresh?.contains(r.target) ||
@@ -217,7 +246,7 @@
         checkScope();
         const next = d.rowInfo(row,bound);
         const proof = next && d.discoveryHeading(next,bound);
-        if (proof?.heading !== fresh || proof.parent !== parent || proof.avatar !== avatar) return;
+        if (proof?.heading !== fresh || proof.nestedTime || proof.parent !== parent || proof.avatar !== avatar) return;
         for (const member of members) {
           const live = hostFor({...member,header:next.header});
           const reading = d.reactions(live);
@@ -326,7 +355,7 @@
       }
       if (observation) {
         try {
-          for (const candidate of observation.headings) inspectHeading(candidate,records,removed);
+          for (const candidate of observation.headings) inspectHeading(candidate,records,removed,rewrites);
         } catch (error) { return expireError(error); }
       }
       // Keep the same original identity anchors through both passes,
@@ -538,6 +567,10 @@
           // A popup handoff can be followed by a second history adjustment
           // after the chips render. Freeze discovery before waiting. Keep the
           // original observer running and charge the wait to this pass.
+          while (index < hosts.length && pass.retired.has(hosts[index])) {
+            index++;
+            first = true;
+          }
           const finished = index >= hosts.length || (first && performance.now() >= until);
           if (finished && handoff && pass.positioned && plan.some(held)) {
             const now = performance.now();
@@ -550,6 +583,7 @@
             if (now >= settleDeadline) return expire('The message viewport did not settle. Scan again.','viewport timeout');
             const geometry = viewportGeometry(bound.list,bound.main.getBoundingClientRect(),scroller);
             for (const host of hosts) {
+              if (pass.retired.has(host)) continue;
               const strip = d.reactions(hostFor(host)).boundStrip;
               const row = host.row.getBoundingClientRect();
               geometry.push(row.left,row.top,row.width,row.height,Number(!!strip));
@@ -939,9 +973,27 @@
         const proof = d.discoveryHeading(host,bound);
         if (proof && hosts.every(h => h.header !== host.header || pending.includes(h))) {
           headings.push({host,...proof});
+          // A retained SPAN group start must keep the same independent
+          // evidence through preparation, review and confirmation.
+          if (proof.nestedTime) host.headingProof = proof;
         }
       }
-      observation = {rows,hosts,trial:null,excluded:new Set(),stage:'recognition',discover,peerImage,
+      // Irreversible within this scan. Neither later mutations nor a visit
+      // still scheduled on the original snapshot may rediscover this host.
+      const retired = new Set();
+      function retire(host) {
+        retired.add(host);
+        pendingHandoffs.add(host.reactionScope);
+        hosts.splice(hosts.indexOf(host),1);
+        reactionHosts.splice(reactionHosts.indexOf(host),1);
+        plan = plan.filter(t => {
+          if (t.row !== host.row) return true;
+          bindings.delete(t);
+          return false;
+        });
+        reasonsByHost.set(host.row,new Set(['Peer heading changed during discovery. Reactions excluded.']));
+      }
+      observation = {rows,hosts,trial:null,excluded:new Set(),stage:'recognition',discover,peerImage,retired,retire,
         headings,headers:new Map()};
       update('Checking reaction controls on already-loaded messages. Close review to cancel.');
       const recognitionHosts = scroller ? pending.slice(0,8) : [];

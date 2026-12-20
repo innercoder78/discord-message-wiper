@@ -4,7 +4,7 @@ This unpacked Chrome extension inspects messages loaded in the active Discord We
 
 Open review immediately or after scrolling to load older messages. You can leave the profile sidebar open and start anywhere in the loaded history. Review may pause for focus and move the history pane to inspect reaction controls. Later arrivals stay outside the scan.
 
-In intercepted DM tests, review survived a peer heading change when the original row, timestamp, wrapper, avatar and group remained verifiable. Missing or conflicting evidence still stops review without an automatic retry. Newly recognized reactions stay held across **Scan again** and reopening the panel in the same document. [Test 26 results, limits and review-only checks](docs/live-compatibility.md#test-26-preliminary-heading-verification)
+If a peer's username and timestamp disappear together during the initial reaction check, review can exclude that row’s reactions and continue with independently verified targets. Look for **Peer heading changed during discovery** in the counts. A shared heading or a change during final verification can still stop review. There is no automatic retry. Newly recognized reactions stay held across **Scan again** and reopening the panel in the same document. [Test 27 results and limits](docs/live-compatibility.md#test-27-peer-heading-loss)
 
 ## Install for a controlled test
 

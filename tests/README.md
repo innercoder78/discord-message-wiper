@@ -65,6 +65,19 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 
 ## Recorded validation
 
+### Test 27 peer heading loss
+
+On base `68933af1279c0a96f17952b023d4cb8e0e927f78`, the intercepted SPAN fixture reproduced a first-scan stop with `removed monitored ancestor`. The simulated history moved from 2304 to 1295 and then 603. At 258 ms after positioning, two hosts had been visited and all six selected reactions had been recognized and held. Removing the first H3 disconnected the username and time while leaving the row connected. No successor was present.
+
+| Intercepted DM on the first attempt | Own messages | Standalone reactions | Held | Result |
+| --- | ---: | ---: | ---: | --- |
+| Stable SPAN headings, three simplified peer hosts | 6 | 6 | 6 | Review |
+| First nested heading removed, absent or replaced later | 6 | 4 | 4 | Review with one host excluded |
+| Synthetic regrouping with earlier rows inserted | 6 | 4 | 4 | Review with one host excluded, no new targets |
+| Preloaded continuation and interactive controls | 6 | 6 | 0 | Review without positioning |
+
+The selected chips comprise five Unicode reactions and one custom reaction. The fixture uses synthetic identities and delays. Regrouping is a hypothesis. The focused runner uses simulated focus, virtual time and several viewport heights and offsets. It checks cancellation, scope and selection reversals, independent identity evidence, original row loss, shared groups, rendering timeout, held provenance on reopening and pending mutations at confirmation. The installed runner separately checks real toolbar focus return with the nested heading removal and preloaded layouts. Both use intercepted pages with the profile visible. These checks do not establish signed-in behavior or Brave support.
+
 ### Test 26 preliminary heading verification
 
 The intercepted first-scan fixture loads ten rows with a profile sidebar, a reply, media and a peer group. One special message is excluded. Six own messages and three normal reactions (one custom) qualify initially. Two simplified hosts supply another three selected normal reactions after positioning. A later arrival cannot enter the original scope. The second movement and heading swap occur independently of the earlier recycling threshold.
