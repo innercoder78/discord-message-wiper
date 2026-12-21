@@ -151,6 +151,184 @@ def review_animation_checks(browser):
         ui.click("Close review")
         done("completed panel consent cleared and required again")
 
+        # Repeat panel.py's accepted replacement with an unselected Super
+        # Reaction beside the replacement. Hover must use the new comparison.
+        start(panel=True)
+        fill()
+        ev("controls[1].replaceWith(controls[1].cloneNode(true))")
+        assert "1 reaction held for recognition only" in ui.text()
+        assert consent_state() == [False, "", False, False, True]
+        hover()
+        assert "Verifying reaction artwork" in ui.text(), ev(
+            "discordWiperDiagnostics.latest().executionDiagnostics.events.slice(-3)")
+        assert consent_state() == [False, "", True, True, True]
+        page.mouse.move(1, 1)
+        advance(150)
+        assert "1 reaction held for recognition only. Start includes 0 messages and 0 reactions" in ui.text()
+        assert consent_state() == [False, "", False, False, True]
+        ui.click("Close review")
+        done("unselected sibling hover after a panel rebind")
+
+        # Replacing one selection must leave the other independently admitted.
+        start(mixed + NORMAL_CHIP.replace("eyes", "laugh").replace("👀", "🤣"), panel=True)
+        ev("controls[1].replaceWith(controls[1].cloneNode(true))")
+        fill()
+        hover()
+        assert consent_state() == [False, "", True, True, True]
+        page.mouse.move(1, 1)
+        advance(150)
+        assert "1 reaction held for recognition only. Start includes 0 messages and 1 reaction" in ui.text()
+        assert consent_state() == [False, "", False, False, True]
+        fill()
+        ui.click("Close review")
+        done("independent selection requires fresh consent after rebound recovery")
+
+        def reviewed(revision, held, reactions, suspended=False, excluded=0):
+            result = ev("sent.at(-1)")
+            assert result["state"] == "review", result
+            counts = result["counts"]
+            assert counts["revision"] == result["revision"] == revision
+            assert counts["documentScan"] == result["documentScan"]
+            assert counts["suspended"] == result["suspended"] == suspended
+            assert counts["held"] == sum(t["held"] for t in result["targets"]) == held
+            assert counts["reactions"] == reactions == counts["admittedReactions"] + held
+            assert counts["excludedReactions"] == excluded == counts["recognized"] - reactions
+            assert counts["eligible"] == counts["admitted"] + held == len(result["targets"])
+            if result["recording"]:
+                attempt = ev("discordWiperDiagnostics.latest().executionDiagnostics")
+                assert attempt["review"] == counts
+                update = [e for e in attempt["events"] if e["type"] == "review updated"][-1]
+                assert {key: update[key] for key in counts} == counts
+            else:
+                assert not ev("discordWiperDiagnostics.latest()")
+            return result["targets"]
+
+        for record in (True, False):
+            start(SUPER_CHIP, record)
+            ev("""()=>{
+                const next=controls[0].cloneNode(true);
+                controls[0].replaceWith(next);
+                window.liveArt=next.querySelector('img');
+                session.command(original);
+            }""")
+            held = reviewed(2, 1, 1)
+            assert held[0]["variant"] == "super" and held[0]["key"] == ev("original.keys[0]")
+            ev("window.stale=consent();liveArt.classList.add('hideEmoji_fixture');session.command(stale)")
+            reviewed(3, 1, 1, True)
+            ev("window.queued=consent();session.command(queued);liveArt.classList.remove('hideEmoji_fixture')")
+            advance(60)
+            reviewed(3, 1, 1, True)
+            advance(90)
+            ev("session.command(original);session.command(stale);session.command(queued)")
+            assert reviewed(4, 1, 1) == held
+            ev("scan()")
+            advance(1500)
+            assert ev("sent.at(-1).state==='review' && sent.at(-1).targets") == held
+            ev("session.close();session=createDiscordWiperSession(m=>sent.push(m),()=>{});scan()")
+            advance(1500)
+            assert ev("sent.at(-1).state==='review' && sent.at(-1).targets") == held
+            done(f"replacement stays held through recovery, rescan and reopen · recording {record}")
+
+            start(multiple=True, record=record)
+            ev("controls[1].replaceWith(controls[1].cloneNode(true))")
+            before = reviewed(2, 1, 4)
+            ev("window.other=strips[0].querySelector('img');other.classList.add('hideEmoji_fixture')")
+            reviewed(3, 1, 4, True)
+            ev("other.classList.remove('hideEmoji_fixture')")
+            advance(150)
+            assert reviewed(4, 1, 4) == before
+            # Replace the entire strip twice. Detached controls must cease
+            # to matter, and even a same-turn class pulse must be observed.
+            for revision in (5, 6):
+                ev("""()=>{
+                    window.old=strips[2];
+                    strips[2]=old.cloneNode(true);
+                    old.replaceWith(strips[2]);
+                }""")
+                ev("old.querySelector('img').classList.add('hideEmoji_fixture')")
+                assert reviewed(revision, 1, 4) == before
+            ev("""()=>{
+                const img=strips[2].querySelector('[aria-pressed=true] img');
+                img.classList.add('hideEmoji_fixture');
+                img.classList.remove('hideEmoji_fixture');
+            }""")
+            reviewed(7, 1, 4, True)
+            advance(150)
+            assert reviewed(8, 1, 4) == before
+            ev("strips[2].querySelector('[aria-pressed=true] img').classList.add('hideEmoji_fixture')")
+            advance(799)
+            reviewed(9, 1, 4, True)
+            advance(1)
+            remaining = reviewed(10, 0, 3, excluded=1)
+            assert remaining == [t for t in before if not t["held"]]
+            done(f"cross-row recovery, repeated strip replacement and shared timeout · recording {record}")
+
+        for restore in (mixed, normal, None):
+            start(multiple=restore is None)
+            ev("""()=>{
+                strips[2].innerHTML='<div class="reaction_fixture reactionInner_fixture reactionMe_fixture">' +
+                    '<img class="emoji" src="/assets/emoji.svg" alt="👀" width="16" height="16">' +
+                    '<div class="reactionCount_fixture">1</div></div>';
+            }""")
+            if restore is None:
+                reviewed(2, 1, 4)
+                ev("strips[0].querySelector('img').classList.add('hideEmoji_fixture')")
+                assert ev("sent.at(-1).state==='ended'")
+                assert ev("""discordWiperDiagnostics.latest().executionDiagnostics.events.some(
+                    e=>e.type==='review invalidated' && e.comparison==='reaction strip conflict')""")
+                done("another row cannot recover while a reviewed strip lacks controls")
+                continue
+            assert reviewed(2, 1, 1)[0]["controlState"] == "simplified"
+            ev("html=>strips[2].innerHTML=html", restore)
+            if restore == mixed:
+                held = reviewed(3, 1, 1)
+                ev("strips[2].querySelector('img').classList.add('hideEmoji_fixture')")
+                reviewed(4, 1, 1, True)
+                ev("strips[2].querySelector('img').classList.remove('hideEmoji_fixture')")
+                advance(150)
+                assert reviewed(5, 1, 1) == held
+                done("simplified gap followed by a complete replacement and hover")
+            else:
+                assert ev("sent.at(-1).state==='ended'")
+                done("simplified gap cannot hide a missing sibling")
+
+        start()
+        ev("""()=>{
+            const old=strips[2];
+            old.replaceWith(old.cloneNode(true));
+            old.querySelector('img').classList.add('hideEmoji_fixture');
+        }""")
+        assert ev("sent.at(-1).state==='ended'")
+        done("same-batch animation on the outgoing strip has no verified handoff")
+
+        for label, change in (
+            ("identity", "next.querySelector('img').alt='👀'"),
+            ("selection", "next.ariaPressed='false'"),
+            ("ownership", "next.parentElement.classList.remove('reactionMe_fixture')"),
+            ("placement", "strips[2].append(next)"),
+            ("ambiguous", "next.parentElement.after(next.parentElement.cloneNode(true))"),
+            ("animating", "next.querySelector('img').classList.add('hideEmoji_fixture')"),
+            ("sibling selection", """controls[0].ariaPressed='true';
+                controls[0].parentElement.classList.add('reactionMe_fixture');
+                controls[0].ariaLabel='eyes, 1 super reaction, press to remove your super reaction'"""),
+        ):
+            start()
+            ev("""()=>{
+                const next=controls[1].cloneNode(true);
+                controls[1].replaceWith(next);
+            """ + change + "}")
+            assert ev("sent.length===2 && sent.at(-1).state==='ended'"), label
+            done("replacement cannot establish a conflicting comparison · " + label)
+
+        start()
+        ev("controls[1].replaceWith(controls[1].cloneNode(true))")
+        hover()
+        reviewed(3, 1, 1, True)
+        ev("const live=strips[2].querySelector('[aria-pressed=true]');live.replaceWith(live.cloneNode(true))")
+        advance(1100)
+        assert ev("sent.at(-1).state==='ended'")
+        done("another replacement during suspension invalidates the review")
+
         start(multiple=True)
         hover()
         advance(700)

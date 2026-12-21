@@ -408,7 +408,7 @@
         checkScope();
         if (reviewing) {
           if (state === 'review' && checkAnimation(records)) return;
-          let changed = false;
+          const rebound = new Set();
           for (const t of watchedTargets()) {
             if (t.kind !== 'reaction') continue;
             const related = records.some(r => t.row.contains(r.target) || r.target.contains(t.row) ||
@@ -429,10 +429,13 @@
             const reading = d.reactions(live);
             if (observation?.provisional.has(t) && !detached &&
                 observation.onlyAnimation(t.row,reading,records)) continue;
-            if (refreshBinding(t,reading,detached)) changed = true;
+            if (refreshBinding(t,reading,detached)) rebound.add(t.row);
           }
           if (observation) observation.discover(records);
-          if (changed && state === 'review') publishReview();
+          if (rebound.size && state === 'review') {
+            rememberStrips(rebound);
+            publishReview();
+          }
         }
       } catch (error) { expireError(error); }
     }
@@ -807,20 +810,59 @@
       suspension = null;
     }
     function forgetStrip(row) {
-      observer.observe(reviewStrips.get(row).strip,{attributes:true,attributeFilter:[]});
+      const strip = reviewStrips.get(row)?.strip;
+      // Retire just the class history registration. Document-wide evidence
+      // observation must stay connected, including across a strip replacement.
+      if (strip) observer.observe(strip,{attributes:true,attributeFilter:[]});
       reviewStrips.delete(row);
     }
-    function rememberStrips() {
-      animationBudget = 1000;
+    function sameStripReactions(prior,chips) {
+      return prior.chips.length === chips.length && prior.chips.every((old,i) => {
+        const next = chips[i];
+        if (old.control === next.control) {
+          return matchesChip(old,next) && next.group.parentElement === prior.parents[i];
+        }
+        // Even an unselected sibling must retain its identity and state.
+        return old.emoji === next.emoji && old.variant === next.variant &&
+          old.countedLabel === next.countedLabel && old.pressed === next.pressed && old.mine === next.mine;
+      });
+    }
+    function rememberStrips(rebound) {
+      // Finish all binding decisions in this delivery before replacing any
+      // comparison. Never take a new baseline for an unrelated row.
+      const targets = new Map();
       for (const t of plan) {
-        if (!t.messageStrip || reviewStrips.has(t.row)) continue;
-        const {boundStrip:strip,verified:chips,reasons} = d.reactions(hostFor(t));
-        if (!strip || reasons.size || !chips.every(c => c.enabled && c.countedLabel)) continue;
+        if (!t.messageStrip || (rebound && !rebound.has(t.row))) continue;
+        if (!targets.has(t.row)) targets.set(t.row,[]);
+        targets.get(t.row).push(t);
+      }
+      for (const [row,group] of targets) {
+        const prior = reviewStrips.get(row);
+        const reading = d.reactions(hostFor(group[0]));
+        const {boundStrip:strip,verified:chips,reasons} = reading;
+        if (group.every(t => held(t) && bindings.get(t) === null)) {
+          // A simplified strip supplies no controls. Keep only the logical
+          // comparison across the gap, never the detached presentation.
+          forgetStrip(row);
+          if (prior) reviewStrips.set(row,{chips:prior.chips.map(({emoji,variant,countedLabel,pressed,mine}) =>
+            ({emoji,variant,countedLabel,pressed,mine}))});
+          continue;
+        }
+        const complete = strip && !reasons.size && chips.length === reading.readings.size &&
+          chips.every(c => c.enabled && c.countedLabel && c.strip === strip) &&
+          group.every(t => bindings.get(t) && d.exactChip({...t,...bindings.get(t)},reading)?.pressed === 'true');
+        if (!complete && !rebound) continue;
+        if (!complete || (prior && !sameStripReactions(prior,chips))) {
+          d.reject('Reaction evidence changed during presentation replacement. Scan again.','reaction strip conflict',row);
+        }
+        if (prior?.strip !== strip) {
+          forgetStrip(row);
+          // Detect animation starting and ending in one mutation delivery.
+          observer.observe(strip,{subtree:true,attributes:true,attributeFilter:['class'],attributeOldValue:true});
+        }
         // Baseline for comparisons only. Include unselected siblings, since
         // any one unreadable identity obscures uniqueness on the entire row.
-        reviewStrips.set(t.row,{strip,chips,parents:chips.map(c => c.group.parentElement)});
-        // Detect animation starting and ending in one mutation delivery.
-        observer.observe(strip,{subtree:true,attributes:true,attributeFilter:['class'],attributeOldValue:true});
+        reviewStrips.set(row,{strip,chips,parents:chips.map(c => c.group.parentElement)});
       }
     }
     function verifyReviewEvidence(records,activeRows,sample) {
@@ -844,8 +886,8 @@
           const chips = [...reading.readings.values()];
           readings.set(t.row,reading);
           const animated = activeRows.has(t.row);
-          const changed = prior && records.filter(r => prior.strip.contains(r.target));
-          if (!prior || reading.boundStrip !== prior.strip ||
+          const changed = prior?.strip && records.filter(r => prior.strip.contains(r.target));
+          if (!prior?.strip || reading.boundStrip !== prior.strip ||
               [...reading.reasons].some(reason => !animated || reason !== d.reactionReason.animation) ||
               changed.some(r => !d.artworkChange(r)) ||
               records.some(r => [...r.removedNodes].some(node => node.contains(prior.strip))) ||
@@ -898,7 +940,7 @@
     function checkAnimation(records, sample = false) {
       const activeRows = new Set();
       for (const [row,{strip,chips}] of reviewStrips) {
-        if ((suspension || records.some(r => strip.contains(r.target))) &&
+        if (strip && (suspension || records.some(r => strip.contains(r.target))) &&
             chips.some(c => d.animationObserved(c.group,records))) activeRows.add(row);
       }
       if (!suspension && !activeRows.size) return false;
@@ -941,7 +983,10 @@
       } catch (error) { expireError(error); }
     }
     function publishReview(initial = false) {
-      if (initial) rememberStrips();
+      if (initial) {
+        animationBudget = 1000;
+        rememberStrips();
+      }
       revision++;
       const targets = plan.map(t => {
         const {key,kind,capability,id,emoji,variant} = t;
