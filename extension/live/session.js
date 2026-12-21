@@ -134,12 +134,20 @@
       const failure = error instanceof d.EvidenceError ? error : null;
       expire(safeReason(error),undefined,failure?.comparison || 'unknown comparison',failure?.row);
     }
+    // Provisional selections share the evidence guards and cancellation
+    // accounting, but never participate in preparation or execution.
+    function watchedTargets() {
+      return observation?.provisional.size ? [...plan,...observation.provisional.keys()] : plan;
+    }
+    function evidenceFor(t) {
+      return observation?.provisional.has(t) ? observation.provisional : bindings;
+    }
     function close() {
       if (signal.signal.aborted) return;
       clearTimeout(timer);
       const previousState = state;
       if (observation) log('scan cancelled', () => ({stage:observation.stage,waitingForFocus:!!observation.focusDeadline,
-        held:plan.filter(held).length,
+        held:watchedTargets().filter(held).length,
         row:trace.ref(observation.trial?.target.row),chip:trace.ref(observation.trial?.binding?.control),
         pinned:!!observation.trial?.pin}));
       finishObservation();
@@ -216,7 +224,7 @@
             row.parentElement === bound.list && d.uniqueId(row) && host.wrapper.parentElement === row &&
             !removed.some(n => n.contains(host.wrapper)) &&
             observation.hosts.every(h => h === host || h.authorRow !== row) &&
-            plan.every(t => t.row !== row || held(t))) {
+            watchedTargets().every(t => t.row !== row || held(t))) {
           observation.retire(host);
           log('peer reactions excluded', () => ({
             stage:observation.stage,row:trace.ref(row),...trace.removal(removed,host),
@@ -236,7 +244,7 @@
       }
       if (!replacement) return;
       const members = observation.hosts.filter(h => h.header === header);
-      const targets = plan.filter(t => t.header === header);
+      const targets = watchedTargets().filter(t => t.header === header);
       let verified = false;
       try {
         if (!['recognition','settling'].includes(observation.stage) || observation.trial ||
@@ -259,7 +267,7 @@
               selected.some(c => !c.enabled || !c.countedLabel || c.strip !== reading.boundStrip) ||
               (observation.stage === 'settling' && selected.length !== prior.length) ||
               !prior.every(t =>
-                d.exactChip({...t,...bindings.get(t)},reading)?.pressed === 'true')) return;
+                d.exactChip({...t,...evidenceFor(t).get(t)},reading)?.pressed === 'true')) return;
         }
         observation.headers.set(header,Object.freeze({...proof,header:next.header}));
         candidate.heading = fresh;
@@ -396,13 +404,13 @@
         checkScope();
         if (reviewing) {
           let changed = false;
-          for (const t of plan) {
+          for (const t of watchedTargets()) {
             if (t.kind !== 'reaction') continue;
             const related = records.some(r => t.row.contains(r.target) || r.target.contains(t.row) ||
               t.authorRow.contains(r.target) || t.groupPath?.some(row => row.contains(r.target)));
             if (!related) continue;
             const live = hostFor(t);
-            const old = bindings.get(t);
+            const old = evidenceFor(t).get(t);
             if (rewrites.some(r => ['href','datetime','aria-labelledby','aria-describedby','data-author-id',
                 'src','data-id','data-name','alt','aria-pressed','aria-selected','aria-checked','aria-label'].includes(r.attributeName) &&
                 (old?.group.contains(r.target) || currentHeader(t).contains(r.target) || r.target === t.stamp || r.target === t.wrapper))) {
@@ -413,7 +421,10 @@
               stage:observation?.stage || state,row:trace.ref(t.row),chip:trace.ref(old.control),
               ...trace.removal(removed,t,old)
             }));
-            if (refreshBinding(t,d.reactions(live),detached)) changed = true;
+            const reading = d.reactions(live);
+            if (observation?.provisional.has(t) && !detached &&
+                observation.onlyAnimation(t.row,reading,records)) continue;
+            if (refreshBinding(t,reading,detached)) changed = true;
           }
           if (observation) observation.discover(records);
           if (changed && state === 'review') publishReview();
@@ -807,7 +818,8 @@
     }
     function refreshBinding(t,reading,detached = false) {
       if (outstanding || unresolved.has(t.rowId)) d.reject('An unsettled action prevents reaction binding.');
-      const old = bindings.get(t);
+      const store = evidenceFor(t);
+      const old = store.get(t);
       if (!detached && old && d.exactChip({...t,...old},reading)?.pressed === 'true' &&
           (!held(t) || (!reading.reasons.size && reading.boundStrip))) return false;
       if (!t.messageStrip) {
@@ -833,7 +845,7 @@
       }
       if (!old && !current) return false;
       heldIdentities.add(t.scopedKey);
-      bindings.set(t,current);
+      store.set(t,current);
       log('reaction presentation changed', () => ({row:trace.ref(t.row),variant:t.variant,
         from:old ? 'interactive' : 'simplified',to:current ? 'interactive' : 'simplified'}));
       if (current) log('reaction rebound', () => ({row:trace.ref(t.row),chip:trace.ref(current.control),
@@ -885,7 +897,7 @@
       }
       plan = [];
       bindings.clear();
-      const recognized = new Set();
+      const recognized = new Set(), provisional = new Map();
       function recognize(host,reading,source,holdOnly = false) {
         const strip = reading.boundStrip;
         const dynamic = source !== 'initial';
@@ -903,8 +915,11 @@
           const t = Object.freeze({...host,kind:'reaction',key,scopedKey,
             capability:'reaction/' + chip.variant, emoji:chip.emoji,variant:chip.variant,countedLabel:chip.countedLabel,messageStrip});
           recognized.add(key);
-          bindings.set(t,chip);
-          plan.push(t);
+          if (dynamic) provisional.set(t,chip);
+          else {
+            bindings.set(t,chip);
+            plan.push(t);
+          }
           log('reaction eligible', () => ({row:trace.ref(host.row),chip:trace.ref(chip.control),
             variant:t.variant,identity:chip.identityClass,source,executionHeld:held(t)}));
         }
@@ -995,23 +1010,41 @@
       // Only this initial host list may contribute targets and only until the
       // recognition finishes. Preparation cannot expand the reviewed set.
       const samples = new Map(), remainingHosts = new Set(recognitionHosts);
+      function matchesChip(c,next,allowAnimation = false) {
+        return next && next.control === c.control && next.group === c.group && next.strip === c.strip &&
+          next.accessories === c.accessories && next.enabled === c.enabled && next.pressed === c.pressed &&
+          next.mine === c.mine && ((allowAnimation && next.animating) ||
+            (next.emoji === c.emoji && next.variant === c.variant && next.countedLabel === c.countedLabel));
+      }
+      // Animation obscures uniqueness for the whole strip. Keep the last
+      // complete controls for conflict checks only, never as a timed reading.
+      function onlyAnimation(row,reading,records) {
+        const prior = samples.get(row);
+        if (!prior || !reading.boundStrip || reading.reasons.size !== 1 ||
+            !reading.reasons.has(d.reactionReason.animation) || reading.readings.size !== prior.chips.length) return false;
+        // The artwork parser stops at an animation marker. Identity writes
+        // underneath that marker must still invalidate the observation.
+        for (const record of records) {
+          if (!reading.boundStrip.contains(record.target)) continue;
+          if (['src','srcset','alt','data-id','data-name','data-emoji-id','aria-label','aria-labelledby',
+              'aria-describedby','aria-disabled','disabled'].includes(record.attributeName)) return false;
+          if ([...record.removedNodes].some(n => n instanceof Element && (n.matches('img') || n.querySelector('img')))) return false;
+        }
+        return prior.chips.every(c => matchesChip(c,reading.readings.get(c.control),true));
+      }
       function sample(host,reading,source) {
+        const prior = samples.get(host.row);
         if (reading.reasons.size || !reading.verified.length || !reading.boundStrip) {
-          samples.delete(host);
+          if (prior) prior.since = null;
           return false;
         }
         // Track holds immediately, even on cancellation. Only two complete
         // readings on the same controls can survive into preparation.
         recognize(host,reading,source);
-        const prior = samples.get(host);
         const now = performance.now();
-        if (prior && prior.chips.length === reading.verified.length && prior.chips.every((c,i) => {
-          const next = reading.verified[i];
-          return c.control === next.control && c.group === next.group && c.strip === next.strip &&
-            c.accessories === next.accessories && c.emoji === next.emoji && c.variant === next.variant &&
-            c.countedLabel === next.countedLabel && c.pressed === next.pressed && c.enabled === next.enabled;
-        })) return now-prior.since >= 50;
-        samples.set(host,{since:now,chips:reading.verified});
+        if (prior && prior.since !== null && prior.chips.length === reading.verified.length &&
+            prior.chips.every((c,i) => matchesChip(c,reading.verified[i]))) return now-prior.since >= 50;
+        samples.set(host.row,{since:now,chips:reading.verified});
         return false;
       }
       function discover(records) {
@@ -1056,7 +1089,8 @@
       const retired = new Set();
       function discardSelections(host) {
         remainingHosts.delete(host);
-        samples.delete(host);
+        samples.delete(host.row);
+        for (const t of provisional.keys()) if (t.row === host.row) provisional.delete(t);
         plan = plan.filter(t => {
           if (t.row !== host.row) return true;
           bindings.delete(t);
@@ -1071,7 +1105,7 @@
         discardSelections(host);
         reasonsByHost.set(host.row,new Set(['Peer heading changed during discovery. Reactions excluded.']));
       }
-      observation = {rows,hosts,trial:null,excluded:new Set(),stage:'recognition',discover,peerImage,retired,retire,
+      observation = {rows,hosts,provisional,onlyAnimation,trial:null,excluded:new Set(),stage:'recognition',discover,peerImage,retired,retire,
         headings,headers:new Map()};
       update('Checking reaction controls on already-loaded messages. Close review to cancel.');
       for (const host of pending) pendingHandoffs.add(host.reactionScope);
@@ -1101,6 +1135,16 @@
         log('recognition viewport observed', () => ({row:trace.ref(host.row),historyScroll:trace.scrollport(port),
           reasons:[...reading.reasons],budgetMs:Math.round(deadline-observation.visit.start)}));
         if (!stable || performance.now() >= deadline) return false;
+        for (const [t,chip] of provisional) {
+          if (t.row !== host.row) continue;
+          const current = d.exactChip({...t,...chip},reading);
+          if (current?.pressed !== 'true') {
+            d.reject('Reaction evidence changed before review. Scan again.','reaction identity or ownership mismatch',t.row);
+          }
+          provisional.delete(t);
+          bindings.set(t,current);
+          plan.push(t);
+        }
         remainingHosts.delete(host);
         confirmed.add(host);
         observed.rows++;

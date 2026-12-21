@@ -551,7 +551,7 @@
     if ((mine && pressed !== 'true') || ['aria-pressed','aria-selected','aria-checked'].some(attr =>
       group.hasAttribute(attr) && group.getAttribute(attr) !== pressed) || ['aria-selected','aria-checked'].some(attr =>
       control.hasAttribute(attr) && control.getAttribute(attr) !== pressed)) return {reason:reactionReason.conflict};
-    return {...reactionIdentity(control,group,pressed), control, group, strip:control.closest(stripIdSelector),
+    return {...reactionIdentity(control,group,pressed), control, group, mine, strip:control.closest(stripIdSelector),
       accessories:control.closest(accessorySelector), enabled:enabled(control), pressed};
   }
   // Walk the bound strip down to the recognized chips. A wrapper can contain

@@ -454,6 +454,123 @@ def first_scan_checks(browser):
                 assert {k:complete[k] for k in counts} == counts
             return counts
 
+        # The first promotion arrives at 30 ms. Step past its observer
+        # delivery, then animate before another reading could qualify.
+        def provisional(record):
+            start(record=record, focused=True, span=dict(change=""))
+            page.clock.run_for(40)
+            page.evaluate("""() => {
+                window.chip=row.querySelector('[aria-pressed]');
+                window.art=chip.querySelector('img');
+            }""")
+            if record:
+                events = timeline()
+                eligible = [e for e in events if e["type"]=="reaction eligible"]
+                assert len(eligible)==6 and all(e["executionHeld"] for e in eligible)
+                assert not any(e["type"]=="interactive reactions observed" for e in events)
+            page.evaluate("art.classList.add('hideEmoji_fixture')")
+
+        for transitions,recovered in (((90,),True), ((90,110,190),True), ((),False), ((980,),False)):
+            outcomes = []
+            for record in (False,True):
+                provisional(record)
+                elapsed = 40
+                for at in transitions:
+                    page.clock.run_for(at-elapsed)
+                    page.evaluate("art.classList.toggle('hideEmoji_fixture')")
+                    elapsed = at
+                page.clock.run_for(4200-elapsed)
+                retained = 6 if recovered else 4
+                review = span_review(retained)
+                counts = check_totals()
+                assert counts["recognized"]==6 and counts["excludedReactions"]==6-retained
+                assert counts["held"]==retained and counts["admitted"]==6
+                assert counts["incompleteReactionRows"]==int(not recovered)
+                assert counts["dynamic"]==dict(initialRows=3,visited=3,rows=3 if recovered else 2,
+                                                selectedNormal=retained,selectedSuper=0)
+                outcomes.append((counts,review["targets"],page.evaluate("requests")))
+                events = timeline()
+                if record:
+                    first = next(e for e in events if e["type"]=="reaction eligible")
+                    observed = [e for e in events if e["type"]=="interactive reactions observed" and e["row"]==first["row"]]
+                    if recovered:
+                        assert len(observed)==1 and observed[0]["ms"]-first["ms"]>=transitions[-1]-30+50
+                    else:
+                        timeout, = [e for e in events if e["type"]=="viewport visit timed out"]
+                        assert timeout["row"]==first["row"] and timeout["budgetMs"]==1000
+                        assert not observed and not any(e["type"]=="inspection pin created" and
+                            e["row"]==first["row"] for e in events)
+                        reason = "stabilize" if transitions else "animating"
+                        assert any(reason in key for key in counts["reactionExclusions"])
+                else:
+                    assert events is None
+                done(f"animation after one clean reading · transitions {transitions}, recording {record}")
+            assert outcomes[0]==outcomes[1]
+
+        # Three exact controls were interactive before the focus handoff.
+        # The two on the promoted row must time out without touching them.
+        for record in (False,True):
+            start(record=record,moving=True)
+            page.evaluate("port.scrollTop=840;promote()")
+            page.clock.run_for(10)
+            page.evaluate("row.querySelector('.reaction_fixture img').classList.add('hideEmoji_fixture')")
+            focus()
+            page.clock.run_for(3000)
+            counts = check_totals()
+            assert counts["recognized"]==6 and counts["excludedReactions"]==2
+            assert counts["held"]==1 and counts["admittedReactions"]==3 and counts["admitted"]==9
+            assert counts["incompleteReactionRows"]==1 and counts["dynamic"]["selectedNormal"]==1
+            targets = page.evaluate("sent.at(-1).targets.filter(t=>t.kind==='reaction')")
+            assert [(t["id"],t["held"]) for t in targets]==[(OTHER,False)]*3+[("100000000000100",True)]
+            timeline()
+            done(f"persistent handoff animation preserves initial bindings · recording {record}")
+
+        for record in (False,True):
+            provisional(record)
+            page.evaluate("session.close()")
+            page.clock.run_for(1100)
+            assert page.evaluate("!sent.some(m=>m.state==='review'||m.state==='ended')")
+            if record:
+                cancelled, = [e for e in timeline() if e["type"]=="scan cancelled"]
+                assert cancelled["stage"]=="recognition" and cancelled["held"]==6
+            page.evaluate("art.classList.remove('hideEmoji_fixture');session=connect();scan()")
+            page.clock.run_for(4000)
+            span_review(6)
+            counts = check_totals()
+            assert counts["documentScan"]==2 and counts["held"]==6 and not any(counts["dynamic"].values())
+            timeline()
+            done(f"provisional holds survive cancellation and reopening · recording {record}")
+
+        for label,change in (
+            ("selection","chip.ariaPressed='false'"),
+            ("selection reversal","chip.ariaPressed='false';chip.ariaPressed='true'"),
+            ("ownership","chip.parentElement.classList.remove('reactionMe_fixture')"),
+            ("label","chip.ariaLabel='eyes, 1 reaction, press to react'"),
+            ("art identity","art.alt='👍'"),
+            ("art replacement","const img=art.cloneNode();img.alt='👍';art.replaceWith(img)"),
+            ("sibling","row.querySelectorAll('[aria-pressed]')[1].ariaPressed='false'"),
+            ("duplicate","chip.parentElement.after(chip.parentElement.cloneNode(true))"),
+            ("author",f"avatar.src=avatar.src.replace('{PEER}','{ACCOUNT}')"),
+            ("row replacement","row.replaceWith(row.cloneNode(true))"),
+            ("permission","document.querySelector('[contenteditable]').contentEditable='false'"),
+            ("account",f"document.querySelector('aside a').href='/users/{PEER}'"),
+            ("navigation","window.dispatchEvent(new Event('popstate'))"),
+        ):
+            provisional(True)
+            assert page.evaluate("sent.at(-1).state==='scanning'")
+            page.evaluate("() => {"+change+"}")
+            assert page.evaluate("sent.at(-1).state==='ended' && !sent.some(m=>m.state==='review')"), label
+            assert any(e["type"]=="review invalidated" for e in timeline())
+            done("provisional animation cannot hide " + label)
+
+        start(focused=True,span=dict(change=""))
+        page.clock.run_for(115)
+        assert sum(e["type"]=="interactive reactions observed" for e in timeline())==1
+        page.evaluate("row.querySelector('.reaction_fixture img').classList.add('hideEmoji_fixture')")
+        assert page.evaluate("sent.at(-1).state==='ended'")
+        assert any(e["type"]=="reaction verification failed" for e in timeline())
+        done("animation after confirmation still invalidates the binding")
+
         # One unreadable sibling blocks all three identities on the last strip.
         # Animate from first paint, before the observer sees any complete reading.
         def animation(duration):
