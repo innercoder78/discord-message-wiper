@@ -406,8 +406,30 @@
     animation:'Reaction artwork is temporarily animating.',
     duplicate:'A reaction has duplicate emoji and variant evidence.'
   });
-  const animationSelector = ['shakeReaction','effectsWrapper','effect','hideEmoji'].map(stem =>
+  const animationStems = ['shakeReaction','effectsWrapper','effect','hideEmoji'];
+  const animationSelector = animationStems.map(stem =>
     '[class^="' + stem + '_"],[class*=" ' + stem + '_"]').join(',');
+  const animationClass = name => animationStems.some(stem => name.startsWith(stem + '_'));
+  function animationObserved(group,records) {
+    return group.matches(animationSelector) || group.querySelector(animationSelector) || records.some(r => group.contains(r.target) &&
+      ((r.attributeName === 'class' && r.oldValue?.split(/\s+/).some(animationClass)) ||
+       [...r.removedNodes].some(node => node instanceof Element && node.matches(animationSelector))));
+  }
+  // Only decorative layers and animation class tokens may come and go.
+  // Reject even reverted evidence writes hidden by the artwork parser.
+  function artworkChange(r) {
+    if (r.attributeName === 'style') return true;
+    if (r.attributeName === 'class') {
+      const before = (r.oldValue || '').split(/\s+/).filter(Boolean);
+      const after = [...r.target.classList];
+      const fixed = names => names.filter(name => !animationClass(name)).sort().join(' ');
+      return fixed(before) === fixed(after);
+    }
+    return r.type === 'childList' && [...r.addedNodes,...r.removedNodes].every(node =>
+      node instanceof Element && node.matches(animationSelector) &&
+      [node,...all(node,'*')].every(el => el.matches('div,span,svg,g,path,canvas') &&
+        !el.matches('[role],[tabindex],[aria-pressed],[aria-label],[id],' + reactionSelector + ',' + innerSelector)));
+  }
   const unicodeEmoji = /^\p{RGI_Emoji}$/v;
   const customAsset = /^\/emojis\/([1-9]\d{14,19})\.(?:webp|png|gif|jpe?g)$/;
   function artworkKey(source, glyph, counted) {
@@ -440,7 +462,7 @@
       (!unicodeEmoji.test(description) || description === name);
   }
   function reactionIdentity(control, group, pressed) {
-    if (group.matches(animationSelector) || group.querySelector(animationSelector)) {
+    if (animationObserved(group,[])) {
       return {reason:reactionReason.animation, animating:true};
     }
     const label = control.getAttribute('aria-label') || '';
@@ -910,5 +932,5 @@
     accountSources, rowSelectors,
     headerSelector, toolbarSelector, headerRegions, dmHeaderEvidence, channelIconNames, reactionPlacement, controls,
     rowId, nested, historySelector, panelSelector, stripSelector, profileSelector, settingsSelector, wrapperSelector,
-    composerSelector, reactionSelector, messageWrapper, addReaction});
+    composerSelector, reactionSelector, messageWrapper, addReaction, animationObserved, artworkChange});
 })();

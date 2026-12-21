@@ -16,6 +16,7 @@ from live import live_checks
 from panel import panel_checks
 from diagnostics import diagnostic_checks
 from first_scan import first_scan_checks
+from review_animation import review_animation_checks
 
 ORIGIN = "https://dm-fixture.invalid"
 FILES = {
@@ -731,6 +732,7 @@ def run():
         ctx.close()
         preview_count = preview_checks(browser, ORIGIN, page_host, ROOT)
         live_count = live_checks(browser) + panel_checks(browser) + first_scan_checks(browser)
+        live_count += review_animation_checks(browser)
         diagnostic_count = diagnostic_checks(browser)
         browser.close()
     for error in errors:

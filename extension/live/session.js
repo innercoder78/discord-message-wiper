@@ -22,6 +22,8 @@
     let bound, filter, plan = [], queue = [], index = 0, revision = 0;
     let state = 'settings', phase, timer, deadline, remaining, opener, menu, dialog, outstanding;
     let observation, reviewSummary;
+    const reviewStrips = new Map();
+    let suspension, animationBudget;
     const bindings = new Map();
     const held = t => t.kind === 'reaction' && heldIdentities.has(t.scopedKey);
 
@@ -105,6 +107,7 @@
       observation = null;
     }
     function end(note) {
+      releaseReview();
       finishObservation();
       reactionAttempt?.close();
       reactionAttempt = null;
@@ -144,6 +147,7 @@
     }
     function close() {
       if (signal.signal.aborted) return;
+      releaseReview();
       clearTimeout(timer);
       const previousState = state;
       if (observation) log('scan cancelled', () => ({stage:observation.stage,waitingForFocus:!!observation.focusDeadline,
@@ -403,6 +407,7 @@
       try {
         checkScope();
         if (reviewing) {
+          if (state === 'review' && checkAnimation(records)) return;
           let changed = false;
           for (const t of watchedTargets()) {
             if (t.kind !== 'reaction') continue;
@@ -791,7 +796,152 @@
       return false;
     }
 
+    function matchesChip(c,next,allowAnimation = false) {
+      return next && next.control === c.control && next.group === c.group && next.strip === c.strip &&
+        next.accessories === c.accessories && next.enabled === c.enabled && next.pressed === c.pressed &&
+        next.mine === c.mine && ((allowAnimation && next.animating) ||
+          (next.emoji === c.emoji && next.variant === c.variant && next.countedLabel === c.countedLabel));
+    }
+    function releaseReview() {
+      for (const row of reviewStrips.keys()) forgetStrip(row);
+      suspension = null;
+    }
+    function forgetStrip(row) {
+      observer.observe(reviewStrips.get(row).strip,{attributes:true,attributeFilter:[]});
+      reviewStrips.delete(row);
+    }
+    function rememberStrips() {
+      animationBudget = 1000;
+      for (const t of plan) {
+        if (!t.messageStrip || reviewStrips.has(t.row)) continue;
+        const {boundStrip:strip,verified:chips,reasons} = d.reactions(hostFor(t));
+        if (!strip || reasons.size || !chips.every(c => c.enabled && c.countedLabel)) continue;
+        // Baseline for comparisons only. Include unselected siblings, since
+        // any one unreadable identity obscures uniqueness on the entire row.
+        reviewStrips.set(t.row,{strip,chips,parents:chips.map(c => c.group.parentElement)});
+        // Detect animation starting and ending in one mutation delivery.
+        observer.observe(strip,{subtree:true,attributes:true,attributeFilter:['class'],attributeOldValue:true});
+      }
+    }
+    function verifyReviewEvidence(records,activeRows,sample) {
+      const {affected,until} = suspension;
+      if (outstanding || observation || d.visible(document,d.surfaces).length) {
+        d.reject('Review context changed during reaction verification. Scan again.');
+      }
+      const readings = new Map();
+      for (const t of plan) {
+        if (records.some(r => t.header.contains(r.target) || t.stamp.contains(r.target) ||
+            ([t.wrapper,t.authorWrapper,t.row,t.authorRow].includes(r.target) &&
+              ['aria-labelledby','aria-describedby','data-author-id'].includes(r.attributeName)))) {
+          d.reject('Author or date evidence changed during reaction verification. Scan again.');
+        }
+        const host = hostFor(t);
+        if (t.kind !== 'reaction') continue;
+        const prior = reviewStrips.get(t.row);
+        const binding = bindings.get(t);
+        if (!readings.has(t.row)) {
+          const reading = d.reactions(host);
+          const chips = [...reading.readings.values()];
+          readings.set(t.row,reading);
+          const animated = activeRows.has(t.row);
+          const changed = prior && records.filter(r => prior.strip.contains(r.target));
+          if (!prior || reading.boundStrip !== prior.strip ||
+              [...reading.reasons].some(reason => !animated || reason !== d.reactionReason.animation) ||
+              changed.some(r => !d.artworkChange(r)) ||
+              records.some(r => [...r.removedNodes].some(node => node.contains(prior.strip))) ||
+              chips.length !== prior.chips.length || !prior.chips.every((c,i) =>
+                c.group.parentElement === prior.parents[i] && matchesChip(c,chips[i],animated))) {
+            d.reject('Reaction evidence changed during artwork verification. Scan again.','reaction strip conflict',t.row);
+          }
+          if (animated) {
+            if (!affected.has(t.row)) log('reaction verification suspended', () => ({
+              row:trace.ref(t.row),reason:d.reactionReason.animation,selection:'unavailable'}));
+            affected.set(t.row,{});
+          } else if (affected.has(t.row)) {
+            if (changed.length) affected.set(t.row,{});
+            const status = affected.get(t.row);
+            const now = performance.now();
+            if (sample && now < until && !status.verified) {
+              status.since ??= now;
+              if (now-status.since >= 50) {
+                status.verified = true;
+                log('review strip verified', () => ({revision,row:trace.ref(t.row),selection:'unchanged'}));
+              }
+            }
+          }
+        }
+        const reading = readings.get(t.row);
+        const fresh = binding && d.exactChip({...t,...binding},reading);
+        if (!binding || !prior.chips.some(c => c.control === binding.control && c.emoji === t.emoji &&
+            c.variant === t.variant && c.pressed === 'true') ||
+            (!activeRows.has(t.row) && fresh?.pressed !== 'true')) {
+          d.reject('Reviewed reaction binding changed. Scan again.','reaction identity or ownership mismatch',t.row);
+        }
+        if (sample && !activeRows.has(t.row)) bindings.set(t,fresh);
+      }
+    }
+    function excludeUnstableRows(pending) {
+      const reason = 'Reaction artwork did not stabilize during review.';
+      for (const row of pending) {
+        forgetStrip(row);
+        log('reaction excluded', () => ({row:trace.ref(row),reason}));
+      }
+      plan = Object.freeze(plan.filter(t => {
+        if (!pending.has(t.row)) return true;
+        bindings.delete(t);
+        return false;
+      }));
+      reviewSummary.incompleteReactionRows += pending.size;
+      const exclusions = reviewSummary.reactionExclusions;
+      reviewSummary.reactionExclusions = {...exclusions,[reason]:(exclusions[reason] || 0)+pending.size};
+    }
+    function checkAnimation(records, sample = false) {
+      const activeRows = new Set();
+      for (const [row,{strip,chips}] of reviewStrips) {
+        if ((suspension || records.some(r => strip.contains(r.target))) &&
+            chips.some(c => d.animationObserved(c.group,records))) activeRows.add(row);
+      }
+      if (!suspension && !activeRows.size) return false;
+      const onset = !suspension;
+      if (onset) {
+        suspension = {until:performance.now() + animationBudget,affected:new Map()};
+        log('review animation detected', () => ({revision,rows:activeRows.size,selection:'unavailable'}));
+      }
+      const {affected,until} = suspension;
+      verifyReviewEvidence(records,activeRows,sample);
+      if (onset) publishReview();
+      if (!sample && !onset) return true;
+      const pending = new Set([...affected].filter(([,status]) => !status.verified).map(([row]) => row));
+      const remaining = until-performance.now();
+      if (remaining <= 0) {
+        animationBudget = 0;
+        // Never let a slow final pass grant a late recovery.
+        if (!pending.size) d.reject('Reaction verification exceeded its deadline. Scan again.');
+        log('review animation timeout', () => ({revision,rows:pending.size}));
+        excludeUnstableRows(pending);
+      } else if (pending.size) {
+        timer = setTimeout(verifyAnimation,Math.min(50,remaining));
+        return true;
+      } else {
+        animationBudget = remaining;
+      }
+      suspension = null;
+      publishReview();
+      if (remaining > 0) log('review recovered', () => ({revision,rows:affected.size}));
+      return true;
+    }
+    function verifyAnimation() {
+      if (!suspension || state !== 'review') return;
+      try {
+        const records = observer.takeRecords();
+        if (records.length) mutations(records);
+        if (!suspension) return;
+        checkScope();
+        checkAnimation([],true);
+      } catch (error) { expireError(error); }
+    }
     function publishReview(initial = false) {
+      if (initial) rememberStrips();
       revision++;
       const targets = plan.map(t => {
         const {key,kind,capability,id,emoji,variant} = t;
@@ -808,13 +958,13 @@
       const reactions = targets.length - messages;
       const heldCount = targets.filter(t => t.held).length;
       const {loaded,excluded,incompleteReactionRows,dynamic,reactionExclusions,recognized} = reviewSummary;
-      const counts = Object.freeze({documentScan,revision,loaded,excluded,incompleteReactionRows,dynamic,
+      const counts = Object.freeze({documentScan,revision,suspended:!!suspension,loaded,excluded,incompleteReactionRows,dynamic,
         reactionExclusions,recognized,excludedReactions:recognized-reactions,
         eligible:targets.length,messages,reactions,held:heldCount,admitted:targets.length-heldCount,
         admittedReactions:reactions-heldCount,hitTestable:targets.filter(t => t.controlState === 'available').length});
       if (trace) trace.report.review = counts;
       log(initial ? 'scan complete' : 'review updated', () => counts);
-      post({...reviewSummary, state, revision, counts, proven:[...proven], targets});
+      post({...reviewSummary, state, revision, counts, suspended:counts.suspended, proven:[...proven], targets});
     }
     function refreshBinding(t,reading,detached = false) {
       if (outstanding || unresolved.has(t.rowId)) d.reject('An unsettled action prevents reaction binding.');
@@ -839,7 +989,8 @@
         if (!strip || reading.reasons.size || !current?.enabled || current.pressed !== 'true' ||
             current.strip !== strip || current.countedLabel !== t.countedLabel) {
           log('reaction verification failed', () => ({row:trace.ref(t.row),variant:t.variant,
-            reasons:[...reading.reasons],stripVerified:!!strip,uniqueMatch:!!current,selected:current?.pressed === 'true'}));
+            reasons:[...reading.reasons],stripVerified:!!strip,uniqueMatch:!!current,
+            selection:!current ? 'unavailable' : current.pressed === 'true' ? 'selected' : 'deselected'}));
           d.reject('Reviewed reaction identity, ownership or message strip changed. Scan again.','reaction identity or ownership mismatch',t.row);
         }
       }
@@ -857,6 +1008,7 @@
       const records = observer.takeRecords();
       if (records.length) mutations(records);
       if (state === 'review') log('review superseded', () => ({state}));
+      releaseReview();
       state = 'settings';
       queue = [];
       results = [];
@@ -1010,12 +1162,6 @@
       // Only this initial host list may contribute targets and only until the
       // recognition finishes. Preparation cannot expand the reviewed set.
       const samples = new Map(), remainingHosts = new Set(recognitionHosts);
-      function matchesChip(c,next,allowAnimation = false) {
-        return next && next.control === c.control && next.group === c.group && next.strip === c.strip &&
-          next.accessories === c.accessories && next.enabled === c.enabled && next.pressed === c.pressed &&
-          next.mine === c.mine && ((allowAnimation && next.animating) ||
-            (next.emoji === c.emoji && next.variant === c.variant && next.countedLabel === c.countedLabel));
-      }
       // Animation obscures uniqueness for the whole strip. Keep the last
       // complete controls for conflict checks only, never as a timed reading.
       function onlyAnimation(row,reading,records) {
@@ -1455,10 +1601,10 @@
       try {
         if (msg.cmd === 'scan' && !isBusy()) return scan(msg.filter);
         if (msg.cmd === 'reconcile' && !isBusy()) return reconcile(msg);
-        if (msg.cmd === 'start' && state === 'review' && msg.revision === revision) {
+        if (msg.cmd === 'start' && state === 'review' && !suspension && msg.revision === revision) {
           const pending = observer.takeRecords();
           if (pending.length) mutations(pending);
-          if (state !== 'review' || msg.revision !== revision) return;
+          if (state !== 'review' || suspension || msg.revision !== revision) return;
           checkScope();
           if (msg.typed !== 'DELETE' || msg.ack !== true || !Array.isArray(msg.keys)) d.reject('Confirmation is incomplete.');
           const admitted = plan.filter(t => !held(t));
@@ -1474,6 +1620,7 @@
             const host = hostFor(t);
             if (t.kind === 'reaction' && chipFor(t,host).pressed !== 'true') d.reject('Reaction selection changed.');
           }
+          releaseReview();
           state = 'running';
           ready();
           update('Waiting for the first target.');
