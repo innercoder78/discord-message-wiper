@@ -23,11 +23,12 @@
     return {status:'complete', report:recorded};
   }
   globalThis.discordWiperDiagnostics = Object.freeze({snapshot:collect, latest,
-    begin(trace,previous) {
+    begin(trace) {
       const passive = snapshot();
-      // Only Scan again within the same panel can extend this history. Keep
-      // the first attempt, first failure and newest attempts in time order.
-      const retry = previous && previous === latest();
+      // Include panel reopens on this route. A passive snapshot on its own
+      // has no attempts to retain.
+      const previous = latest();
+      const retry = !!previous?.executionDiagnostics;
       const prior = retry ? [...previous.previousAttempts,previous.executionDiagnostics] : [];
       const historyLimit = 3;
       const omitted = retry ? {...previous.historyOmitted} : {attempts:0,events:0,surfaceChanges:0};

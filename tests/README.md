@@ -65,6 +65,31 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 
 ## Recorded validation
 
+### Test 28 first launch observation and review counts
+
+The intercepted DM cases in `first_scan.py` use virtual time. One animating sibling makes three reactions unreadable together. The table shows the original 10-row scope with six independently eligible messages. Each retained reaction stayed held.
+
+| Synthetic change | Selected normal reactions observed | Standalone reactions retained | Incomplete rows |
+| --- | ---: | ---: | ---: |
+| Artwork settles after 300 or 825 ms | 6 | 6 | 0 |
+| Animation persists through timeout | 3 | 3 | 1 |
+| Same timeout plus loss of a separate nested heading | 3 | 1 | 2 |
+
+The two settling cases compare recording on and off, including scroll requests. Other cases cover a late single reading, delayed promotion, initial animation without a scrollport, an eight-host limit with a slow focus return, interruption, identity changes and same-document review history. The closed panel fixture compares the initial and rebound revisions. The popup fixture downloads the JSON after closure and checks the displayed counts and reference against that attempt. The browser transport and focus in these checks are simulated. See [Test 28 interpretation and limits](../docs/live-compatibility.md#test-28-first-launch-observation-and-review-counts).
+
+#### Animation between clean readings
+
+On `94aeb11`, an originally simplified two-reaction strip became interactive at 30 ms. A separate mutation at 40 ms marked one image as animating. The scan stopped at 40 ms in all eight runs below, with recording on and off. The recorded failures listed animation as the only reason. After the fix the same ten-row fixture retains six independently eligible messages in every run.
+
+| Animation after the first reading | Stable selections | Held reactions in review | Recognized then excluded |
+| --- | ---: | ---: | ---: |
+| Clears at 90 ms | 6 | 6 | 0 |
+| Clears at 90 ms, returns at 110 ms, clears at 190 ms | 6 | 6 | 0 |
+| Persists through the 1,000 ms visit | 4 | 4 | 2 |
+| Clears at 980 ms, too late for a second timed reading | 4 | 4 | 2 |
+
+The virtual clock checks the gap after the final clear. The paired runs compare targets, counts and scroll requests. A separate focus handoff preserves three initially admitted reactions while two provisional selections time out. Cancellation and reopening retain the scoped holds. Conflicting evidence and animation on a confirmed binding still stop the scan. These checks require zero action dispatches.
+
 ### Test 27 peer heading loss
 
 On base `68933af1279c0a96f17952b023d4cb8e0e927f78`, the intercepted SPAN fixture reproduced a first-scan stop with `removed monitored ancestor`. The simulated history moved from 2304 to 1295 and then 603. At 258 ms after positioning, two hosts had been visited and all six selected reactions had been recognized and held. Removing the first H3 disconnected the username and time while leaving the row connected. No successor was present.
