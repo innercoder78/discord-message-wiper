@@ -314,11 +314,30 @@ def first_scan_checks(browser):
 
         ctx.route("**/*", local)
 
-        def start(record=True, focused=False, second_host=False, moving=False, presentation=None, span=None):
+        def start(record=True, focused=False, second_host=False, moving=False, presentation=None, span=None,
+                  stationary=False):
             page.goto("https://discord.com" + path)
             simplified_dm(page)
             if span is not None:
                 span_history(page, **span)
+            if stationary:
+                # Put the pointer over empty space before scanning. Chromium
+                # retargets it as the first strip reaches the nearest edge.
+                x, y = page.evaluate("""()=>{
+                    window.entries=0;
+                    row.addEventListener('pointerover', e=>{
+                        const chip=e.target.closest('[aria-pressed]');
+                        if (!chip) return;
+                        entries++;
+                        const img=chip.querySelector('img');
+                        img.classList.add('hideEmoji_fixture');
+                        setTimeout(()=>img.classList.remove('hideEmoji_fixture'),180);
+                    });
+                    const r=port.getBoundingClientRect();
+                    return [r.left+6,r.top+7];
+                }""")
+                page.mouse.move(x, y)
+                assert page.evaluate("!entries && !requests.length")
             if moving:
                 moving_history(page)
                 if presentation:
@@ -563,13 +582,45 @@ def first_scan_checks(browser):
             assert any(e["type"]=="review invalidated" for e in timeline())
             done("provisional animation cannot hide " + label)
 
+        for offset in (None,1970):
+            start(focused=True,span=dict(change="",offset=offset),stationary=True)
+            page.clock.run_for(40)
+            page.wait_for_function("entries>0",timeout=2500)
+            assert page.evaluate("requests[0]===1295 && !!row.querySelector('.hideEmoji_fixture')")
+            page.clock.run_for(4000)
+            span_review(6)
+            assert any("Reaction artwork is temporarily animating." in e.get("reasons",[]) for e in timeline())
+            done(f"stationary pointer during nearest-edge positioning · {offset}")
+            page.mouse.move(1,1)
+
         start(focused=True,span=dict(change=""))
         page.clock.run_for(115)
+        assert page.evaluate("sent.at(-1).state==='scanning'")
         assert sum(e["type"]=="interactive reactions observed" for e in timeline())==1
         page.evaluate("row.querySelector('.reaction_fixture img').classList.add('hideEmoji_fixture')")
         assert page.evaluate("sent.at(-1).state==='ended'")
         assert any(e["type"]=="reaction verification failed" for e in timeline())
         done("animation after confirmation still invalidates the binding")
+
+        moving_start()
+        page.clock.run_for(800)
+        assert any(e["type"]=="revisit verified" for e in timeline())
+        page.evaluate("row.querySelector('.reaction_fixture img').classList.add('hideEmoji_fixture')")
+        assert page.evaluate("sent.at(-1).state==='ended'")
+        assert any(e["type"]=="review invalidated" and e["stage"]=="rebinding" for e in timeline())
+        done("artwork animation during held preparation stays terminal")
+
+        moving_start()
+        page.clock.run_for(2200)
+        before = check_holds()
+        page.evaluate("window.art=row.querySelector('.reaction_fixture img');art.classList.add('hideEmoji_fixture')")
+        assert check_holds()["suspended"]
+        page.evaluate("art.classList.remove('hideEmoji_fixture')")
+        page.clock.run_for(150)
+        after = check_holds()
+        assert not after["suspended"] and after["revision"] == before["revision"]+2
+        assert before["targets"] == after["targets"]
+        done("artwork recovery preserves all held and admitted targets")
 
         # One unreadable sibling blocks all three identities on the last strip.
         # Animate from first paint, before the observer sees any complete reading.

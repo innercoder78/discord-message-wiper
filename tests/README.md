@@ -65,6 +65,14 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 
 ## Recorded validation
 
+### Test 29 reaction animation during review
+
+`review_animation.py` uses Chromium pointer input, the closed panel and a controlled clock. It covers unselected and selected chips, both variants, repeated and overlapping animations, stale commands, completed consent, recording, scope conflicts, cancellation and row isolation. It checks the reviewed subset and action ledger before and after recovery. A separate test verifies a real deselection produces a different diagnostic from an unavailable reading.
+
+The replacement regressions repeat the panel’s accepted control clone, then animate that control, an unselected sibling or a different row. They compare panel consent, revisions, diagnostic totals and scoped holds across repeated strip changes, a simplified interval, rescanning and reopening. A same-turn animation on the outgoing strip fails closed. Changing the detached strip after an accepted replacement has no effect. A class pulse on the new strip still suspends review.
+
+`first_scan.py` places a stationary pointer before positioning and waits for Chromium to deliver pointer entry. The fixture responds by animating the artwork. The existing “after confirmation” case is still scanning when the marker appears. Separate cases check strict held preparation and preservation of holds during an established review. See [Test 29 limits and interpretation](../docs/live-compatibility.md#test-29-reaction-animation-during-review).
+
 ### Test 28 first launch observation and review counts
 
 The intercepted DM cases in `first_scan.py` use virtual time. One animating sibling makes three reactions unreadable together. The table shows the original 10-row scope with six independently eligible messages. Each retained reaction stayed held.

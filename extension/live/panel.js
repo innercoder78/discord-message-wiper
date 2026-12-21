@@ -142,22 +142,24 @@
             quantity(rows,'row') + ', ' + quantity(selectedNormal,'selected normal reaction') + ' and ' +
             quantity(selectedSuper,'selected Super Reaction') + '.';
         }
-        if (excludedReactions) counts.textContent += ' Excluded before review: ' + quantity(excludedReactions,'previously recognized reaction') + '.';
+        if (excludedReactions) counts.textContent += ' Excluded from review: ' + quantity(excludedReactions,'previously recognized reaction') + '.';
         const admitted = msg.targets.filter(t => !t.held);
         if (reactions) counts.textContent += ' At last check, ' + quantity(hitTestable,'reaction control') + ' passed hit testing. ' +
-          quantity(held,'reaction') + ' held for recognition only. Start includes ' + quantity(messages,'message') + ' and ' +
-          quantity(admittedReactions,'reaction') + '.';
+          quantity(held,'reaction') + ' held for recognition only.' + (msg.suspended ? '' :
+            ' Start includes ' + quantity(messages,'message') + ' and ' + quantity(admittedReactions,'reaction') + '.');
         keys = admitted.map(t => t.key);
         const needsTest = admitted.some(t => !msg.proven.includes(t.capability));
-        blocked = needsTest && keys.length !== 1;
+        ack.disabled = typed.disabled = msg.suspended;
+        blocked = msg.suspended || (needsTest && keys.length !== 1);
         ack.nextSibling.textContent = needsTest ? ' I confirm this is a controlled test conversation and understand these actions are irreversible.' :
           ' I confirm this conversation and understand these actions are irreversible.';
-        warning.textContent = blocked ? 'Start requires exactly one eligible target for an experimental operation. Use a disposable conversation or a narrower date range.' :
+        warning.textContent = msg.suspended ? '' : blocked ? 'Start requires exactly one eligible target for an experimental operation. Use a disposable conversation or a narrower date range.' :
           needsTest ? 'Experimental single-target test. Confirm only in a controlled conversation with a disposable target.' : '';
         if (keys.length) counts.textContent += ' Allow at least ' + keys.length +
           (keys.length === 1 ? ' second' : ' seconds') + ' for pacing, plus Discord response time.';
         resetConsent();
-        status.textContent = keys.length ? '' : held ? 'Reviewed reactions are held from execution.' :
+        status.textContent = msg.suspended ? 'Verifying reaction artwork. Start is unavailable. Confirm again after verification.' :
+          keys.length ? '' : held ? 'Reviewed reactions are held from execution.' :
           'No matching targets with sufficient evidence.';
       } else {
         meter.max = msg.total || 1;
