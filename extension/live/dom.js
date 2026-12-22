@@ -407,28 +407,49 @@
     duplicate:'A reaction has duplicate emoji and variant evidence.'
   });
   const animationStems = ['shakeReaction','effectsWrapper','effect','hideEmoji'];
-  const animationSelector = animationStems.map(stem =>
+  const markers = stems => stems.map(stem =>
     '[class^="' + stem + '_"],[class*=" ' + stem + '_"]').join(',');
+  const animationSelector = markers(animationStems);
+  const layerSelector = markers(['effectsWrapper','effect']);
   const animationClass = name => animationStems.some(stem => name.startsWith(stem + '_'));
   function animationObserved(group,records) {
     return group.matches(animationSelector) || group.querySelector(animationSelector) || records.some(r => group.contains(r.target) &&
       ((r.attributeName === 'class' && r.oldValue?.split(/\s+/).some(animationClass)) ||
        [...r.removedNodes].some(node => node instanceof Element && node.matches(animationSelector))));
   }
-  // Only decorative layers and animation class tokens may come and go.
-  // Reject even reverted evidence writes hidden by the artwork parser.
+  // A later paint may populate or empty an existing effect. Only accept
+  // inert graphics under a marked layer. Never treat the emoji wrapper,
+  // count, another control or a text node as a decorative subtree.
+  const paintAttributes = new Set(['class','style','width','height','viewBox','d','fill','stroke',
+    'transform','opacity','stroke-width','xmlns']);
+  function decorative(node) {
+    return node instanceof Element && [node,...all(node,'*')].every(el =>
+      el.matches('div,span,svg,g,path,canvas') &&
+      !el.matches(nestedReactionEvidence + ',' + innerSelector + ',' + markers(['reactionCount','reactionMe'])) &&
+      el.getAttributeNames().every(name => paintAttributes.has(name) ||
+        (name === 'aria-hidden' && el.getAttribute(name) === 'true')) &&
+      [...el.childNodes].every(child => child instanceof Element));
+  }
+  // Return fixed presentation categories only. A write and reversal to
+  // identity, count or state still fails even with an animation marker.
   function artworkChange(r) {
-    if (r.attributeName === 'style') return true;
+    if (r.attributeNamespace) return null;
+    if (r.attributeName === 'style') return 'presentation style';
+    const layer = r.target.closest?.(layerSelector);
     if (r.attributeName === 'class') {
       const before = (r.oldValue || '').split(/\s+/).filter(Boolean);
       const after = [...r.target.classList];
-      const fixed = names => names.filter(name => !animationClass(name)).sort().join(' ');
-      return fixed(before) === fixed(after);
+      const transition = layer && decorative(layer);
+      const fixed = names => names.filter(name => !animationClass(name) &&
+        !(transition && /^(transition|enter|exit)_/.test(name))).sort().join(' ');
+      if (fixed(before) === fixed(after)) return transition ? 'decorative class' : 'animation class';
+      return null;
     }
-    return r.type === 'childList' && [...r.addedNodes,...r.removedNodes].every(node =>
-      node instanceof Element && node.matches(animationSelector) &&
-      [node,...all(node,'*')].every(el => el.matches('div,span,svg,g,path,canvas') &&
-        !el.matches('[role],[tabindex],[aria-pressed],[aria-label],[id],' + reactionSelector + ',' + innerSelector)));
+    if (r.type !== 'childList') return null;
+    const nested = layer && decorative(layer);
+    if (![...r.addedNodes,...r.removedNodes].every(node =>
+        decorative(node) && (nested || node.matches(layerSelector)))) return null;
+    return nested ? 'decorative layer contents' : 'decorative layer';
   }
   const unicodeEmoji = /^\p{RGI_Emoji}$/v;
   const customAsset = /^\/emojis\/([1-9]\d{14,19})\.(?:webp|png|gif|jpe?g)$/;
@@ -565,11 +586,12 @@
       control.matches('div[role="button"]:is([class^="reactionInner_"],[class*=" reactionInner_"])') &&
       single(all(group, ':scope > :is(button,[role="button"])')) === control && !control.querySelector('button,[role="button"]');
   }
+  const reactionOwner = group => group.matches('[class^="reactionMe_"],[class*=" reactionMe_"]');
   function readReaction(control) {
     const group = control.closest(reactionSelector);
     const pressed = control.getAttribute('aria-pressed');
     if (!['true','false'].includes(pressed)) return {reason:reactionReason.state};
-    const mine = group.matches('[class^="reactionMe_"],[class*=" reactionMe_"]');
+    const mine = reactionOwner(group);
     if ((mine && pressed !== 'true') || ['aria-pressed','aria-selected','aria-checked'].some(attr =>
       group.hasAttribute(attr) && group.getAttribute(attr) !== pressed) || ['aria-selected','aria-checked'].some(attr =>
       control.hasAttribute(attr) && control.getAttribute(attr) !== pressed)) return {reason:reactionReason.conflict};
@@ -932,5 +954,5 @@
     accountSources, rowSelectors,
     headerSelector, toolbarSelector, headerRegions, dmHeaderEvidence, channelIconNames, reactionPlacement, controls,
     rowId, nested, historySelector, panelSelector, stripSelector, profileSelector, settingsSelector, wrapperSelector,
-    composerSelector, reactionSelector, messageWrapper, addReaction, animationObserved, artworkChange});
+    composerSelector, reactionSelector, messageWrapper, addReaction, animationObserved, artworkChange, reactionOwner});
 })();

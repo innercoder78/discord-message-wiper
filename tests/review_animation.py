@@ -80,6 +80,77 @@ def review_animation_checks(browser):
             page.mouse.move(x, y)
             assert ev("art.classList.contains('hideEmoji_fixture')")
 
+        # A paint can also finish after the marker is removed. Keep the
+        # original image and controls throughout the visibility transition.
+        for record in (True, False):
+            start(record=record)
+            ev("controls[1].replaceWith(controls[1].cloneNode(true))")
+            hover()
+            advance(40)
+            ev("art.style.visibility='hidden'")
+            page.mouse.move(1, 1)
+            advance(120)
+            assert ev("sent.at(-1).suspended"), ev("sent.at(-1)")
+            ev("art.style.visibility=''")
+            advance(49)
+            assert ev("sent.at(-1).suspended")
+            advance(101)
+            assert ev("sent.at(-1).revision===4 && !sent.at(-1).suspended && sent.at(-1).counts.held===1")
+            done(f"trailing artwork visibility after a held rebind · recording {record}")
+
+        # Synthetic second paints, independent of the cause of any live mutation.
+        third = NORMAL_CHIP.replace("eyes", "laugh").replace("👀", "🤣")
+        selected = NORMAL_CHIP + normal + third
+        for focused, delay, markup in ((False, 41, unselected(SUPER_CHIP) + selected), (True, 40, selected)):
+            outcomes = []
+            for record in (True, False):
+                start(markup, record, multiple=True)
+                ev("focus=>document.hasFocus=()=>focus", focused)
+                hover()
+                ev("""()=>{
+                    window.layer=document.createElement('div');
+                    layer.className='effectsWrapper_fixture';
+                    controls[0].append(layer);
+                    window.queued=consent();
+                }""")
+                advance(delay)
+                ev("""()=>{
+                    layer.innerHTML='<span><svg><g><path d="M0 0"/></g></svg></span>';
+                    art.style.opacity='0';
+                    session.command(queued);
+                }""")
+                assert ev("sent.at(-1).suspended"), ev("sent.at(-1)")
+                advance(35)
+                ev("""()=>{
+                    layer.firstChild.className='transition_fixture';
+                    layer.firstChild.replaceChildren(document.createElement('canvas'));
+                    art.style.opacity='';
+                }""")
+                advance(70)
+                ev("layer.firstChild.remove();layer.remove()")
+                page.mouse.move(1, 1)
+                advance(150)
+                ev("session.command(original);session.command(queued)")
+                result = ev("sent.at(-1)")
+                assert result["state"] == "review" and result["revision"] == 3 and not result["suspended"]
+                assert result["counts"]["reactions"] == result["counts"]["messages"] == 6
+                assert result["loaded"] == 12 and not result["counts"]["held"]
+                if record:
+                    events = ev("discordWiperDiagnostics.latest().executionDiagnostics.events")
+                    comparisons = [e for e in events if e["type"] == "review strip comparison"]
+                    paint = next(e for e in comparisons if e["category"] == "decorative layer contents")
+                    assert paint["elapsedMs"] == delay and paint["phase"] == "mutation"
+                    assert paint["mutation"] == "insertion" and paint["documentFocus"] == focused
+                    assert paint["area"] == "control contents"
+                    assert paint["revision"] == 2 and paint["documentScan"] == 1
+                    assert paint["target"] and paint["chip"] and paint["strip"] and paint["row"]
+                    assert comparisons[-1]["disposition"] == "verified"
+                    assert all(e["row"] == paint["row"] and 0 <= e["elapsedMs"] <= 1000 for e in comparisons)
+                    assert "transition_fixture" not in str(events) and "M0 0" not in str(events)
+                outcomes.append(result["counts"])
+                done(f"nested artwork at {delay} ms · focus {focused}, recording {record}")
+            assert outcomes[0] == outcomes[1]
+
         start(mixed + NORMAL_CHIP.replace("eyes", "laugh").replace("👀", "🤣"), multiple=True)
         assert ev("sent.at(-1).counts.reactions===5 && !requests.length")
         hover()
@@ -276,6 +347,8 @@ def review_animation_checks(browser):
                 assert ev("sent.at(-1).state==='ended'")
                 assert ev("""discordWiperDiagnostics.latest().executionDiagnostics.events.some(
                     e=>e.type==='review invalidated' && e.comparison==='reaction strip conflict')""")
+                assert ev("""discordWiperDiagnostics.latest().executionDiagnostics.events.some(
+                    e=>e.category==='missing comparison baseline' && e.evidence==='unavailable')""")
                 done("another row cannot recover while a reviewed strip lacks controls")
                 continue
             assert reviewed(2, 1, 1)[0]["controlState"] == "simplified"
@@ -399,6 +472,38 @@ def review_animation_checks(browser):
         assert ev("""discordWiperDiagnostics.latest().executionDiagnostics.events.some(
             e=>e.type==='reaction verification failed' && e.selection==='deselected')""")
         done("verified deselection is distinct from unavailable evidence")
+
+        for category, change in (
+            ("rejected attribute", "art.setAttribute('data-private-fixture','sensitive-fixture')"),
+            ("rejected attribute", "controls[0].classList.add('unknown_fixture')"),
+            ("rejected child insertion", "controls[0].append(document.createElement('div'))"),
+            ("rejected child insertion", "layer.innerHTML='<span tabindex=0></span>'"),
+            ("rejected child insertion", "layer.innerHTML='<span>private-fixture</span>'"),
+            ("rejected child removal", "controls[0].querySelector('.burstGlow_fixture').remove()"),
+            ("enabled state", "controls[0].ariaDisabled='true'"),
+            ("selection", "controls[1].ariaPressed='false'"),
+            ("ownership", "controls[1].parentElement.classList.remove('reactionMe_fixture')"),
+            ("emoji identity write", "art.alt='👍';art.alt='👀'"),
+            ("counted label write", "controls[0].ariaLabel=controls[0].ariaLabel.replaceAll('super ','')"),
+            ("original control replaced", "controls[1].replaceWith(controls[1].cloneNode(true))"),
+            ("control count", "controls[1].parentElement.parentElement.remove()"),
+            ("control order", "strips[2].prepend(controls[1].parentElement.parentElement)"),
+            ("control placement", "controls[1].parentElement.append(controls[1])"),
+            ("strip identity", "strips[2].id+='0'"),
+            ("removed monitored ancestor", "strips[2].parentElement.append(strips[2])"),
+        ):
+            start()
+            hover()
+            ev("""window.layer=document.createElement('div');layer.className='effectsWrapper_fixture';
+                controls[0].append(layer)""")
+            advance(40)
+            ev("()=>{" + change + "}")
+            assert ev("sent.at(-1).state==='ended'"), category
+            failure, = ev("""discordWiperDiagnostics.latest().executionDiagnostics.events.filter(
+                e=>e.type==='review strip comparison' && e.disposition==='invalidate')""")
+            assert failure["elapsedMs"] == 40 and failure["category"] == category, failure
+            assert "private-fixture" not in str(failure) and "sensitive-fixture" not in str(failure)
+            done("second paint rejection · " + category)
 
         for label, change in (
             ("ownership", "controls[1].parentElement.classList.remove('reactionMe_fixture')"),

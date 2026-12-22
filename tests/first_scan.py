@@ -473,6 +473,75 @@ def first_scan_checks(browser):
                 assert {k:complete[k] for k in counts} == counts
             return counts
 
+        # Start already animating, or scan again in the same loaded document.
+        for delay, retry in ((972, True), (900, False), (950, False), (970, False),
+                             (980, False), (995, False), (1000, False), (1005, False)):
+            start(focused=True, span=dict(preloaded=True, offset=1650, setup="""
+                window.art=peers[2].querySelector('.reaction_fixture img');
+            """ + ("" if retry else "art.classList.add('hideEmoji_fixture')")))
+            if retry:
+                assert check_totals()["reactions"] == 6
+                page.evaluate("art.classList.add('hideEmoji_fixture');scan()")
+            page.clock.run_for(delay)
+            page.evaluate("art.classList.remove('hideEmoji_fixture')")
+            page.clock.run_for(2000)
+            counts = check_totals()
+            stable = delay < 1000
+            assert counts["documentScan"] == 1 + retry and counts["loaded"] == 12
+            assert counts["admittedReactions"] == 3 and counts["held"] == (3 if stable else 0), counts
+            assert counts["reactions"] == (6 if stable else 3)
+            events = timeline()
+            if stable:
+                observed, = [e for e in events if e["type"] == "interactive reactions observed"]
+                first = next(e for e in events if e["type"] == "reaction eligible" and e["executionHeld"])
+                assert 50 <= observed["ms"] - first["ms"] <= 60
+            else:
+                assert not any(e["type"] == "interactive reactions observed" for e in events)
+            assert not any(e["type"] == "recognition positioning requested" for e in events)
+            done(f"clean at {delay} ms · rescan {retry}")
+
+        # Eight animated hosts. After one full timeout the second has
+        # only 20 ms of spare time left before the six later reservations.
+        start(focused=True, span=dict(preloaded=True, offset=1650, setup="""
+            for (let i=0;i<5;i++) {
+                const source=peers[1];
+                const id=source.id.split('-').at(-1);
+                list.insertAdjacentHTML('beforeend',source.outerHTML.replaceAll(id,String(BigInt(id)+20n+BigInt(i))));
+                peers.push(list.lastElementChild);
+            }
+            window.positioned=()=>requests.push(port.scrollTop);
+            window.arts=peers.map(p=>p.querySelector('.reaction_fixture img'));
+            arts.forEach(el=>el.classList.add('hideEmoji_fixture'));
+        """))
+        page.clock.run_for(1980)
+        page.evaluate("arts.slice(1).forEach(el=>el.classList.remove('hideEmoji_fixture'))")
+        page.clock.run_for(6500)
+        counts = check_totals()
+        assert counts["dynamic"]["visited"] == 8 and counts["dynamic"]["rows"] == 6
+        assert counts["held"] == 8 and counts["excludedReactions"] == 1, counts
+        timeouts = [e for e in timeline() if e["type"] == "viewport visit timed out"]
+        assert len(timeouts) == 2 and timeouts[1]["ms"] == 2000 and not timeouts[1]["reasons"]
+        done("no stabilization allowance at the next host's reservation")
+
+        for action in ("session.close()", "art.classList.add('hideEmoji_fixture')",
+                       "const group=art.closest('.reaction_fixture');group.parentElement.replaceWith(group.cloneNode(true))"):
+            start(focused=True, span=dict(preloaded=True, offset=1650, setup="""
+                window.art=peers[2].querySelector('.reaction_fixture img');
+                art.classList.add('hideEmoji_fixture')"""))
+            page.clock.run_for(995)
+            page.evaluate("art.classList.remove('hideEmoji_fixture')")
+            page.clock.run_for(20)
+            page.evaluate(action)
+            page.clock.run_for(10)
+            page.evaluate("art.classList.remove('hideEmoji_fixture')")
+            page.clock.run_for(1500)
+            if action == "session.close()":
+                assert page.evaluate("sent.every(m=>m.state==='scanning')")
+            else:
+                assert check_totals()["excludedReactions"] == 3
+            assert not any(e["type"] == "inspection pin created" for e in timeline())
+            done("interrupted late verification · " + action)
+
         # The first promotion arrives at 30 ms. Step past its observer
         # delivery, then animate before another reading could qualify.
         def provisional(record):
@@ -489,7 +558,8 @@ def first_scan_checks(browser):
                 assert not any(e["type"]=="interactive reactions observed" for e in events)
             page.evaluate("art.classList.add('hideEmoji_fixture')")
 
-        for transitions,recovered in (((90,),True), ((90,110,190),True), ((),False), ((980,),False)):
+        for transitions,recovered in (((90,),True), ((90,110,190),True), ((),False), ((980,),True),
+                                      ((980,990),False), ((980,990,995),True)):
             outcomes = []
             for record in (False,True):
                 provisional(record)
@@ -519,8 +589,7 @@ def first_scan_checks(browser):
                         assert timeout["row"]==first["row"] and timeout["budgetMs"]==1000
                         assert not observed and not any(e["type"]=="inspection pin created" and
                             e["row"]==first["row"] for e in events)
-                        reason = "stabilize" if transitions else "animating"
-                        assert any(reason in key for key in counts["reactionExclusions"])
+                        assert any("animating" in key for key in counts["reactionExclusions"])
                 else:
                     assert events is None
                 done(f"animation after one clean reading · transitions {transitions}, recording {record}")
@@ -663,10 +732,20 @@ def first_scan_checks(browser):
             assert check_totals()==counts
             done(f"persistent animation excludes the strip only · simultaneous heading loss {lost}")
 
-        # A late single clean reading cannot satisfy the stable evidence rule.
+        # The old 100 ms poll missed the second reading on this last host.
         launch_span(change="",setup=animation(1140))
+        assert check_totals()["held"] == 6
+        done("late clean pair on the last host stays held")
+
+        # Delay the next timer beyond the allowance. The same late first
+        # reading on its own must still never enter preparation.
+        start(focused=True, span=dict(change="",setup=animation(1140)))
+        page.clock.run_for(1180)
+        page.clock.fast_forward(140)
+        page.clock.run_for(2600)
         counts = check_totals()
         assert counts["recognized"]==6 and counts["held"]==3 and counts["excludedReactions"]==3
+        assert counts["reactions"] == 3 and not counts["admittedReactions"]
         assert any("stabilize" in reason for reason in counts["reactionExclusions"])
         done("one complete sample just before timeout stays outside review")
 

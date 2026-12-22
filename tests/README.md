@@ -65,6 +65,12 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 
 ## Recorded validation
 
+### Test 30 reaction animation and late discovery
+
+`review_animation.py` stages nested graphics at 40 and 41 ms in 12-row reviews with six messages and six reactions. It compares focused and unfocused sessions, selected normal and unselected Super Reaction hover, visibility after a held replacement, recording parity, local comparison references and stale commands. Rejection cases separate decorative graphics from text, interactive nodes, unrelated classes, ownership changes and moved or replaced controls.
+
+`first_scan.py` clears the marker at 900, 950, 970, 980 and 995 ms and repeats a same-document scan at 972 ms. It checks the real gap between readings on the controlled clock. Readings at 1,000 and 1,005 ms, an overdue timer, cancellation, renewed animation and an eight-host visit with only 20 ms left test the boundaries. Observation and recovery require zero dispatches. See [Test 30 interpretation](../docs/live-compatibility.md#test-30-reaction-animation-and-late-discovery).
+
 ### Test 29 reaction animation during review
 
 `review_animation.py` uses Chromium pointer input, the closed panel and a controlled clock. It covers unselected and selected chips, both variants, repeated and overlapping animations, stale commands, completed consent, recording, scope conflicts, cancellation and row isolation. It checks the reviewed subset and action ledger before and after recovery. A separate test verifies a real deselection produces a different diagnostic from an unavailable reading.
@@ -94,7 +100,9 @@ On `94aeb11`, an originally simplified two-reaction strip became interactive at 
 | Clears at 90 ms | 6 | 6 | 0 |
 | Clears at 90 ms, returns at 110 ms, clears at 190 ms | 6 | 6 | 0 |
 | Persists through the 1,000 ms visit | 4 | 4 | 2 |
-| Clears at 980 ms, too late for a second timed reading | 4 | 4 | 2 |
+| Clears at 980 ms with Test 30 stabilization time | 6 | 6 | 0 |
+| Clears at 980 ms and returns at 990 ms | 4 | 4 | 2 |
+| Clears at 980 ms, returns at 990 ms and clears at 995 ms | 6 | 6 | 0 |
 
 The virtual clock checks the gap after the final clear. The paired runs compare targets, counts and scroll requests. A separate focus handoff preserves three initially admitted reactions while two provisional selections time out. Cancellation and reopening retain the scoped holds. Conflicting evidence and animation on a confirmed binding still stop the scan. These checks require zero action dispatches.
 
