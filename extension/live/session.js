@@ -665,15 +665,23 @@
               // visit for later rows where the remaining pass allows it.
               const spareUntil = visitUntil - (hosts.length-index-1)*500;
               pass.visit = {host,start:now,deadline:Math.max(rowDeadline,Math.min(spareUntil,now + 700)),
-                limit:Math.min(spareUntil,now + 1000)};
+                limit:Math.min(spareUntil,now + 1000),spareUntil,
+                observe(reading) {
+                  if (reading.reasons.has(d.reactionReason.animation) && performance.now() < this.deadline) {
+                    this.animated = true;
+                    this.deadline = Math.max(this.deadline,this.limit);
+                  }
+                },
+                schedule(at) {
+                  clearTimeout(timer);
+                  timer = setTimeout(() => inspect(false),Math.max(0,Math.ceil(at-performance.now())));
+                }};
             }
           }
           const reading = d.reactions(hostFor(host));
           if (recognizing) {
-            if (reading.reasons.has(d.reactionReason.animation)) {
-              pass.visit.deadline = Math.max(pass.visit.deadline,pass.visit.limit);
-            }
-            rowDeadline = pass.visit.deadline;
+            pass.visit.observe(reading);
+            rowDeadline = pass.visit.finishBy ?? pass.visit.deadline;
           }
           const expired = !pass.focusDeadline && performance.now() >= rowDeadline;
           const done = visit(host,reading,first,expired,scroller,rowDeadline);
@@ -682,9 +690,11 @@
               reasons:[...reading.reasons],budgetMs:recognizing ? Math.round(rowDeadline-pass.visit.start) : 500}));
             index++;
             timer = setTimeout(() => inspect(true),0);
+          } else if (recognizing) {
+            const current = pass.visit;
+            current.schedule(Math.min(current.checkAt ?? performance.now()+100,current.finishBy ?? current.deadline));
           } else {
-            const cadence = pass.stage === 'recognition' ? 100 : 50;
-            timer = setTimeout(() => inspect(false),Math.min(cadence,Math.max(0,rowDeadline-performance.now())));
+            timer = setTimeout(() => inspect(false),Math.min(50,Math.max(0,rowDeadline-performance.now())));
           }
         } catch (error) { expireError(error); }
       }
@@ -799,12 +809,20 @@
       return false;
     }
 
-    function matchesChip(c,next,allowAnimation = false) {
-      return next && next.control === c.control && next.group === c.group && next.strip === c.strip &&
-        next.accessories === c.accessories && next.enabled === c.enabled && next.pressed === c.pressed &&
-        next.mine === c.mine && ((allowAnimation && next.animating) ||
-          (next.emoji === c.emoji && next.variant === c.variant && next.countedLabel === c.countedLabel));
+    function chipDifference(c,next,allowAnimation = false) {
+      if (!next) return 'control unavailable';
+      if (next.control !== c.control) return 'original control replaced';
+      if (next.group !== c.group || next.strip !== c.strip || next.accessories !== c.accessories) return 'control placement';
+      if (next.enabled !== c.enabled) return 'enabled state';
+      if (next.pressed !== c.pressed) return 'selection';
+      if (next.mine !== c.mine) return 'ownership';
+      if (allowAnimation && next.animating) return null;
+      if (next.emoji !== c.emoji) return 'emoji identity';
+      if (next.variant !== c.variant) return 'variant';
+      if (next.countedLabel !== c.countedLabel) return 'counted label';
+      return null;
     }
+    const matchesChip = (...args) => !chipDifference(...args);
     function releaseReview() {
       for (const row of reviewStrips.keys()) forgetStrip(row);
       suspension = null;
@@ -816,16 +834,24 @@
       if (strip) observer.observe(strip,{attributes:true,attributeFilter:[]});
       reviewStrips.delete(row);
     }
-    function sameStripReactions(prior,chips) {
-      return prior.chips.length === chips.length && prior.chips.every((old,i) => {
+    function replacementDifference(prior,chips) {
+      if (prior.chips.length !== chips.length) return 'control count';
+      for (const [i,old] of prior.chips.entries()) {
         const next = chips[i];
         if (old.control === next.control) {
-          return matchesChip(old,next) && next.group.parentElement === prior.parents[i];
+          if (next.group.parentElement !== prior.parents[i]) return 'control placement';
+          const change = chipDifference(old,next);
+          if (change) return change;
+          continue;
         }
         // Even an unselected sibling must retain its identity and state.
-        return old.emoji === next.emoji && old.variant === next.variant &&
-          old.countedLabel === next.countedLabel && old.pressed === next.pressed && old.mine === next.mine;
-      });
+        if (old.emoji !== next.emoji) return 'emoji identity';
+        if (old.variant !== next.variant) return 'variant';
+        if (old.countedLabel !== next.countedLabel) return 'counted label';
+        if (old.pressed !== next.pressed) return 'selection';
+        if (old.mine !== next.mine) return 'ownership';
+      }
+      return null;
     }
     function rememberStrips(rebound) {
       // Finish all binding decisions in this delivery before replacing any
@@ -852,7 +878,9 @@
           chips.every(c => c.enabled && c.countedLabel && c.strip === strip) &&
           group.every(t => bindings.get(t) && d.exactChip({...t,...bindings.get(t)},reading)?.pressed === 'true');
         if (!complete && !rebound) continue;
-        if (!complete || (prior && !sameStripReactions(prior,chips))) {
+        const difference = complete && prior && replacementDifference(prior,chips);
+        if (!complete || difference) {
+          stripEvent(row,difference || 'incomplete replacement','invalidate',difference ? 'conflict' : 'unavailable');
           d.reject('Reaction evidence changed during presentation replacement. Scan again.','reaction strip conflict',row);
         }
         if (prior?.strip !== strip) {
@@ -862,8 +890,108 @@
         }
         // Baseline for comparisons only. Include unselected siblings, since
         // any one unreadable identity obscures uniqueness on the entire row.
-        reviewStrips.set(row,{strip,chips,parents:chips.map(c => c.group.parentElement)});
+        reviewStrips.set(row,{strip,chips,parents:chips.map(c => c.group.parentElement),
+          images:chips.map(c => c.control.querySelector('img'))});
       }
+    }
+    function mutationArea(record,prior,control) {
+      if (!record) return;
+      const node = record.target;
+      if (node === prior?.strip) return 'strip';
+      if (node === control) return 'control';
+      if (node === control?.parentElement) return 'control group';
+      if (prior?.images?.includes(node)) return 'original artwork';
+      if (control?.contains(node)) return 'control contents';
+      return prior?.strip?.contains(node) ? 'strip contents' : 'ancestor';
+    }
+    function stripEvent(row,category,disposition,evidence,record,chip) {
+      log('review strip comparison', () => ({
+        documentScan,revision,row:trace.ref(row),strip:trace.ref(reviewStrips.get(row)?.strip),
+        chip:trace.ref(chip),target:trace.ref(record?.target),category,disposition,evidence,
+        phase:suspension?.phase || 'replacement',
+        elapsedMs:suspension && Math.min(1000,Math.max(0,Math.round(performance.now()-suspension.start))),
+        documentFocus:document.hasFocus(),area:mutationArea(record,reviewStrips.get(row),chip),
+        mutation:!record ? undefined : record.type === 'attributes' ? 'attribute' :
+          record.type === 'characterData' ? 'text' : !record.removedNodes.length ? 'insertion' :
+          record.addedNodes.length ? 'replacement' : 'removal'
+      }));
+    }
+    function compareStrip(row,prior,reading,records,activeRows) {
+      const {reasons,readings,boundStrip} = reading;
+      const reason = d.reactionReason;
+      const changed = prior?.strip ? records.filter(r => prior.strip.contains(r.target)) : [];
+      function reject(category,evidence = 'conflict',record,chip) {
+        stripEvent(row,category,'invalidate',evidence,record,chip);
+        d.reject('Reaction evidence changed during artwork verification. Scan again.','reaction strip conflict',row);
+      }
+      if (!prior?.strip) reject('missing comparison baseline','unavailable');
+      const removed = records.find(r => [...r.removedNodes].some(n => n.contains(prior.strip)));
+      if (removed) reject('removed monitored ancestor','conflict',removed);
+      const identityWrite = changed.find(r => r.target === prior.strip && r.attributeName === 'id');
+      if (identityWrite || (boundStrip && boundStrip !== prior.strip)) reject('strip identity','conflict',identityWrite);
+      const controls = [...readings.keys()];
+      const fading = new Set();
+      if (reasons.has(reason.duplicate)) reject('duplicate reaction');
+      if (reasons.has(reason.ownership)) reject('ownership');
+      if (controls.length !== prior.chips.length) reject('control count','conflict',
+        changed.find(r => r.type === 'childList'));
+      for (const [i,c] of prior.chips.entries()) {
+        const {control,group} = c;
+        const next = readings.get(control);
+        const movement = changed.find(r => [...r.removedNodes].some(n => n.contains(control)));
+        if (controls[i] !== control) reject(next ? 'control order' : 'original control replaced','conflict',movement,control);
+        if (movement || group.parentElement !== prior.parents[i] || control.parentElement !== group) {
+          reject('control placement','conflict',movement,control);
+        }
+        const write = changed.find(r => r.target === group || r.target === control);
+        if (d.enabled(control) !== c.enabled) reject('enabled state','conflict',write,control);
+        if (d.reactionOwner(group) !== c.mine) reject('ownership','conflict',write,control);
+        if (next.reason === reason.conflict) reject('selection','conflict',write,control);
+        if (next.reason === reason.state) reject('state unavailable','unavailable',write,control);
+        // Only a previously marked control can still be finishing its
+        // original image's visibility transition. Never derive an identity
+        // from it. All mutation guards below still apply during the wait.
+        if (next.animating) suspension.marked.add(control);
+        const img = prior.images[i];
+        if (next.reason === reason.identity && suspension.marked.has(control) &&
+            img === d.single(d.all(control,'img')) && !d.shown(img) &&
+            (img.style.visibility === 'hidden' || img.style.opacity === '0')) {
+          if (next.pressed !== c.pressed) reject('selection','conflict',write,control);
+          fading.add(control);
+          activeRows.add(row);
+          if (changed.length) stripEvent(row,'artwork visibility','continue checking','unavailable',undefined,control);
+        }
+        if (!next.reason || next.animating) {
+          const difference = chipDifference(c,next,activeRows.has(row));
+          if (difference) reject(difference,'conflict',changed.find(r => group.contains(r.target)),control);
+        }
+      }
+      if (!boundStrip) reject('strip placement','unavailable',changed[0]);
+      for (const r of changed) {
+        const category = d.artworkChange(r);
+        const chip = prior.chips.find(c => c.group.contains(r.target))?.control;
+        if (!category) {
+          const name = r.attributeName;
+          const failure = !name ? r.type === 'characterData' ? 'text change' :
+            r.removedNodes.length ? 'rejected child removal' : 'rejected child insertion' :
+            ['aria-disabled','disabled','inert'].includes(name) ? 'enabled state' :
+            ['aria-pressed','aria-checked','aria-selected'].includes(name) ? 'selection' :
+            ['alt','src','srcset','data-id','data-name','data-emoji-id'].includes(name) ? 'emoji identity write' :
+            name === 'aria-label' ? 'counted label write' : 'rejected attribute';
+          reject(failure,'rejected mutation',r,chip);
+        }
+        stripEvent(row,category,'continue checking','presentation',r,chip);
+      }
+      for (const issue of reasons) {
+        if (activeRows.has(row) && issue === reason.animation) continue;
+        if (issue === reason.identity && fading.size &&
+            controls.every(c => readings.get(c).reason !== issue || fading.has(c))) continue;
+        const category = issue === reason.identity ? 'emoji identity unavailable' :
+          issue === reason.variant ? 'variant unavailable' : issue === reason.count ? 'counted label unavailable' :
+          'unexpected reading reason';
+        reject(category,'unavailable',undefined,controls.find(control => readings.get(control).reason === issue));
+      }
+      return changed.length > 0;
     }
     function verifyReviewEvidence(records,activeRows,sample) {
       const {affected,until} = suspension;
@@ -883,30 +1011,21 @@
         const binding = bindings.get(t);
         if (!readings.has(t.row)) {
           const reading = d.reactions(host);
-          const chips = [...reading.readings.values()];
           readings.set(t.row,reading);
-          const animated = activeRows.has(t.row);
-          const changed = prior?.strip && records.filter(r => prior.strip.contains(r.target));
-          if (!prior?.strip || reading.boundStrip !== prior.strip ||
-              [...reading.reasons].some(reason => !animated || reason !== d.reactionReason.animation) ||
-              changed.some(r => !d.artworkChange(r)) ||
-              records.some(r => [...r.removedNodes].some(node => node.contains(prior.strip))) ||
-              chips.length !== prior.chips.length || !prior.chips.every((c,i) =>
-                c.group.parentElement === prior.parents[i] && matchesChip(c,chips[i],animated))) {
-            d.reject('Reaction evidence changed during artwork verification. Scan again.','reaction strip conflict',t.row);
-          }
-          if (animated) {
+          const changed = compareStrip(t.row,prior,reading,records,activeRows);
+          if (activeRows.has(t.row)) {
             if (!affected.has(t.row)) log('reaction verification suspended', () => ({
               row:trace.ref(t.row),reason:d.reactionReason.animation,selection:'unavailable'}));
             affected.set(t.row,{});
           } else if (affected.has(t.row)) {
-            if (changed.length) affected.set(t.row,{});
+            if (changed) affected.set(t.row,{});
             const status = affected.get(t.row);
             const now = performance.now();
             if (sample && now < until && !status.verified) {
               status.since ??= now;
               if (now-status.since >= 50) {
                 status.verified = true;
+                stripEvent(t.row,'complete pair','verified','unchanged');
                 log('review strip verified', () => ({revision,row:trace.ref(t.row),selection:'unchanged'}));
               }
             }
@@ -946,10 +1065,12 @@
       if (!suspension && !activeRows.size) return false;
       const onset = !suspension;
       if (onset) {
-        suspension = {until:performance.now() + animationBudget,affected:new Map()};
+        const start = performance.now();
+        suspension = {start,until:start + animationBudget,affected:new Map(),marked:new Set()};
         log('review animation detected', () => ({revision,rows:activeRows.size,selection:'unavailable'}));
       }
       const {affected,until} = suspension;
+      suspension.phase = onset ? 'onset' : sample ? 'sample' : 'mutation';
       verifyReviewEvidence(records,activeRows,sample);
       if (onset) publishReview();
       if (!sample && !onset) return true;
@@ -960,6 +1081,7 @@
         // Never let a slow final pass grant a late recovery.
         if (!pending.size) d.reject('Reaction verification exceeded its deadline. Scan again.');
         log('review animation timeout', () => ({revision,rows:pending.size}));
+        for (const row of pending) stripEvent(row,'deadline','exclude strip','unavailable');
         excludeUnstableRows(pending);
       } else if (pending.size) {
         timer = setTimeout(verifyAnimation,Math.min(50,remaining));
@@ -1223,19 +1345,41 @@
         }
         return prior.chips.every(c => matchesChip(c,reading.readings.get(c.control),true));
       }
+      function sameSample(prior,reading) {
+        return prior && prior.since !== null && !reading.reasons.size && reading.boundStrip &&
+          prior.chips.length === reading.verified.length &&
+          prior.chips.every((c,i) => c.group.parentElement === prior.parents[i] && matchesChip(c,reading.verified[i]));
+      }
       function sample(host,reading,source) {
         const prior = samples.get(host.row);
+        const visit = observation.visit?.host === host ? observation.visit : null;
+        const now = performance.now();
+        const matching = sameSample(prior,reading);
+        // After the observation cutoff only the outstanding second reading
+        // may qualify. A recurrence, replacement or late first sample cannot
+        // open another window or add a target.
+        if (visit && now >= visit.deadline) {
+          if (!matching) visit.finishBy = visit.checkAt = null;
+          return !!(matching && now < visit.finishBy && now-prior.since >= 50);
+        }
         if (reading.reasons.size || !reading.verified.length || !reading.boundStrip) {
           if (prior) prior.since = null;
+          if (visit) visit.checkAt = visit.finishBy = null;
           return false;
         }
         // Track holds immediately, even on cancellation. Only two complete
         // readings on the same controls can survive into preparation.
         recognize(host,reading,source);
-        const now = performance.now();
-        if (prior && prior.since !== null && prior.chips.length === reading.verified.length &&
-            prior.chips.every((c,i) => matchesChip(c,reading.verified[i]))) return now-prior.since >= 50;
-        samples.set(host.row,{since:now,chips:reading.verified});
+        if (matching) return now-prior.since >= 50;
+        samples.set(host.row,{since:now,chips:reading.verified,parents:reading.verified.map(c => c.group.parentElement)});
+        if (visit?.animated) {
+          visit.checkAt = now + 50;
+          // Allow timer jitter only for a clean pair. Never borrow the
+          // reserve for subsequent hosts, focus settling or preparation.
+          visit.finishBy = Math.max(visit.deadline,Math.min(visit.spareUntil,now + 100));
+          log('reaction stability check scheduled', () => ({row:trace.ref(host.row),
+            firstMs:Math.round(now-visit.start),budgetMs:Math.round(visit.finishBy-visit.start)}));
+        }
         return false;
       }
       function discover(records) {
@@ -1248,10 +1392,13 @@
             // for focus and stable geometry, even for a fully verified chip.
             const reading = d.reactions(hostFor(host));
             const source = handoff ? 'handoff' : 'viewport';
-            if (remainingHosts.has(host) &&
-                (observation.visit?.host !== host || performance.now() < observation.visit.deadline)) {
+            const visit = observation.visit?.host === host ? observation.visit : null;
+            if (remainingHosts.has(host) && (!visit || performance.now() < visit.deadline)) {
+              visit?.observe(reading);
               sample(host,reading,source);
+              if (visit?.checkAt && visit.checkAt > performance.now()) visit.schedule(Math.min(visit.checkAt,visit.finishBy));
             } else {
+              if (visit && !sameSample(samples.get(host.row),reading)) visit.finishBy = visit.checkAt = null;
               // A new selection outside its visit cannot enter the plan,
               // or lose its dynamic provenance on a later scan.
               recognize(host,reading,source,true);

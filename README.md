@@ -6,7 +6,9 @@ Open review immediately or after scrolling to load older messages. You can leave
 
 Review can wait briefly for simplified controls or animating artwork on already-loaded rows. The observation counts describe what appeared during those checks. **Standalone reactions** are the ones retained for review. A peer’s username and timestamp disappearing together can exclude that row’s reactions even after observation. A shared heading or a change during final verification can still stop review. Newly recognized reactions stay held across **Scan again** and reopening the panel in the same document. [Test 28 changes and limits](docs/live-compatibility.md#test-28-first-launch-observation-and-review-counts)
 
-**If a reaction animates during review**, the panel can keep your results visible while it checks the original controls again. Start is disabled and both confirmation fields clear. After verification, check the new review number, counts and exclusions before confirming again. A strip that stays unreadable can lose all its reactions from the review. Conflicting evidence stops the review. [Test 29 release notes](docs/live-compatibility.md#test-29-reaction-animation-during-review)
+**If a reaction animates during review**, the panel can keep your results visible through several stages of the animation while it checks the original controls again. Start is disabled and both confirmation fields clear. After verification, check the new review number, counts and exclusions before confirming again. A strip that stays unreadable can lose all its reactions from the review. Conflicting evidence stops the review.
+
+On the first scan or **Scan again**, artwork that clears near the end of a visit can get a second check 50 ms later if time remains. This adds no scrolling. Reactions found this way stay held. [Test 30 release notes and diagnostic guide](docs/live-compatibility.md#test-30-reaction-animation-and-late-discovery)
 
 ## Install for a controlled test
 
