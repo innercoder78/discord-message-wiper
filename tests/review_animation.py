@@ -80,6 +80,187 @@ def review_animation_checks(browser):
             page.mouse.move(x, y)
             assert ev("art.classList.contains('hideEmoji_fixture')")
 
+        def effect(parent="art.parentElement", hidden=True):
+            ev("""hidden=>{
+                window.layer=document.createElement('div');
+                layer.className='effectsWrapper_SecretSelector';
+                if (hidden) layer.ariaHidden='true';
+                """ + parent + """.append(layer);
+            }""", hidden)
+            assert ev("sent.at(-1).suspended")
+            advance(42)
+
+        attempt = "discordWiperDiagnostics.latest().executionDiagnostics"
+        for markup in (SUPER_CHIP, unselected(NORMAL_CHIP) + normal):
+            for record in (True, False):
+                start(markup, record)
+                ev("document.hasFocus=()=>false")
+                effect()
+                ev("""()=>{window.queued=consent();session.command(queued);
+                    layer.innerHTML='<span> <svg><g><path/></g></svg> </span>'}""")
+                assert ev("sent.at(-1).suspended")
+                advance(12)
+                ev("layer.firstChild.append(' ',document.createComment('SecretAttribute'))")
+                advance(20)
+                ev("layer.firstChild.className='transition_fixture'")
+                ev("layer.firstChild.replaceChildren(document.createElement('canvas'))")
+                ev("layer.append(' ')")
+                ev("window.next=layer.cloneNode(false);layer.replaceWith(next)")
+                ev("next.append(document.createComment('PrivateMessageBody'))")
+                ev("next.remove()")
+                advance(55)
+                assert ev("sent.at(-1).suspended")
+                advance(100)
+                ev("session.command(original);session.command(queued)")
+                assert ev("""sent.at(-1).state==='review' && !sent.at(-1).suspended &&
+                    sent.at(-1).revision===3 && consent().keys[0]===original.keys[0]""")
+                if record:
+                    events = ev(attempt + ".events.filter(e=>e.type==='review strip comparison')")
+                    onset, paint, nested = events[:3]
+                    assert onset["structure"]["wrapper"] == "self"
+                    detail = paint["structure"]
+                    assert paint["elapsedMs"] == 42 and not paint["documentFocus"]
+                    assert detail["previous"] and detail["formatting"] and detail["layerRelation"] == "self"
+                    assert detail["layer"] == paint["target"] == onset["structure"]["added"][0]["ref"]
+                    assert detail["artwork"] == "sibling"
+                    assert all(detail[k] == "descendant" for k in ("control", "wrapper", "group", "strip"))
+                    assert nested["target"] == detail["added"][0]["ref"] != paint["target"]
+                    assert nested["structure"]["layerRelation"] == "descendant"
+                    assert [n["kind"] for n in nested["structure"]["added"]] == ["whitespace", "comment"]
+                    replacement = next(e["structure"] for e in events if e.get("mutation") == "replacement"
+                                       and e["structure"]["wrapper"] == "self")
+                    assert replacement["removedCount"] == replacement["addedCount"] == 1
+                    assert replacement["removed"][0]["ref"] == paint["target"] != replacement["added"][0]["ref"]
+                else:
+                    assert not ev("discordWiperDiagnostics.latest()")
+                done(f"hidden effect formatting, replacement and cleanup · recording {record}")
+
+        # The first failing node is not necessarily a direct child or even an element.
+        for markup, rule, kind, attribute in (
+            ("PrivateMessageBody", "non-element", "text", None),
+            (" " * 129, "non-element", "long text", None),
+            ("<svg><circle/></svg>", "unsupported element", "vector shape", None),
+            ("<svg><use/></svg>", "unsupported element", "vector reference", None),
+            ("<svg><defs/></svg>", "unsupported element", "other vector", None),
+            ("<sensitive-fixture/>", "unsupported element", "other", None),
+            ("<span role=button></span>", "interactive element", "wrapper", None),
+            ("<div class=reactionMe_fixture></div>", "ownership marker", "wrapper", None),
+            ("<div class=reactionCount_fixture></div>", "count marker", "wrapper", None),
+            ("<div class=reactionInner_fixture></div>", "reaction structure", "wrapper", None),
+            ("<span tabindex=0></span>", "unsupported attribute", "wrapper", "interaction"),
+            ("<span data-owner-id=SecretAttribute></span>", "unsupported attribute", "wrapper", "ownership"),
+            ("<span data-count=1></span>", "unsupported attribute", "wrapper", "count"),
+            ("<span aria-pressed=true></span>", "unsupported attribute", "wrapper", "selection"),
+            ("<span id=SecretSelector></span>", "unsupported attribute", "wrapper", "identity"),
+            ("<span aria-labelledby=SecretSelector></span>", "unsupported attribute", "wrapper", "accessibility"),
+            ("<span href='https://SecretUrl.invalid'></span>", "unsupported attribute", "wrapper", "navigation"),
+            ("<svg><path fill-rule='SecretAttribute'/></svg>", "unsupported attribute", "path", "graphics"),
+            ("<canvas private-fixture=SecretAttribute></canvas>", "unsupported attribute", "canvas", "other"),
+        ):
+            start()
+            effect()
+            ev("""markup=>layer.innerHTML='<span><canvas></canvas><!--SecretSelector-->'+markup+'</span>'""", markup)
+            assert ev("sent.at(-1).state==='ended'"), rule
+            ev("session.close()")
+            failure = ev(attempt + ".stripFailure")
+            # Earlier material checks take precedence over the mutation loop.
+            expected = ("control count" if rule == "interactive element" else
+                        "strip placement" if attribute == "selection" else "rejected child insertion")
+            assert failure["elapsedMs"] == 42 and failure["category"] == expected, failure
+            detail = failure["structure"]
+            assert detail["rule"] == detail["layerRule"] == rule and detail.get("attribute") == attribute, detail
+            assert detail["previous"] and detail["layerFailureInAddition"] and detail["source"] == "added"
+            assert detail["location"] == "descendant" and detail["failed"]["ref"] == detail["layerFailed"]
+            assert detail["root"] == detail["added"][0]["ref"]
+            assert len({failure["target"], detail["root"], detail["failed"]["ref"]}) == 3
+            assert detail["failed"].get("element", detail["failed"]["kind"]) == kind
+            assert all(key not in str(failure) for key in ("private-fixture", "sensitive-fixture", "fixture", "https://"))
+            done(f"nested failure · {rule}, {attribute or kind}")
+
+        for change, rule, location in (
+            ("layer.append(' ')", "non-element", "root"),
+            ("layer.append(document.createComment('SecretAttribute'))", "non-element", "root"),
+            ("art.parentElement.append(document.createElement('span'))", "missing layer", "root"),
+            ("art.append(document.createElement('div'))", "missing layer", "root"),
+            ("layer.append(document.createElement('span')); layer.append('PrivateMessageBody')",
+             "non-element", "enclosing layer"),
+            ("layer.setAttributeNS('urn:SecretAttribute','private-fixture','0')", "namespaced write", "target"),
+            ("layer.classList.add('SecretSelector')", "class change", "target"),
+            ("art.alt='PrivateMessageBody';art.alt='👀'", "attribute write", "target"),
+            ("controls[1].parentElement.classList.remove('reactionMe_fixture');"
+             "controls[1].parentElement.classList.add('reactionMe_fixture')", "class change", "target"),
+            ("controls[0].lastElementChild.firstChild.data='2'", "text write", "target"),
+        ):
+            start()
+            effect(hidden=False)
+            ev("()=>{" + change + "}")
+            assert ev("sent.at(-1).state==='ended'"), change
+            detail = ev(attempt + ".stripFailure.structure")
+            assert detail["rule"] == rule and detail["location"] == location, detail
+            if rule == "missing layer":
+                assert not detail["previous"] and detail["layerRelation"] == "absent"
+            done(f"no formatting exception · {rule}, {location}")
+
+        for record in (False, True):
+            start(record=record)
+            effect()
+            ev("""()=>{const deep=document.createElement('div');
+                deep.innerHTML='<span>'.repeat(60)+'<canvas tabindex=0></canvas>'+'</span>'.repeat(60);
+                layer.append(deep,...Array.from({length:300},()=>document.createElement('div')))}""")
+            assert ev("sent.at(-1).state==='ended'")
+            if record:
+                detail = ev(attempt + ".stripFailure.structure")
+                assert detail["addedCount"] == 255 and len(detail["added"]) == 3
+                sample = detail["added"][0]
+                assert sample["visited"] == sample["elements"] == 32 and sample["depth"] == 31 and sample["truncated"]
+                assert detail["failed"]["element"] == "canvas" and detail["attribute"] == "interaction"
+                assert ev("""()=>{
+                    const t=createDiscordWiperTrace();
+                    const failure=discordWiperDiagnostics.latest().executionDiagnostics.stripFailure;
+                    for(let i=0;i<40;i++) t.event('sample');
+                    t.event(failure.type,()=>failure);
+                    for(let i=0;i<500;i++) t.event('sample');
+                    return t.report.events.length===384 && !t.report.events.some(e=>e.structure) &&
+                        t.report.stripFailure.structure.attribute==='interaction';
+                }""")
+            done(f"bounded samples, full rejection and retained failure · recording {record}")
+
+        for parent in ("art", "controls[0].lastElementChild"):
+            start()
+            effect(parent)
+            ev("layer.append(' ')")
+            assert ev("sent.at(-1).state==='ended'")
+            detail = ev(attempt + ".stripFailure.structure")
+            assert detail["previous"] and not detail["formatting"] and detail["failed"]["kind"] == "whitespace"
+            done("no formatting inside original image or count")
+
+        start()
+        effect("controls[0]")
+        ev("layer.append(' ')")
+        assert ev("sent.at(-1).suspended")
+        ev("layer.className=''")
+        assert ev("sent.at(-1).state==='ended'")
+        detail = ev(attempt + ".stripFailure.structure")
+        assert detail["layerRelation"] == "absent" and detail["acceptedRelation"] == "self"
+        assert detail["location"] == "enclosing layer" and detail["failed"]["kind"] == "whitespace"
+        done("marker loss cannot leave formatted contents behind")
+
+        start()
+        ev("""()=>{const layer=document.createElement('div');layer.className='effect_fixture';
+            layer.ariaHidden='true';controls[0].append(layer);layer.append(' ')}""")
+        assert ev("sent.at(-1).state==='ended'")
+        assert ev(attempt + ".stripFailure.structure.previous===false")
+        done("one delivery cannot authorize its own formatting")
+
+        start()
+        effect()
+        ev("""()=>{const deep=document.createElement('div');
+            deep.innerHTML='<span>'.repeat(80)+'<span aria-pressed=true></span>'+'</span>'.repeat(80);
+            layer.append(deep)}""")
+        assert ev("sent.at(-1).state==='ended'")
+        assert ev(attempt + ".stripFailure.structure.comparisonLimited")
+        done("early placement rejection bounds optional follow-up")
+
         # A paint can also finish after the marker is removed. Keep the
         # original image and controls throughout the visibility transition.
         for record in (True, False):

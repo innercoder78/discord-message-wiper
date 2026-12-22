@@ -51,6 +51,76 @@
         role:roles.has(el.getAttribute('role')) ? el.getAttribute('role') : null,
         classes:stems.filter(stem => [...el.classList].some(name => name.startsWith(stem + '_'))), panel:el === panel};
     }
+    function paintNode(node) {
+      if (!node) return;
+      const kind = node.nodeType === Node.TEXT_NODE ? (node.length > 128 ? 'long text' :
+        /[^\t\n\f\r ]/.test(node.data) ? 'text' : 'whitespace') :
+        node.nodeType === Node.COMMENT_NODE ? 'comment' : node instanceof Element ? 'element' : 'other';
+      const result = {ref:ref(node),kind};
+      if (kind === 'element') {
+        result.element = node.matches('div,span') ? 'wrapper' : node.matches('svg') ? 'vector' :
+          node.matches('g') ? 'group' : node.matches('path') ? 'path' : node.matches('canvas') ? 'canvas' :
+          node.matches('circle,ellipse,line,polygon,polyline,rect') ? 'vector shape' :
+          node.matches('use,image') ? 'vector reference' : node instanceof SVGElement ? 'other vector' :
+          node.matches('img,video,picture') ? 'media' : node.matches('a') ? 'link' :
+          node.matches('button,input,select,textarea,summary') ? 'control' : 'other';
+      }
+      return result;
+    }
+    function paintSample(nodes) {
+      const sample = [];
+      for (let i = 0; i < Math.min(3,nodes.length); i++) {
+        const root = nodes[i];
+        const summary = {...paintNode(root),visited:0,elements:0,depth:0};
+        const walker = document.createTreeWalker(root);
+        let node = root;
+        while (node && summary.visited < 32) {
+          summary.visited++;
+          if (node instanceof Element) summary.elements++;
+          let depth = 0;
+          for (let p = node; p !== root; p = p.parentNode) depth++;
+          summary.depth = Math.max(summary.depth,depth);
+          node = walker.nextNode();
+        }
+        summary.truncated = !!node;
+        sample.push(summary);
+      }
+      return sample;
+    }
+    function artwork(record,prior,control,change) {
+      const {target,addedNodes,removedNodes} = record;
+      const index = prior.chips.findIndex(c => c.control === control);
+      const relation = node => !node ? 'absent' : node === target ? 'self' :
+        node.contains(target) ? 'descendant' : target.contains(node) ? 'ancestor' :
+        node.parentElement && node.parentElement === target.parentElement ? 'sibling' : 'outside';
+      // A control or placement conflict can preempt the paint comparison.
+      // Bound that optional second look independently of the real decision.
+      const budget = {left:64};
+      change ??= d.artworkChange(record,prior,budget);
+      const {layer,previous,formatting,source,root,node,rule,attribute,layerFailure} = change;
+      let accepted = previous ? layer : target;
+      let steps = 0;
+      while (accepted && !prior.layers.has(accepted) && steps < 32) {
+        accepted = accepted.parentElement;
+        steps++;
+      }
+      const limited = !!accepted && !prior.layers.has(accepted);
+      if (limited) accepted = null;
+      return {
+        targetNode:paintNode(target),control:relation(control),group:relation(prior.chips[index]?.group),
+        artwork:relation(prior.images[index]),wrapper:relation(prior.wrappers[index]),strip:relation(prior.strip),
+        layer:ref(layer),layerRelation:relation(layer),previous,formatting,
+        acceptedLayer:ref(accepted),acceptedRelation:relation(accepted),ancestryLimited:limited,
+        comparisonLimited:budget.left < 0,
+        addedCount:Math.min(255,addedNodes.length),removedCount:Math.min(255,removedNodes.length),
+        added:paintSample(addedNodes),removed:paintSample(removedNodes),
+        rule,attribute,source,root:ref(root),failed:paintNode(node),
+        location:!rule ? undefined : source === 'enclosing layer' ? source : !root ? 'target' :
+          node === root ? 'root' : 'descendant',
+        layerRule:layerFailure?.rule,layerFailed:ref(layerFailure?.node),
+        layerFailureInAddition:!!layerFailure?.node && source === 'added' && root.contains(layerFailure.node)
+      };
+    }
     function inspectionMutation(record,bound,peerImage) {
       const concerns = el => el.contains(record.target) || [...record.removedNodes].some(n => n.contains(el));
       const area = concerns(bound.self) ? 'account identity' : concerns(bound.nav) ? 'selected navigation' :
@@ -122,6 +192,7 @@
           report.events.splice(32,1);
           report.omitted++;
         }
+        if (type === 'review strip comparison' && entry.disposition === 'invalidate') report.stripFailure = entry;
         if (type === 'review invalidated') report.failed = true;
         report.events.push(entry);
       } catch { report.omitted++; }
@@ -249,6 +320,6 @@
       try { surfaceSnapshot(watch,'after dispatch',watch.observer.takeRecords()); }
       catch { report.omitted++; }
     }
-    return {event, ref, position, scrollport, inspectionMutation, removal, report, watchAction, afterDispatch, finishAction};
+    return {event, ref, position, scrollport, inspectionMutation, removal, artwork, report, watchAction, afterDispatch, finishAction};
   };
 })();

@@ -10,6 +10,8 @@ Review can wait briefly for simplified controls or animating artwork on already-
 
 On the first scan or **Scan again**, artwork that clears near the end of a visit can get a second check 50 ms later if time remains. This adds no scrolling. Reactions found this way stay held. [Test 30 release notes and diagnostic guide](docs/live-compatibility.md#test-30-reaction-animation-and-late-discovery)
 
+**If an animation stops review**, the optional local report now keeps the last failed strip comparison. It distinguishes the changed parent from the inserted or removed nodes and identifies the rule that failed. Close without starting and check the [Test 31 release notes and diagnostic guide](docs/live-compatibility.md#test-31-reaction-mutation-evidence).
+
 ## Install for a controlled test
 
 1. Open **Extensions → Manage extensions** in desktop Chrome. Turn on **Developer mode** and choose **Load unpacked**. Select the `extension` directory in this checkout, which contains the manifest. To build an identical install directory from the package allowlist, run `python tools/package.py dist/unpacked` from the repository root and load that new directory.
