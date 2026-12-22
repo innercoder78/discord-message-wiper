@@ -511,6 +511,32 @@ If closure precedes observer delivery or conflicting evidence prevents identific
 
 **Next inspection.** In a refreshed controlled DM, leave the profile sidebar visible. Enable recording, both operations and Everything, supply the exact Display Name and open review once. Let the scan settle without interacting. Compare loaded, eligible and held counts. If it stops, use **Scan again** in that same panel once. Close and export in the same conversation. Check attempt numbers, focus, offsets, comparison category and holds. Separately open, cancel, select and clear both date fields. Never confirm or start an action. Share only sanitized counts and categories. Live compatibility and release remain unverified.
 
+## Test 31 reaction mutation evidence
+
+**Release notes.** A recorded review now keeps its invalidating strip comparison separately from the rolling timeline. Review can wait through comments and short runs of formatting whitespace inside a previously verified, accessibility-hidden effect. No new element or attribute is accepted. Discovery, positioning, peer heading and timestamp requirements, preparation and action checks are unchanged.
+
+**What stopped review.** In Brave an insertion in the same control was rejected 42 ms after animation detection, before the first scheduled stability sample. The new target reference identifies the parent receiving children. It cannot identify which child was inserted or prove the parent was the earlier effect. Focus differed across reports. Hover, focus changes and screenshot activity remain unconfirmed as triggers.
+
+**Offline finding.** A mutation observer reads the updated tree. Test 30 tested the entire enclosing effect before deciding whether an unmarked child qualified as nested graphics. A single non-element made that test fail and also failed the child check. In intercepted Chromium fixtures an empty effect followed by a compact SVG passed. Adding spaces around that SVG, a comment, meaningful text, a vector shape outside the supported set or a focusable canvas all produced the same rejection. These cases explain the ambiguity of the old report. They cannot identify the live child.
+
+**Recovery limits.** A previous observer delivery must have admitted the same marked layer directly under the original control or its image wrapper, already hidden from the accessibility tree. Only comments and up to 128 ASCII formatting characters per whitespace node qualify there. The whole layer and each changed subtree still face the element, attribute and reaction evidence checks. Cleanup checks the removed subtree too. Removing the marker cannot leave formatted contents on the control. New layers cannot grant themselves this exception in the same delivery.
+
+Animation still blocks Start immediately, clears consent and requires a new review revision. No animated or hidden image supplies identity. Recovery requires two complete readings at least 50 ms apart within the shared one-second budget. If otherwise intact evidence stays unreadable, the whole affected strip can time out independently. An unreadable sibling might duplicate any selection. Unknown contents or material conflicts can change binding, ownership or interaction, so the review still ends in those cases. Held targets stay held.
+
+**Reading a recorded failure.** Open `executionDiagnostics.stripFailure` in the optional local report, or the corresponding retained attempt after reopening. Match the scan, revision, elapsed time, category and phase to the timeline. Closing the panel preserves the report on the same route. The normal attempt history limits still apply.
+
+| Field in `structure` | Interpretation |
+| --- | --- |
+| `targetNode`, `control`, `artwork`, `wrapper`, `group`, `strip` | The mutation target and its position relative to each original anchor for this binding. |
+| `layer`, `layerRelation`, `previous`, `acceptedLayer`, `acceptedRelation` | Nearest current marker, whether that marker was admitted earlier, and nearest tracked insertion at or above the target. A target can be the layer itself or a descendant. |
+| `added`, `removed`, `root`, `failed` | Compare document-local references with the target. The failing root or descendant can fall outside the samples. |
+| `source`, `location`, `rule`, `attribute` | Which side of the edit failed, where, and the fixed rule and attribute category. Control count or placement can reject before the paint check. |
+| `layerRule`, `layerFailed`, `layerFailureInAddition` | Whether the enclosing check also failed and whether its first failure lies in the offending added subtree. This does not exclude simultaneous edits. |
+
+Counts saturate at 255. Each side samples three roots and visits at most 32 nodes per root, counting the root at depth zero. The prior-layer search stops after 32 parent steps. An optional comparison after an earlier material rejection has a separate 64-node budget. Truncation flags indicate incomplete evidence. The decision never relies on a sample. Reference allocation retains its existing 2,048 limit. No node contents, unknown names, values or markup enter these fields.
+
+**Next controlled inspection.** Where authorized, enable local recording for one established DM review and allow one natural animation. Leave Start untouched. Close the panel and check the last strip comparison or verified pair, consent reset and zero dispatches. Share only categories and aggregate counts. Signed-in Brave compatibility remains unverified.
+
 ## Test 30 reaction animation and late discovery
 
 **Release notes.** Review can now wait while a marked effect adds, changes or removes decorative graphics in stages. An original image that remains temporarily hidden by an inline visibility or opacity change after its marker clears can finish within the same pause. Start stays blocked, prior confirmation clears and earlier revisions cannot start the recovered review. All episodes still share one second. Recovery requires two fresh, complete readings at least 50 ms apart on the original controls for the current binding.

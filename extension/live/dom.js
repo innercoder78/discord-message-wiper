@@ -417,39 +417,98 @@
       ((r.attributeName === 'class' && r.oldValue?.split(/\s+/).some(animationClass)) ||
        [...r.removedNodes].some(node => node instanceof Element && node.matches(animationSelector))));
   }
-  // A later paint may populate or empty an existing effect. Only accept
-  // inert graphics under a marked layer. Never treat the emoji wrapper,
-  // count, another control or a text node as a decorative subtree.
   const paintAttributes = new Set(['class','style','width','height','viewBox','d','fill','stroke',
     'transform','opacity','stroke-width','xmlns']);
-  function decorative(node) {
-    return node instanceof Element && [node,...all(node,'*')].every(el =>
-      el.matches('div,span,svg,g,path,canvas') &&
-      !el.matches(nestedReactionEvidence + ',' + innerSelector + ',' + markers(['reactionCount','reactionMe'])) &&
-      el.getAttributeNames().every(name => paintAttributes.has(name) ||
-        (name === 'aria-hidden' && el.getAttribute(name) === 'true')) &&
-      [...el.childNodes].every(child => child instanceof Element));
+  function attributeKind(name) {
+    if (['aria-pressed','aria-checked','aria-selected'].includes(name)) return 'selection';
+    if (['data-count','data-reaction-count'].includes(name)) return 'count';
+    if (['data-author-id','data-user-id','data-owner-id'].includes(name)) return 'ownership';
+    if (['id','alt','src','srcset','data-id','data-name','data-emoji-id'].includes(name)) return 'identity';
+    if (['href','target','download','xlink:href'].includes(name)) return 'navigation';
+    if (['tabindex','contenteditable','disabled','inert','autofocus','draggable'].includes(name) ||
+        name.startsWith('on')) return 'interaction';
+    if (name === 'role' || name === 'title' || name.startsWith('aria-')) return 'accessibility';
+    if (['stroke-linecap','stroke-linejoin','fill-rule','clip-rule','preserveAspectRatio'].includes(name)) return 'graphics';
+    return 'other';
   }
-  // Return fixed presentation categories only. A write and reversal to
-  // identity, count or state still fails even with an animation marker.
-  function artworkChange(r) {
-    if (r.attributeNamespace) return null;
-    if (r.attributeName === 'style') return 'presentation style';
-    const layer = r.target.closest?.(layerSelector);
+  const countMarker = markers(['reactionCount']);
+  // This is the decision itself. Keep the first failing node in memory only
+  // until the optional trace has assigned it a local reference.
+  function decorativeFailure(root,formatting,budget) {
+    const walker = document.createTreeWalker(root);
+    for (let node = root; node; node = walker.nextNode()) {
+      if (budget && --budget.left < 0) return {limited:true};
+      if (!(node instanceof Element)) {
+        if (formatting && (node.nodeType === Node.COMMENT_NODE ||
+            (node.nodeType === Node.TEXT_NODE && node.length <= 128 && !/[^\t\n\f\r ]/.test(node.data)))) continue;
+        return {node,rule:'non-element'};
+      }
+      if (node.matches('button,input,select,textarea,a,summary,[role="button"],[role="link"]')) {
+        return {node,rule:'interactive element'};
+      }
+      if (!node.matches('div,span,svg,g,path,canvas')) return {node,rule:'unsupported element'};
+      if (reactionOwner(node)) return {node,rule:'ownership marker'};
+      if (node.matches(countMarker)) return {node,rule:'count marker'};
+      if (node.matches(nestedReactionEvidence + ',' + innerSelector)) return {node,rule:'reaction structure'};
+      for (const name of node.getAttributeNames()) {
+        if (paintAttributes.has(name) || (name === 'aria-hidden' && node.getAttribute(name) === 'true')) continue;
+        return {node,rule:'unsupported attribute',attribute:attributeKind(name)};
+      }
+    }
+  }
+  // Record successful insertions only after comparing the whole delivery.
+  // A new marker in the current batch cannot establish its own history.
+  function rememberLayers(record,prior) {
+    for (const node of record.removedNodes) prior.layers.delete(node);
+    for (const node of record.addedNodes) {
+      if (!node.matches?.(layerSelector) || node.parentElement !== record.target) continue;
+      const besideArtwork = prior.chips.some(({control},i) =>
+        record.target === control || (record.target === prior.wrappers[i] && record.target.parentElement === control));
+      prior.layers.set(node,{parent:record.target,formatting:besideArtwork && node.getAttribute('aria-hidden') === 'true'});
+    }
+  }
+  function artworkChange(r,prior,budget) {
+    const layer = (r.target.closest ? r.target : r.target.parentElement)?.closest(layerSelector);
+    const known = prior.layers.get(layer);
+    const formatting = !!known?.formatting && known.parent === layer.parentElement &&
+      layer.getAttribute('aria-hidden') === 'true';
+    const result = {layer,previous:!!known,formatting};
+    if (r.attributeNamespace) return {...result,rule:'namespaced write'};
+    if (r.attributeName === 'style') return {...result,category:'presentation style'};
     if (r.attributeName === 'class') {
       const before = (r.oldValue || '').split(/\s+/).filter(Boolean);
       const after = [...r.target.classList];
-      const transition = layer && decorative(layer);
+      // Do not finish on a leftover layer whose formatting was allowed
+      // only while marked. Normal removal goes through childList below.
+      if (!r.target.matches(layerSelector) && prior.layers.get(r.target)?.formatting) {
+        const failure = decorativeFailure(r.target,false,budget);
+        if (failure) return {...result,source:'enclosing layer',layerFailure:failure,...failure};
+      }
+      const transition = layer && !decorativeFailure(layer,formatting,budget);
       const fixed = names => names.filter(name => !animationClass(name) &&
         !(transition && /^(transition|enter|exit)_/.test(name))).sort().join(' ');
-      if (fixed(before) === fixed(after)) return transition ? 'decorative class' : 'animation class';
-      return null;
+      if (fixed(before) === fixed(after)) return {...result,category:transition ? 'decorative class' : 'animation class'};
+      const owner = names => names.some(name => name.startsWith('reactionMe_'));
+      return {...result,rule:'class change',attribute:owner(before) !== owner(after) ? 'ownership' : undefined};
     }
-    if (r.type !== 'childList') return null;
-    const nested = layer && decorative(layer);
-    if (![...r.addedNodes,...r.removedNodes].every(node =>
-        decorative(node) && (nested || node.matches(layerSelector)))) return null;
-    return nested ? 'decorative layer contents' : 'decorative layer';
+    if (r.type !== 'childList') return {...result,rule:r.attributeName ? 'attribute write' : 'text write',
+      attribute:r.attributeName && attributeKind(r.attributeName)};
+
+    // The observer sees the layer AFTER the edit. Test the delta separately
+    // so a bad descendant cannot masquerade as a missing layer marker.
+    result.layerFailure = layer && decorativeFailure(layer,formatting,budget);
+    for (const [source,nodes] of [['added',r.addedNodes],['removed',r.removedNodes]]) {
+      for (const root of nodes) {
+        const cleanup = source === 'removed' && prior.layers.get(root);
+        const failure = decorativeFailure(root,formatting ||
+          (cleanup?.formatting && cleanup.parent === r.target && root.matches(layerSelector) &&
+           root.getAttribute('aria-hidden') === 'true'),budget);
+        if (failure) return {...result,source,root,...failure};
+        if (!layer && !root.matches?.(layerSelector)) return {...result,source,root,node:root,rule:'missing layer'};
+      }
+    }
+    if (result.layerFailure) return {...result,source:'enclosing layer',...result.layerFailure};
+    return {...result,category:layer ? 'decorative layer contents' : 'decorative layer'};
   }
   const unicodeEmoji = /^\p{RGI_Emoji}$/v;
   const customAsset = /^\/emojis\/([1-9]\d{14,19})\.(?:webp|png|gif|jpe?g)$/;
@@ -954,5 +1013,5 @@
     accountSources, rowSelectors,
     headerSelector, toolbarSelector, headerRegions, dmHeaderEvidence, channelIconNames, reactionPlacement, controls,
     rowId, nested, historySelector, panelSelector, stripSelector, profileSelector, settingsSelector, wrapperSelector,
-    composerSelector, reactionSelector, messageWrapper, addReaction, animationObserved, artworkChange, reactionOwner});
+    composerSelector, reactionSelector, messageWrapper, addReaction, animationObserved, artworkChange, rememberLayers, reactionOwner});
 })();

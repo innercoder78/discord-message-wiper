@@ -890,8 +890,9 @@
         }
         // Baseline for comparisons only. Include unselected siblings, since
         // any one unreadable identity obscures uniqueness on the entire row.
+        const images = chips.map(c => c.control.querySelector('img'));
         reviewStrips.set(row,{strip,chips,parents:chips.map(c => c.group.parentElement),
-          images:chips.map(c => c.control.querySelector('img'))});
+          images,wrappers:images.map(img => img.parentElement),layers:new WeakMap()});
       }
     }
     function mutationArea(record,prior,control) {
@@ -904,9 +905,12 @@
       if (control?.contains(node)) return 'control contents';
       return prior?.strip?.contains(node) ? 'strip contents' : 'ancestor';
     }
-    function stripEvent(row,category,disposition,evidence,record,chip) {
+    function stripEvent(row,category,disposition,evidence,record,chip,change) {
+      const prior = reviewStrips.get(row);
+      chip ??= record && prior?.chips.find(c => c.group?.contains(record.target))?.control;
       log('review strip comparison', () => ({
-        documentScan,revision,row:trace.ref(row),strip:trace.ref(reviewStrips.get(row)?.strip),
+        documentScan,revision,row:trace.ref(row),strip:trace.ref(prior?.strip),
+        structure:record && prior?.strip ? trace.artwork(record,prior,chip,change) : undefined,
         chip:trace.ref(chip),target:trace.ref(record?.target),category,disposition,evidence,
         phase:suspension?.phase || 'replacement',
         elapsedMs:suspension && Math.min(1000,Math.max(0,Math.round(performance.now()-suspension.start))),
@@ -920,8 +924,8 @@
       const {reasons,readings,boundStrip} = reading;
       const reason = d.reactionReason;
       const changed = prior?.strip ? records.filter(r => prior.strip.contains(r.target)) : [];
-      function reject(category,evidence = 'conflict',record,chip) {
-        stripEvent(row,category,'invalidate',evidence,record,chip);
+      function reject(category,evidence = 'conflict',record,chip,change) {
+        stripEvent(row,category,'invalidate',evidence,record,chip,change);
         d.reject('Reaction evidence changed during artwork verification. Scan again.','reaction strip conflict',row);
       }
       if (!prior?.strip) reject('missing comparison baseline','unavailable');
@@ -968,7 +972,8 @@
       }
       if (!boundStrip) reject('strip placement','unavailable',changed[0]);
       for (const r of changed) {
-        const category = d.artworkChange(r);
+        const change = d.artworkChange(r,prior);
+        const {category} = change;
         const chip = prior.chips.find(c => c.group.contains(r.target))?.control;
         if (!category) {
           const name = r.attributeName;
@@ -978,9 +983,9 @@
             ['aria-pressed','aria-checked','aria-selected'].includes(name) ? 'selection' :
             ['alt','src','srcset','data-id','data-name','data-emoji-id'].includes(name) ? 'emoji identity write' :
             name === 'aria-label' ? 'counted label write' : 'rejected attribute';
-          reject(failure,'rejected mutation',r,chip);
+          reject(failure,'rejected mutation',r,chip,change);
         }
-        stripEvent(row,category,'continue checking','presentation',r,chip);
+        stripEvent(row,category,'continue checking','presentation',r,chip,change);
       }
       for (const issue of reasons) {
         if (activeRows.has(row) && issue === reason.animation) continue;
@@ -991,6 +996,7 @@
           'unexpected reading reason';
         reject(category,'unavailable',undefined,controls.find(control => readings.get(control).reason === issue));
       }
+      for (const r of changed) if (r.type === 'childList') d.rememberLayers(r,prior);
       return changed.length > 0;
     }
     function verifyReviewEvidence(records,activeRows,sample) {

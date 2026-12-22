@@ -65,6 +65,10 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 
 ## Recorded validation
 
+### Test 31 reaction mutation evidence
+
+`review_animation.py` extends the 40 and 41 ms sequences with a 42 ms paint under a previously admitted hidden effect. It compares compact and formatted graphics, cleanup, replacement and mixed unsafe contents. Cases check parent, changed root and failing descendant references, class reversals, marker loss, same-delivery insertion, bounded sampling and retention after timeline eviction or session closure. A deep focusable descendant must still invalidate beyond the diagnostic sample. Both recording modes require zero dispatches. See [Test 31 interpretation](../docs/live-compatibility.md#test-31-reaction-mutation-evidence).
+
 ### Test 30 reaction animation and late discovery
 
 `review_animation.py` stages nested graphics at 40 and 41 ms in 12-row reviews with six messages and six reactions. It compares focused and unfocused sessions, selected normal and unselected Super Reaction hover, visibility after a held replacement, recording parity, local comparison references and stale commands. Rejection cases separate decorative graphics from text, interactive nodes, unrelated classes, ownership changes and moved or replaced controls.
