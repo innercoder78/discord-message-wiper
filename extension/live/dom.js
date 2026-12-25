@@ -653,6 +653,20 @@
       animating:!!animationObserved(group,[]),
       decorativeSvg:!!group.querySelector(layerSelector + ' svg')};
   }
+  // A continued hover can keep presentation artwork on screen after the
+  // original verification budget. Identity still comes from the prior scan.
+  function presentationLayersSafe(prior) {
+    if (!prior?.chips) return false;
+    for (const {control} of prior.chips) {
+      if (!control?.isConnected) return false;
+      for (const node of control.querySelectorAll(layerSelector)) {
+        const hidden = node.getAttribute('aria-hidden') === 'true';
+        const presentation = hidden || !!scannedControlLayer(prior, node);
+        if (decorativeFailure(node, hidden, undefined, presentation)) return false;
+      }
+    }
+    return true;
+  }
   function artworkChange(r,prior,budget) {
     const layer = (r.target.closest ? r.target : r.target.parentElement)?.closest(layerSelector);
     const known = prior.layers.get(layer);
@@ -1266,5 +1280,5 @@
     accountSources, rowSelectors,
     headerSelector, toolbarSelector, headerRegions, dmHeaderEvidence, channelIconNames, reactionPlacement, controls,
     rowId, nested, historySelector, panelSelector, stripSelector, profileSelector, settingsSelector, wrapperSelector,
-    composerSelector, reactionSelector, messageWrapper, addReaction, animationObserved, artworkChange, rememberLayers, seedLayers, decorativeState, layerSelector, reactionOwner});
+    composerSelector, reactionSelector, messageWrapper, addReaction, animationObserved, artworkChange, rememberLayers, seedLayers, decorativeState, presentationLayersSafe, layerSelector, reactionOwner});
 })();

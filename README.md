@@ -24,6 +24,8 @@ The same review can also keep waiting when that first hover inserts a `<use>` or
 
 An already-scanned review can also keep waiting when the first hover inserts a relative `<image>` or a fragment `<use>` inside an effects wrapper that is not marked `aria-hidden`. The animation does not change the emoji identity. Explicitly unsafe schemes and interactive or identity-bearing content still stop review. [Test 37 release notes and diagnostic guide](docs/live-compatibility.md#test-37-unmarked-effects-wrapper-vector-references)
 
+Hovering a Super Reaction or custom emoji no longer reduces the recognized reaction count when the animation is presentation-only. The review keeps the previously recognized, hit-testable and held counts, including during continued hover and scroll. Start stays disabled and confirmation clears until fresh complete evidence is obtained. A genuine exclusion or stabilization failure remains distinct. [Test 38 release notes and diagnostic guide](docs/live-compatibility.md#test-38-stable-counts-through-presentation-animation)
+
 ## Install for a controlled test
 
 1. Open **Extensions → Manage extensions** in desktop Chrome. Turn on **Developer mode** and choose **Load unpacked**. Select the `extension` directory in this checkout, which contains the manifest. To build an identical install directory from the package allowlist, run `python tools/package.py dist/unpacked` from the repository root and load that new directory.

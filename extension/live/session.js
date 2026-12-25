@@ -1065,6 +1065,32 @@
       const exclusions = reviewSummary.reactionExclusions;
       reviewSummary.reactionExclusions = {...exclusions,[reason]:(exclusions[reason] || 0)+pending.size};
     }
+    // Continued presentation-only animation is not a new identity. Keep the
+    // prior verified scan, stay suspended, and wait for fresh complete evidence.
+    function presentationAnimationHold(row) {
+      const prior = reviewStrips.get(row);
+      if (!prior?.strip?.isConnected || !prior.chips?.length) return false;
+      if (!prior.chips.some(c => c.group && d.animationObserved(c.group, []))) return false;
+      if (!d.presentationLayersSafe(prior)) return false;
+      const target = plan.find(t => t.kind === 'reaction' && t.row === row);
+      if (!target) return false;
+      const reading = d.reactions(hostFor(target));
+      if ([...reading.reasons].some(reason => reason !== d.reactionReason.animation)) return false;
+      const controls = [...reading.readings.keys()];
+      if (controls.length !== prior.chips.length) return false;
+      for (const [i,c] of prior.chips.entries()) {
+        const next = reading.readings.get(c.control);
+        if (controls[i] !== c.control || !next) return false;
+        if (c.group.parentElement !== prior.parents[i] || c.control.parentElement !== c.group) return false;
+        if (d.enabled(c.control) !== c.enabled || d.reactionOwner(c.group) !== c.mine) return false;
+        if (chipDifference(c, next, true)) return false;
+      }
+      return plan.filter(t => t.kind === 'reaction' && t.row === row).every(t => {
+        const binding = bindings.get(t);
+        return binding && prior.chips.some(c => c.control === binding.control && c.emoji === t.emoji &&
+          c.variant === t.variant && c.pressed === 'true');
+      });
+    }
     function checkAnimation(records, sample = false) {
       const activeRows = new Set();
       for (const [row,{strip,chips}] of reviewStrips) {
@@ -1087,12 +1113,38 @@
       const pending = new Set([...affected].filter(([,status]) => !status.verified).map(([row]) => row));
       const remaining = until-performance.now();
       if (remaining <= 0) {
-        animationBudget = 0;
-        // Never let a slow final pass grant a late recovery.
-        if (!pending.size) d.reject('Reaction verification exceeded its deadline. Scan again.');
-        log('review animation timeout', () => ({revision,rows:pending.size}));
-        for (const row of pending) stripEvent(row,'deadline','exclude strip','unavailable');
-        excludeUnstableRows(pending);
+        const heldPresentation = new Set([...pending].filter(presentationAnimationHold));
+        const unstable = new Set([...pending].filter(row => !heldPresentation.has(row)));
+        if (heldPresentation.size) {
+          const reactions = plan.filter(t => t.kind === 'reaction').length;
+          log('presentation animation held', () => ({
+            revision,rows:heldPresentation.size,recognized:reviewSummary.recognized,reactions,
+            held:plan.filter(held).length,selection:'unavailable',documentFocus:document.hasFocus()
+          }));
+          for (const row of heldPresentation) {
+            stripEvent(row,'presentation hold','continue checking','presentation');
+            affected.set(row,{});
+          }
+        }
+        if (unstable.size) {
+          animationBudget = 0;
+          // Never let a slow final pass grant a late recovery.
+          log('review animation timeout', () => ({revision,rows:unstable.size}));
+          for (const row of unstable) stripEvent(row,'deadline','exclude strip','unavailable');
+          excludeUnstableRows(unstable);
+        } else if (!pending.size) {
+          animationBudget = 0;
+          d.reject('Reaction verification exceeded its deadline. Scan again.');
+        }
+        if (heldPresentation.size) {
+          // Stay suspended with the prior counts. Recovery still needs two
+          // fresh complete readings after the presentation animation clears.
+          if (unstable.size) publishReview();
+          if (!animationBudget) animationBudget = 1000;
+          suspension.until = performance.now() + animationBudget;
+          timer = setTimeout(verifyAnimation,50);
+          return true;
+        }
       } else if (pending.size) {
         timer = setTimeout(verifyAnimation,Math.min(50,remaining));
         return true;
