@@ -891,8 +891,10 @@
         // Baseline for comparisons only. Include unselected siblings, since
         // any one unreadable identity obscures uniqueness on the entire row.
         const images = chips.map(c => c.control.querySelector('img'));
-        reviewStrips.set(row,{strip,chips,parents:chips.map(c => c.group.parentElement),
-          images,wrappers:images.map(img => img.parentElement),layers:new WeakMap()});
+        const baseline = {strip,chips,parents:chips.map(c => c.group.parentElement),
+          images,wrappers:images.map(img => img.parentElement),layers:new WeakMap()};
+        d.seedLayers(baseline);
+        reviewStrips.set(row,baseline);
       }
     }
     function mutationArea(record,prior,control) {
@@ -910,6 +912,7 @@
       chip ??= record && prior?.chips.find(c => c.group?.contains(record.target))?.control;
       log('review strip comparison', () => ({
         documentScan,revision,row:trace.ref(row),strip:trace.ref(prior?.strip),
+        existingEffect:prior?.chips?.some(c => d.decorativeState(c.group).existingEffect) || undefined,
         structure:record && prior?.strip ? trace.artwork(record,prior,chip,change) : undefined,
         chip:trace.ref(chip),target:trace.ref(record?.target),category,disposition,evidence,
         phase:suspension?.phase || 'replacement',
@@ -1073,7 +1076,8 @@
       if (onset) {
         const start = performance.now();
         suspension = {start,until:start + animationBudget,affected:new Map(),marked:new Set()};
-        log('review animation detected', () => ({revision,rows:activeRows.size,selection:'unavailable'}));
+        log('review animation detected', () => ({revision,rows:activeRows.size,selection:'unavailable',
+          documentFocus:document.hasFocus()}));
       }
       const {affected,until} = suspension;
       suspension.phase = onset ? 'onset' : sample ? 'sample' : 'mutation';
@@ -1136,6 +1140,14 @@
         eligible:targets.length,messages,reactions,held:heldCount,admitted:targets.length-heldCount,
         admittedReactions:reactions-heldCount,hitTestable:targets.filter(t => t.controlState === 'available').length});
       if (trace) trace.report.review = counts;
+      if (initial) log('reaction monitoring', () => ({
+        documentScan,recognized,reactions,
+        held:heldCount,incompleteReactionRows,documentFocus:document.hasFocus(),
+        existingEffects:[...reviewStrips.values()].filter(prior =>
+          prior.chips?.some(c => d.decorativeState(c.group).existingEffect)).length,
+        animating:[...reviewStrips.values()].filter(prior =>
+          prior.chips?.some(c => d.decorativeState(c.group).animating)).length
+      }));
       log(initial ? 'scan complete' : 'review updated', () => counts);
       post({...reviewSummary, state, revision, counts, suspended:counts.suspended, proven:[...proven], targets});
     }
@@ -1315,7 +1327,9 @@
           if (reasons.size) incompleteReactionRows++;
           for (const reason of reasons) {
             reactionExclusions[reason] = (reactionExclusions[reason] || 0) + 1;
-            log('reaction excluded', () => ({row:trace.ref(row), reason}));
+            log('reaction excluded', () => ({row:trace.ref(row),reason,
+              ...d.decorativeState(row.querySelector('[role=group]') || row),
+              documentFocus:document.hasFocus()}));
           }
         }
         plan = Object.freeze(plan.map(t => Object.freeze(t)));

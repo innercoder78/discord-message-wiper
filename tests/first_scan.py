@@ -301,6 +301,14 @@ def first_scan_checks(browser):
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.clock.install()
+        page.add_init_script("""
+            window.readyReplace = async el => {
+                const next = el.cloneNode(true);
+                await Promise.all([...next.querySelectorAll('img')].map(img => img.decode().catch(() => {})));
+                el.replaceWith(next);
+                return next;
+            };
+        """)
 
         def local(route):
             if route.request.is_navigation_request() and route.request.url == "https://discord.com" + path:
@@ -524,7 +532,7 @@ def first_scan_checks(browser):
         done("no stabilization allowance at the next host's reservation")
 
         for action in ("session.close()", "art.classList.add('hideEmoji_fixture')",
-                       "const group=art.closest('.reaction_fixture');group.parentElement.replaceWith(group.cloneNode(true))"):
+                       "(()=>{const group=art.closest('.reaction_fixture');return readyReplace(group.parentElement)})()"):
             start(focused=True, span=dict(preloaded=True, offset=1650, setup="""
                 window.art=peers[2].querySelector('.reaction_fixture img');
                 art.classList.add('hideEmoji_fixture')"""))
@@ -1159,7 +1167,8 @@ def first_scan_checks(browser):
                     document.body.append(blocker);
                 }""")
             else:
-                page.evaluate("removeParent(stamp)" if kind=="timestamp" else "removeParent(row.querySelector('[aria-pressed]'))")
+                page.evaluate("removeParent(stamp)" if kind=="timestamp" else
+                              "readyReplace(row.querySelector('[aria-pressed]').parentElement)")
             page.clock.run_for(2200)
             events = timeline()
             first = next(e for e in events if e["type"]=="reaction preparation checked")
@@ -1188,9 +1197,15 @@ def first_scan_checks(browser):
                     focus()
                     page.clock.run_for(75)
                 super_chip = mode in ("stabilization", "invalidation")
-                page.evaluate("chip=>row.querySelector('.reaction_fixture').outerHTML=chip",
-                              SUPER_CHIP if super_chip else NORMAL_CHIP)
-                page.evaluate("Promise.all([...document.images].map(i=>i.decode()))")
+                page.evaluate("""async chip => {
+                    const box=document.createElement('div');
+                    box.hidden=true;
+                    box.innerHTML=chip;
+                    document.body.append(box);
+                    await Promise.all([...box.querySelectorAll('img')].map(img=>img.decode()));
+                    row.querySelector('.reaction_fixture').replaceWith(...box.childNodes);
+                    box.remove();
+                }""", SUPER_CHIP if super_chip else NORMAL_CHIP)
                 assert page.evaluate("discordWiperActionInProgress()")
                 if mode in ("close", "stabilization"):
                     page.evaluate("session.close();session=connect()")
@@ -1220,8 +1235,14 @@ def first_scan_checks(browser):
                 markup += NORMAL_CHIP
             if mode == "conflicting variants":
                 markup += SUPER_CHIP
-            page.evaluate("""([html,mode]) => {
-                row.querySelector('.reaction_fixture').outerHTML=html;
+            page.evaluate("""async ([html,mode]) => {
+                const box=document.createElement('div');
+                box.hidden=true;
+                box.innerHTML=html;
+                document.body.append(box);
+                await Promise.all([...box.querySelectorAll('img')].map(img=>img.decode()));
+                row.querySelector('.reaction_fixture').replaceWith(...box.childNodes);
+                box.remove();
                 if (mode==='same-turn close') session.close();
                 if (mode==='row replacement') row.replaceWith(row.cloneNode(true));
             }""", [markup, mode])
@@ -1266,12 +1287,22 @@ def first_scan_checks(browser):
 
         start(second_host=True)
         other_super = SUPER_CHIP.replace("👀","👍").replace("eyes,", "thumb,")
-        page.evaluate("""([first,second,own]) => {
-            list.lastElementChild.querySelector('.reaction_fixture').outerHTML=second;
-            row.querySelector('.reaction_fixture').outerHTML=first+second;
-            list.insertAdjacentHTML('beforeend',list.firstElementChild.outerHTML.replaceAll(own,'100000000000098'));
+        page.evaluate("""async ([first,second,own]) => {
+            async function decoded(html) {
+                const box=document.createElement('div');
+                box.hidden=true;
+                box.innerHTML=html;
+                document.body.append(box);
+                await Promise.all([...box.querySelectorAll('img')].map(img=>img.decode()));
+                const nodes=[...box.childNodes];
+                box.remove();
+                return nodes;
+            }
+            list.lastElementChild.querySelector('.reaction_fixture').replaceWith(...await decoded(second));
+            row.querySelector('.reaction_fixture').replaceWith(...await decoded(first+second));
+            const late=await decoded(list.firstElementChild.outerHTML.replaceAll(own,'100000000000098'));
+            list.append(...late);
         }""", [NORMAL_CHIP,other_super,OWN])
-        page.evaluate("Promise.all([...document.images].map(i=>i.decode()))")
         promoted = assert_handoff_idle()
         assert len(promoted)==3 and len({e["row"] for e in promoted})==2 and all(e["executionHeld"] for e in promoted)
         focus()
@@ -1410,6 +1441,95 @@ def first_scan_checks(browser):
         assert report["executionDiagnostics"]["attempt"] == 12
         assert report["historyOmitted"] == dict(attempts=8, events=sum(lengths[1:9]), surfaceChanges=0)
         done("twelve attempts preserve first failure with exact omission counts")
+
+        events = launch_span(change="heading.remove()")
+        first = span_review(4)
+        assert first["counts"]["recognized"]==6 and first["counts"]["excludedReactions"]==2 and first["counts"]["held"]==4
+        page.evaluate("scan()")
+        page.clock.run_for(4200)
+        second = span_review(4)
+        assert second["documentScan"]==2 and second["counts"]["recognized"]==4 and second["counts"]["held"]==4
+        assert page.evaluate("!heading.isConnected")
+        done("equivalent heading-loss rescan keeps the remaining independently verified reactions")
+
+        events = launch_span(preloaded=True, offset=515)
+        first = span_review(6,12,False)
+        assert first["counts"]["recognized"]==6
+        page.evaluate("scan()")
+        page.clock.run_for(200)
+        second = span_review(6,12,False)
+        assert second["documentScan"]==2 and second["counts"]["recognized"]==6
+        report = page.evaluate("discordWiperDiagnostics.latest()")
+        monitoring = [e for e in report["executionDiagnostics"]["events"] if e["type"]=="reaction monitoring"]
+        assert monitoring[-1]["documentScan"]==2 and monitoring[-1]["recognized"]==6
+        assert monitoring[-1]["reactions"]==6
+        done("preloaded stable rescan keeps six recognized reactions")
+
+        launch_span(change="heading.remove()")
+        span_review(4)
+        page.evaluate("""()=>{
+            const control=peers[1].querySelector('[aria-pressed]');
+            control.append(document.createElementNS('http://www.w3.org/2000/svg','svg'));
+            scan();
+        }""")
+        page.clock.run_for(4200)
+        review = page.evaluate("sent.at(-1)")
+        counts = review["counts"]
+        assert review["state"]=="review" and counts["recognized"]==3 and counts["reactions"]==3
+        assert counts["held"]==3 and counts["incompleteReactionRows"]==1
+        assert "Reaction emoji identity could not be verified." in counts["reactionExclusions"]
+        chips = [t for t in review["targets"] if t["kind"]=="reaction"]
+        assert len(chips)==3 and all(t["held"] for t in chips)
+        report = page.evaluate("discordWiperDiagnostics.latest()")
+        excluded = [e for e in report["executionDiagnostics"]["events"] if e["type"]=="reaction excluded"]
+        assert excluded and excluded[-1]["reason"].startswith("Reaction emoji identity")
+        assert "decorativeSvg" in excluded[-1]
+        done("rescan excludes a host whose control gained unidentified SVG artwork")
+
+        launch_span(change="")
+        span_review(6)
+        page.evaluate("""()=>{
+            peers[1].querySelector('img.emoji').classList.add('hideEmoji_fixture');
+            scan();
+        }""")
+        page.clock.run_for(4200)
+        counts = page.evaluate("sent.at(-1).counts")
+        assert counts["recognized"]==5 and counts["reactions"]==5
+        assert "Reaction artwork is temporarily animating." in counts["reactionExclusions"]
+        done("rescan with leftover animation excludes only the unsettled host")
+
+        events = launch_span(preloaded=True, offset=515)
+        first = span_review(6,12,False)
+        identities = [(t["id"], t["emoji"], t["variant"]) for t in first["targets"] if t["kind"]=="reaction"]
+        page.evaluate("""()=>{
+            const control=peers[2].querySelector('[aria-pressed]');
+            const art=control.querySelector('img');
+            const layer=document.createElement('div');
+            layer.className='effectsWrapper_fixture';
+            layer.setAttribute('aria-hidden','true');
+            const nested=document.createElement('div');
+            nested.className='effect_fixture';
+            nested.setAttribute('aria-hidden','true');
+            nested.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><g><path d="M0 0"/></g></svg>';
+            layer.append(nested);
+            art.parentElement.append(layer);
+            scan();
+        }""")
+        page.clock.run_for(1200)
+        review = page.evaluate("sent.at(-1)")
+        counts = review["counts"]
+        remaining = [(t["id"], t["emoji"], t["variant"]) for t in review["targets"] if t["kind"]=="reaction"]
+        assert review["state"]=="review" and counts["recognized"]==3 and counts["reactions"]==3
+        assert counts["incompleteReactionRows"]==1
+        assert "Reaction artwork is temporarily animating." in counts["reactionExclusions"]
+        assert remaining == identities[:3]
+        report = page.evaluate("discordWiperDiagnostics.latest()")
+        excluded = [e for e in report["executionDiagnostics"]["events"] if e["type"]=="reaction excluded"]
+        assert excluded[-1]["reason"].startswith("Reaction artwork is temporarily animating")
+        assert excluded[-1]["existingEffect"] and excluded[-1]["animating"] and excluded[-1]["decorativeSvg"]
+        monitoring = [e for e in report["executionDiagnostics"]["events"] if e["type"]=="reaction monitoring"]
+        assert monitoring[-1]["recognized"]==3 and monitoring[-1]["reactions"]==3
+        done("rescan with existing nested effect markup excludes only the unsettled host")
     return passed
 
 

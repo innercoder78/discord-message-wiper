@@ -417,19 +417,30 @@
       ((r.attributeName === 'class' && r.oldValue?.split(/\s+/).some(animationClass)) ||
        [...r.removedNodes].some(node => node instanceof Element && node.matches(animationSelector))));
   }
+  // Decorative painting and namespace metadata cannot identify a reaction.
+  // Interaction, resource, identity and unknown attributes stay outside this set.
   const paintAttributes = new Set(['class','style','width','height','viewBox','d','fill','stroke',
-    'transform','opacity','stroke-width','xmlns']);
+    'transform','opacity','stroke-width','xmlns','fill-opacity','stroke-opacity','fill-rule','clip-rule',
+    'stroke-linecap','stroke-linejoin','stroke-miterlimit','stroke-dasharray','stroke-dashoffset',
+    'preserveAspectRatio','color','stop-color','stop-opacity','offset','vector-effect','paint-order']);
+  function decorativeAttribute(node, name) {
+    return paintAttributes.has(name) ||
+      (node instanceof SVGElement && (name === 'xmlns' || name.startsWith('xmlns:')));
+  }
   function attributeKind(name) {
     if (['aria-pressed','aria-checked','aria-selected'].includes(name)) return 'selection';
     if (['data-count','data-reaction-count'].includes(name)) return 'count';
     if (['data-author-id','data-user-id','data-owner-id'].includes(name)) return 'ownership';
     if (['id','alt','src','srcset','data-id','data-name','data-emoji-id'].includes(name)) return 'identity';
     if (['href','target','download','xlink:href'].includes(name)) return 'navigation';
-    if (['tabindex','contenteditable','disabled','inert','autofocus','draggable'].includes(name) ||
+    if (['tabindex','contenteditable','disabled','inert','autofocus','draggable','focusable','pointer-events'].includes(name) ||
         name.startsWith('on')) return 'interaction';
     if (name === 'role' || name === 'title' || name.startsWith('aria-')) return 'accessibility';
-    if (['stroke-linecap','stroke-linejoin','fill-rule','clip-rule','preserveAspectRatio'].includes(name)) return 'graphics';
-    return 'other';
+    if (name === 'xmlns' || name.startsWith('xmlns:')) return 'namespace';
+    if (['clip-path','mask','filter','xlink:href'].includes(name)) return 'resource';
+    if (paintAttributes.has(name)) return 'presentation';
+    if (['overflow','display','visibility','xml:space','baseProfile','version'].includes(name)) return 'rendering';
+    return 'unsupported';
   }
   const countMarker = markers(['reactionCount']);
   // This is the decision itself. Keep the first failing node in memory only
@@ -451,21 +462,56 @@
       if (node.matches(countMarker)) return {node,rule:'count marker'};
       if (node.matches(nestedReactionEvidence + ',' + innerSelector)) return {node,rule:'reaction structure'};
       for (const name of node.getAttributeNames()) {
-        if (paintAttributes.has(name) || (name === 'aria-hidden' && node.getAttribute(name) === 'true')) continue;
+        if (decorativeAttribute(node, name) || (name === 'aria-hidden' && node.getAttribute(name) === 'true')) continue;
         return {node,rule:'unsupported attribute',attribute:attributeKind(name)};
       }
     }
   }
+  function besideArtwork(prior,parent) {
+    return prior.chips.some(({control},i) =>
+      parent === control || (parent === prior.wrappers[i] && parent.parentElement === control));
+  }
+  function rememberedAncestor(prior,node) {
+    for (let parent = node.parentElement, steps = 0; parent && steps < 32; parent = parent.parentElement, steps++) {
+      const known = prior.layers.get(parent);
+      if (known) return known;
+    }
+  }
+  function trackLayer(prior,node,parent) {
+    if (!node?.matches?.(layerSelector) || node.parentElement !== parent) return;
+    const hidden = node.getAttribute('aria-hidden') === 'true';
+    const ancestor = rememberedAncestor(prior,node);
+    prior.layers.set(node,{parent,formatting:hidden && (besideArtwork(prior,parent) || !!ancestor?.formatting)});
+  }
   // Record successful insertions only after comparing the whole delivery.
   // A new marker in the current batch cannot establish its own history.
   function rememberLayers(record,prior) {
-    for (const node of record.removedNodes) prior.layers.delete(node);
-    for (const node of record.addedNodes) {
-      if (!node.matches?.(layerSelector) || node.parentElement !== record.target) continue;
-      const besideArtwork = prior.chips.some(({control},i) =>
-        record.target === control || (record.target === prior.wrappers[i] && record.target.parentElement === control));
-      prior.layers.set(node,{parent:record.target,formatting:besideArtwork && node.getAttribute('aria-hidden') === 'true'});
+    for (const node of record.removedNodes) {
+      prior.layers.delete(node);
+      if (node.querySelectorAll) for (const child of node.querySelectorAll(layerSelector)) prior.layers.delete(child);
     }
+    for (const node of record.addedNodes) {
+      if (!(node instanceof Element)) continue;
+      trackLayer(prior,node,record.target);
+      // Nested marked effects inserted inside an unmarked wrapper are not
+      // direct added roots. Record them only after the delivery was accepted.
+      for (const child of node.querySelectorAll(layerSelector)) trackLayer(prior,child,child.parentElement);
+    }
+  }
+  function seedLayers(prior) {
+    if (!prior?.chips || !prior.layers) return;
+    for (const {group} of prior.chips) {
+      for (const node of group.querySelectorAll(layerSelector)) {
+        if (decorativeFailure(node,node.getAttribute('aria-hidden') === 'true')) continue;
+        trackLayer(prior,node,node.parentElement);
+      }
+    }
+  }
+  function decorativeState(group) {
+    if (!group) return {existingEffect:false,animating:false,decorativeSvg:false};
+    return {existingEffect:!!(group.matches(layerSelector) || group.querySelector(layerSelector)),
+      animating:!!animationObserved(group,[]),
+      decorativeSvg:!!group.querySelector(layerSelector + ' svg')};
   }
   function artworkChange(r,prior,budget) {
     const layer = (r.target.closest ? r.target : r.target.parentElement)?.closest(layerSelector);
@@ -1013,5 +1059,5 @@
     accountSources, rowSelectors,
     headerSelector, toolbarSelector, headerRegions, dmHeaderEvidence, channelIconNames, reactionPlacement, controls,
     rowId, nested, historySelector, panelSelector, stripSelector, profileSelector, settingsSelector, wrapperSelector,
-    composerSelector, reactionSelector, messageWrapper, addReaction, animationObserved, artworkChange, rememberLayers, reactionOwner});
+    composerSelector, reactionSelector, messageWrapper, addReaction, animationObserved, artworkChange, rememberLayers, seedLayers, decorativeState, layerSelector, reactionOwner});
 })();

@@ -203,7 +203,11 @@ def panel_checks(browser):
                 ui.click("I confirm this is a controlled test conversation and understand these actions are irreversible.")
                 ui.click("Type DELETE to confirm")
                 page.keyboard.type("DELETE")
-                page.locator('.reactionInner_fixture').evaluate("el=>el.replaceWith(el.cloneNode(true))")
+                page.locator('.reactionInner_fixture').evaluate("""async el => {
+                    const next = el.cloneNode(true);
+                    await Promise.all([...next.querySelectorAll('img')].map(img => img.decode()));
+                    el.replaceWith(next);
+                }""")
                 ui.wait("1 reaction held for recognition only. Start includes 0 messages and 0 reactions")
                 updated = isolated("discordWiperDiagnostics.latest().executionDiagnostics.review")
                 assert updated["documentScan"]==original["documentScan"] and updated["revision"]==original["revision"]+1
