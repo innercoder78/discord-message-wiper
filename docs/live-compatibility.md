@@ -511,6 +511,18 @@ If closure precedes observer delivery or conflicting evidence prevents identific
 
 **Next inspection.** In a refreshed controlled DM, leave the profile sidebar visible. Enable recording, both operations and Everything, supply the exact Display Name and open review once. Let the scan settle without interacting. Compare loaded, eligible and held counts. If it stops, use **Scan again** in that same panel once. Close and export in the same conversation. Check attempt numbers, focus, offsets, comparison category and holds. Separately open, cancel, select and clear both date fields. Never confirm or start an action. Share only sanitized counts and categories. Live compatibility and release remain unverified.
 
+## Temporary reaction animation shapes
+
+**Release notes.** An already-settled review stays valid while a Super Reaction or custom emoji animates, even when the animation rewrites its own layers into shapes the previous hold did not recognize. Temporary structural changes inside an already-verified reaction group are treated as presentation for the duration of the animation. Those shapes include an aria-hidden SVG with no use or image, an SVG with a use or image, the presence or absence of animation classes, and temporary differences in the number of controls under the group. The animation timeout does not exclude the strip for those temporary shapes. When the animation ends and the original shape returns, the review stays valid. A real change to reaction identity, ownership, or selection still invalidates the review.
+
+**What stays the same.** Normal mode still shows only `Messages: N` and `Reactions: N`. Debug Mode still shows the structured summary. After the initial scan settles, non-material updates do not rewrite the visible text. Start remains blocked while an animation suspension is active. Existing ownership, confirmation, unresolved-action, pacing, experimental single-target restrictions, and release holds remain in place. Debug Mode and diagnostic controls remain gated as they are now.
+
+**Why this remains safe.** Decorative artwork is still unused as identity. A temporary SVG, vector reference, animation class, or extra control under the verified group cannot introduce a new emoji, owner, or selection. Explicitly unsafe schemes, interactive elements that are not temporary reaction controls, `foreignObject` content, non-whitespace text, and identity, ownership or selection attributes still invalidate. Recovery still needs two fresh complete readings after the original shape returns.
+
+**Offline validation.** On Linux with Python 3.12.3, Playwright 1.66.1 and Chrome for Testing 161.0.8219.4, `python -X utf8 tests/run.py` passed 1,718 checks with zero failures. The headed installed suite passed 18 checks, then stopped at a native focus-event assertion. Chromium fixture results do not establish signed-in Brave compatibility.
+
+**Next controlled Brave test.** Open a DM, scan, wait for the review to settle, hover the Super Reaction that previously caused a timeout, and confirm the Reactions count does not drop and the review does not reset. Leave Start untouched. Share only the observed panel lines. Signed-in Brave compatibility remains unverified.
+
 ## Review panel text
 
 **Release notes.** With Enable Debug Mode unchecked, the review panel shows only `Messages: N` and `Reactions: N`. N is the count of eligible messages and eligible standalone reactions that Start will act on. Normal mode does not list exclusions, intermediate checks, held or inspected counts, or experimental-gate wording. Start still follows the existing enable and disable rules. The panel does not explain why Start is blocked.
