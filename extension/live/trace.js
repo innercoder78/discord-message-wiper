@@ -110,6 +110,7 @@
         targetNode:paintNode(target),control:relation(control),group:relation(prior.chips[index]?.group),
         artwork:relation(prior.images[index]),wrapper:relation(prior.wrappers[index]),strip:relation(prior.strip),
         layer:ref(layer),layerRelation:relation(layer),previous,formatting,
+        nested:!!layer?.parentElement?.closest(d.layerSelector),
         acceptedLayer:ref(accepted),acceptedRelation:relation(accepted),ancestryLimited:limited,
         comparisonLimited:budget.left < 0,
         addedCount:Math.min(255,addedNodes.length),removedCount:Math.min(255,removedNodes.length),

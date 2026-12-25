@@ -24,6 +24,14 @@ def review_animation_checks(browser):
         page = ctx.new_page()
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.clock.install()
+        page.add_init_script("""
+            window.readyReplace = async el => {
+                const next = el.cloneNode(true);
+                await Promise.all([...next.querySelectorAll('img')].map(img => img.decode().catch(() => {})));
+                el.replaceWith(next);
+                return next;
+            };
+        """)
         ev = page.evaluate
         advance = page.clock.run_for
         normal = NORMAL_CHIP.replace("eyes", "thumb").replace("👀", "👍")
@@ -154,8 +162,11 @@ def review_animation_checks(browser):
             ("<span id=SecretSelector></span>", "unsupported attribute", "wrapper", "identity"),
             ("<span aria-labelledby=SecretSelector></span>", "unsupported attribute", "wrapper", "accessibility"),
             ("<span href='https://SecretUrl.invalid'></span>", "unsupported attribute", "wrapper", "navigation"),
-            ("<svg><path fill-rule='SecretAttribute'/></svg>", "unsupported attribute", "path", "graphics"),
-            ("<canvas private-fixture=SecretAttribute></canvas>", "unsupported attribute", "canvas", "other"),
+            ("<svg><path clip-path='url(#SecretAttribute)'/></svg>", "unsupported attribute", "path", "resource"),
+            ("<svg focusable='false'><path/></svg>", "unsupported attribute", "vector", "interaction"),
+            ("<svg overflow='visible'><path/></svg>", "unsupported attribute", "vector", "rendering"),
+            ("<svg xmlns:xlink='http://www.w3.org/1999/xlink'><use/></svg>", "unsupported element", "vector reference", None),
+            ("<canvas private-fixture=SecretAttribute></canvas>", "unsupported attribute", "canvas", "unsupported"),
         ):
             start()
             effect()
@@ -265,7 +276,7 @@ def review_animation_checks(browser):
         # original image and controls throughout the visibility transition.
         for record in (True, False):
             start(record=record)
-            ev("controls[1].replaceWith(controls[1].cloneNode(true))")
+            ev("readyReplace(controls[1])")
             hover()
             advance(40)
             ev("art.style.visibility='hidden'")
@@ -407,7 +418,7 @@ def review_animation_checks(browser):
         # Reaction beside the replacement. Hover must use the new comparison.
         start(panel=True)
         fill()
-        ev("controls[1].replaceWith(controls[1].cloneNode(true))")
+        ev("readyReplace(controls[1])")
         assert "1 reaction held for recognition only" in ui.text()
         assert consent_state() == [False, "", False, False, True]
         hover()
@@ -423,7 +434,7 @@ def review_animation_checks(browser):
 
         # Replacing one selection must leave the other independently admitted.
         start(mixed + NORMAL_CHIP.replace("eyes", "laugh").replace("👀", "🤣"), panel=True)
-        ev("controls[1].replaceWith(controls[1].cloneNode(true))")
+        ev("readyReplace(controls[1])")
         fill()
         hover()
         assert consent_state() == [False, "", True, True, True]
@@ -457,9 +468,8 @@ def review_animation_checks(browser):
 
         for record in (True, False):
             start(SUPER_CHIP, record)
-            ev("""()=>{
-                const next=controls[0].cloneNode(true);
-                controls[0].replaceWith(next);
+            ev("""async ()=>{
+                const next=await readyReplace(controls[0]);
                 window.liveArt=next.querySelector('img');
                 session.command(original);
             }""")
@@ -482,7 +492,7 @@ def review_animation_checks(browser):
             done(f"replacement stays held through recovery, rescan and reopen · recording {record}")
 
             start(multiple=True, record=record)
-            ev("controls[1].replaceWith(controls[1].cloneNode(true))")
+            ev("readyReplace(controls[1])")
             before = reviewed(2, 1, 4)
             ev("window.other=strips[0].querySelector('img');other.classList.add('hideEmoji_fixture')")
             reviewed(3, 1, 4, True)
@@ -492,10 +502,9 @@ def review_animation_checks(browser):
             # Replace the entire strip twice. Detached controls must cease
             # to matter, and even a same-turn class pulse must be observed.
             for revision in (5, 6):
-                ev("""()=>{
+                ev("""async ()=>{
                     window.old=strips[2];
-                    strips[2]=old.cloneNode(true);
-                    old.replaceWith(strips[2]);
+                    strips[2]=await readyReplace(old);
                 }""")
                 ev("old.querySelector('img').classList.add('hideEmoji_fixture')")
                 assert reviewed(revision, 1, 4) == before
@@ -533,7 +542,12 @@ def review_animation_checks(browser):
                 done("another row cannot recover while a reviewed strip lacks controls")
                 continue
             assert reviewed(2, 1, 1)[0]["controlState"] == "simplified"
-            ev("html=>strips[2].innerHTML=html", restore)
+            ev("""async html=>{
+                const box=document.createElement('div');
+                box.innerHTML=html;
+                await Promise.all([...box.querySelectorAll('img')].map(img=>img.decode()));
+                strips[2].replaceChildren(...box.childNodes);
+            }""", restore)
             if restore == mixed:
                 held = reviewed(3, 1, 1)
                 ev("strips[2].querySelector('img').classList.add('hideEmoji_fixture')")
@@ -575,7 +589,7 @@ def review_animation_checks(browser):
             done("replacement cannot establish a conflicting comparison · " + label)
 
         start()
-        ev("controls[1].replaceWith(controls[1].cloneNode(true))")
+        ev("readyReplace(controls[1])")
         hover()
         reviewed(3, 1, 1, True)
         ev("const live=strips[2].querySelector('[aria-pressed=true]');live.replaceWith(live.cloneNode(true))")
@@ -723,4 +737,155 @@ def review_animation_checks(browser):
         advance(1200)
         assert ev("sent.at(-1).documentScan===2 && !sent.at(-1).suspended && sent.length===3")
         done("rescan cancels recovery")
+
+        def deep_svg(extra=""):
+            paths = "".join('<path d="M0 0" fill="none" fill-opacity="1"/>' for _ in range(30))
+            return ('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
+                    'width="24" height="24" viewBox="0 0 24 24" preserveAspectRatio="xMidYMid meet"'
+                    + extra + "><g><g><g>" + paths + "</g></g></g></svg>")
+
+        def nested_effect():
+            ev("""()=>{
+                window.layer=document.createElement('div');
+                layer.className='effectsWrapper_fixture';
+                layer.setAttribute('aria-hidden','true');
+                art.parentElement.append(layer);
+            }""")
+            ev("""()=>{
+                window.shell=document.createElement('span');
+                window.nested=document.createElement('div');
+                nested.className='effect_fixture';
+                nested.setAttribute('aria-hidden','true');
+                shell.append(nested);
+                layer.append(shell);
+            }""")
+
+        # Recorded 41 ms focused and 47 ms unfocused sequences: accepted outer
+        # effect, nested wrapper, then a delayed complex SVG.
+        selected = NORMAL_CHIP + normal + NORMAL_CHIP.replace("eyes", "laugh").replace("👀", "🤣")
+        for focused, delay, markup in (
+            (False, 47, unselected(SUPER_CHIP) + selected),
+            (True, 41, selected),
+        ):
+            for record in (True, False):
+                start(markup, record, multiple=True)
+                ev("focus=>document.hasFocus=()=>focus", focused)
+                nested_effect()
+                advance(delay)
+                ev("html=>nested.innerHTML=html", deep_svg())
+                assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended"), ev("sent.at(-1)")
+                if record:
+                    events = ev(attempt + ".events.filter(e=>e.type==='review strip comparison')")
+                    paint = next(e for e in events if e.get("mutation") == "insertion" and
+                                 e["structure"]["added"] and e["structure"]["added"][0]["element"] == "vector")
+                    detail = paint["structure"]
+                    sample = detail["added"][0]
+                    assert paint["elapsedMs"] == delay and paint["documentFocus"] == focused
+                    assert paint["area"] == "control contents" and paint["disposition"] == "continue checking"
+                    assert detail["previous"] and detail["nested"] and detail["formatting"]
+                    assert detail["layerRelation"] == "self"
+                    assert detail["wrapper"] == "descendant" and detail["artwork"] == "outside"
+                    assert sample["depth"] == 4 and sample["visited"] == sample["elements"] == 32 and sample["truncated"]
+                    assert "focusable" not in str(events) and "xlink" not in str(events)
+                else:
+                    assert not ev("discordWiperDiagnostics.latest()")
+                ev("nested.replaceChildren();shell.remove();layer.remove()")
+                advance(160)
+                result = ev("sent.at(-1)")
+                assert result["state"] == "review" and not result["suspended"]
+                assert result["counts"]["messages"] == 6 and result["counts"]["reactions"] == 6
+                done(f"nested presentation SVG at {delay} ms · focus {focused}, recording {record}")
+
+        start()
+        nested_effect()
+        advance(47)
+        ev("html=>nested.innerHTML=html", deep_svg(' overflow="visible"'))
+        assert ev("sent.at(-1).state==='ended'")
+        detail = ev(attempt + ".stripFailure.structure")
+        assert detail["rule"] == "unsupported attribute" and detail["attribute"] == "rendering"
+        assert detail["failed"]["element"] == "vector" and detail["location"] == "root"
+        done("rendering attribute on nested SVG remains rejected")
+
+        start()
+        nested_effect()
+        advance(41)
+        ev("html=>nested.innerHTML=html", deep_svg())
+        ev("""()=>{
+            const path=nested.querySelector('path');
+            path.setAttribute('clip-path','url(#SecretAttribute)');
+        }""")
+        assert ev("sent.at(-1).state==='ended'")
+        assert ev(attempt + ".stripFailure.structure.attribute") == "resource"
+        done("resource write after accepted presentation SVG invalidates")
+
+        start()
+        nested_effect()
+        advance(20)
+        ev("html=>nested.innerHTML=html", deep_svg())
+        ev("""()=>{
+            const deep=document.createElement('div');
+            deep.innerHTML='<span>'.repeat(40)+'<span tabindex=0></span>'+'</span>'.repeat(40);
+            nested.append(deep);
+        }""")
+        assert ev("sent.at(-1).state==='ended'")
+        detail = ev(attempt + ".stripFailure.structure")
+        assert detail["attribute"] == "interaction" and detail["failed"]["element"] == "wrapper"
+        done("unsafe descendant beyond the sampling limit still invalidates")
+
+        start()
+        nested_effect()
+        advance(12)
+        ev("html=>nested.innerHTML=html", deep_svg())
+        ev("html=>{nested.replaceChildren(); nested.innerHTML=html}", deep_svg())
+        assert ev("sent.at(-1).suspended")
+        ev("nested.remove(); shell.remove(); layer.remove()")
+        advance(160)
+        assert ev("sent.at(-1).state==='review' && !sent.at(-1).suspended")
+        done("repeated nested presentation animation recovers")
+
+        start()
+        ev("document.hasFocus=()=>false")
+        ev("window.dispatchEvent(new Event('blur'))")
+        assert ev("sent.at(-1).state==='review' && !sent.at(-1).suspended")
+        done("focus loss alone does not invalidate review")
+
+        start()
+        hover()
+        ev("document.hasFocus=()=>false")
+        ev("window.dispatchEvent(new Event('blur'))")
+        nested_effect()
+        advance(47)
+        ev("html=>nested.innerHTML=html", deep_svg())
+        assert ev("sent.at(-1).suspended")
+        ev("document.hasFocus=()=>true")
+        ev("window.dispatchEvent(new Event('focus'))")
+        ev("nested.replaceChildren();shell.remove();layer.remove()")
+        page.mouse.move(1, 1)
+        advance(160)
+        assert ev("sent.at(-1).state==='review' && !sent.at(-1).suspended")
+        done("focus loss and restoration during nested animation")
+
+        start(unselected(SUPER_CHIP) + selected, multiple=True)
+        hover()
+        nested_effect()
+        advance(8)
+        ev("html=>nested.innerHTML=html", deep_svg())
+        x, y = ev("""()=>{const r=controls[1].querySelector('img').getBoundingClientRect();return [r.x+5,r.y+5]}""")
+        page.mouse.move(x, y)
+        advance(20)
+        ev("nested.replaceChildren();shell.remove();layer.remove()")
+        page.mouse.move(1, 1)
+        advance(160)
+        assert ev("sent.at(-1).state==='review' && sent.at(-1).counts.reactions===6")
+        done("moving between reactions during nested presentation")
+
+        start()
+        ev("""()=>{
+            const layer=document.createElement('div');
+            layer.className='effectsWrapper_fixture';
+            layer.setAttribute('aria-hidden','true');
+            art.parentElement.append(layer);
+        }""")
+        assert ev("sent.at(-1).suspended")
+        done("existing effect markup at review remains monitored")
     return passed

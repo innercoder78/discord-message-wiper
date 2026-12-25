@@ -318,6 +318,14 @@ def live_checks(browser):
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.clock.install()
+    page.add_init_script("""
+        window.readyReplace = async el => {
+            const next = el.cloneNode(true);
+            await Promise.all([...next.querySelectorAll('img')].map(img => img.decode().catch(() => {})));
+            el.replaceWith(next);
+            return next;
+        };
+    """)
 
     def route(r):
         if r.request.is_navigation_request():
@@ -366,6 +374,9 @@ def live_checks(browser):
 
     def scan(**changes):
         f = dict(kind="one-to-one" if "/@me/" in page.url else "server-text", displayName="Same name", everything=True, messages=True, reactions=True, zone="UTC")
+        # Newly inserted fixture images can stay incomplete for a turn in this
+        # Chromium build. Decode them before the adapter reads identity.
+        page.evaluate("async () => { await Promise.all([...document.images].map(img => img.decode().catch(() => {}))); }")
         page.evaluate("filter => receiver({cmd:'scan',filter})", {**f, **changes})
         return page.evaluate("sent.at(-1)")
 
@@ -832,6 +843,10 @@ def live_checks(browser):
                 shell.innerHTML=(i ? superChip : normal)+peer;
                 return [...shell.children];
             });
+            const holder=document.createElement('div');
+            holder.hidden=true;
+            document.body.append(holder);
+            holder.append(...display.flat());
             await Promise.all(display.flat().flatMap(node=>[...node.querySelectorAll('img')].map(img=>img.decode())));
             // This content is a media attachment outside the bound strip.
             rows[0].querySelector('[id^=message-content]').append(document.createElement('video'));
@@ -844,12 +859,13 @@ def live_checks(browser):
                 for (let i=0;i<rows.length;i++) {
                     const strip=strips[i];
                     if (i===active && simple[i].isConnected) {
-                        const copies=display[i].map(node=>node.cloneNode(true));
-                        simple[i].replaceWith(...copies);
+                        // Reuse the decoded nodes. A clone can stay incomplete
+                        // until a later turn in this Chromium fixture clock.
+                        simple[i].replaceWith(...display[i]);
                     } else if (i!==active && !simple[i].isConnected) {
                         const chips=[...strip.querySelectorAll('.reaction_fixture')].map(el=>el.parentElement);
                         chips[0].replaceWith(simple[i]);
-                        for (const chip of chips.slice(1)) chip.remove();
+                        holder.append(...chips);
                     }
                 }
             };
@@ -956,7 +972,7 @@ def live_checks(browser):
     def held_scene():
         wrapped_chip(NORMAL_CHIP)
         scan_day(continuation,messages=False)
-        chip.evaluate("el=>el.replaceWith(el.cloneNode(true))")
+        chip.evaluate("el => readyReplace(el)")
         assert page.evaluate("sent.at(-1).targets[0].held")
         page.evaluate("disconnect()")
         reconnect()
@@ -998,8 +1014,8 @@ def live_checks(browser):
         page.evaluate("() => {" + setup + "}")
         first = scan()
         assert len(first["targets"]) == 12 and not any(t["held"] for t in first["targets"]), first
-        page.evaluate("""() => {
-            for (const c of document.querySelectorAll('.toHold')) c.replaceWith(c.cloneNode(true));
+        page.evaluate("""async () => {
+            for (const c of document.querySelectorAll('.toHold')) await readyReplace(c);
         }""")
         keys = page.evaluate("sent.at(-1).targets.filter(t=>t.held).map(t=>t.key)")
         assert keys == [str(int(continuation)+i)+"/"+emoji+"/normal" for i,emoji in ((5,"👀"),(5,"👍"),(9,"👀"))]
@@ -1345,13 +1361,15 @@ def live_checks(browser):
               page.evaluate("sent.at(-1).targets[0].held && !gestures.length"))
 
     held_scene()
-    chip.evaluate("""el=>{
+    chip.evaluate("""async el=>{
         const history=el.closest('ol');
         history.style.cssText='height:90px;overflow:auto';
         for (const row of history.children) row.style.minHeight='150px';
+        const next=el.cloneNode(true);
+        await Promise.all([...next.querySelectorAll('img')].map(img=>img.decode()));
         history.scrollTo=options=>{
             Element.prototype.scrollTo.call(history,options);
-            el.replaceWith(el.cloneNode(true));
+            el.replaceWith(next);
         };
     }""")
     scan_day(continuation,messages=False,recordDiagnostics=True)
@@ -1367,7 +1385,7 @@ def live_checks(browser):
           page.evaluate("sent.at(-1).targets[0].held && !gestures.length"))
 
     for label,mutation in (
-        ("presentation replaced","el.replaceWith(el.cloneNode(true))"),
+        ("presentation replaced","await readyReplace(el)"),
         ("disabled","el.ariaDisabled='true'"),
         ("hidden","el.hidden=true"),
         ("changed ownership","el.ariaPressed='false'"),
@@ -1378,7 +1396,7 @@ def live_checks(browser):
         held_scene()
         scan_day(continuation,messages=False,recordDiagnostics=True)
         page.evaluate("window.originalReport=discordWiperDiagnostics.latest()")
-        chip.evaluate("el=>{" + mutation + "}")
+        chip.evaluate("async el=>{" + mutation + "}")
         page.clock.run_for(900)
         events = page.evaluate("originalReport.executionDiagnostics.events")
         if label == "changed conversation":
@@ -1420,14 +1438,14 @@ def live_checks(browser):
         (175, "document.querySelector('[contenteditable]').setAttribute('aria-disabled','false')",
          "account or access evidence"),
         (175, "el.style.opacity='0.99'", "presentation style"),
-        (175, "el.replaceWith(el.cloneNode(true))", "control changed"),
+        (175, "await readyReplace(el)", "control changed"),
         (175, "disconnect()", "cancelled"),
     ):
         held_scene()
         page.clock.pause_at(page.evaluate("new Date(Date.now()+1000).toISOString()"))
         scan_day(continuation,messages=False,recordDiagnostics=True)
         page.clock.run_for(delay)
-        chip.evaluate("el=>{" + mutation + "}")
+        chip.evaluate("async el=>{" + mutation + "}")
         page.clock.run_for(900)
         page.clock.resume()
         events = page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics.events")
@@ -1479,7 +1497,7 @@ def live_checks(browser):
               simulated++;
               return !pin.claim() && !second.claim() && !prepare() && simulated===1 && !gestures.length;
           }"""))
-    last_row.locator("[aria-pressed=true]").evaluate("el=>el.replaceWith(el.cloneNode(true))")
+    last_row.locator("[aria-pressed=true]").evaluate("el=>readyReplace(el)")
     check("an outstanding simulated action cannot confirm or repeat on a substituted custom chip",
           page.evaluate("""() => {
               try { pin.confirmed(); return false; } catch(e) { return !pin.claim() && !prepare() && simulated===1 && !gestures.length; }
@@ -1490,7 +1508,7 @@ def live_checks(browser):
         wrapped_chip(shared + unselected(thumb))
         scan_day(continuation,messages=False)
         remember_reaction(target,emoji,variant)
-        chip.first.evaluate("el=>el.replaceWith(el.cloneNode(true))")
+        chip.first.evaluate("el=>readyReplace(el)")
         assert page.evaluate("sent.at(-1).targets.length===1 && sent.at(-1).targets[0].held")
         assert page.evaluate("""() => {
             window.pin=prepare();
@@ -1565,7 +1583,7 @@ def live_checks(browser):
     peer_control = page.locator("li").nth(1).locator(".reaction_test button")
     peer_control.evaluate("el=>el.onclick=()=>el.ariaPressed='false'")
     review = scan(messages=False)
-    chip.evaluate("el=>el.replaceWith(el.cloneNode(true))")
+    chip.evaluate("el=>readyReplace(el)")
     review = page.evaluate("sent.at(-1)")
     exact_keys = [t["key"] for t in review["targets"] if not t["held"]]
     assert exact_keys == [reaction] and len(review["targets"]) == 2
@@ -1580,7 +1598,7 @@ def live_checks(browser):
         page.locator("li").first.locator(".reaction_test").evaluate("el=>el.remove()")
         peer_control.evaluate("el=>el.onclick=()=>el.ariaPressed='false'")
         scan(messages=False)
-        chip.evaluate("el=>el.replaceWith(el.cloneNode(true))")
+        chip.evaluate("el=>readyReplace(el)")
         review = page.evaluate("sent.at(-1)")
         assert [t["key"] for t in review["targets"] if t["held"]] == [eyes_normal]
         start([reaction])
@@ -1617,7 +1635,15 @@ def live_checks(browser):
           simplified_review["state"] == "review" and simplified_review["revision"] > original["revision"] and
           [(t["key"],t["held"],t["controlState"]) for t in simplified_review["targets"]] ==
           [(super_key,True,"simplified")])
-    chip.evaluate("(el,html)=>el.outerHTML=html",SUPER_CHIP)
+    chip.evaluate("""async (el,html)=>{
+        const box=document.createElement('div');
+        box.hidden=true;
+        box.innerHTML=html;
+        document.body.append(box);
+        await Promise.all([...box.querySelectorAll('img')].map(img=>img.decode()));
+        el.replaceWith(...box.childNodes);
+        box.remove();
+    }""", SUPER_CHIP)
     restored = page.evaluate("sent.at(-1)")
     check("a replacement can rebind the original Super Reaction for observation only",
           restored["state"] == "review" and len(restored["targets"]) == 1 and
@@ -1650,11 +1676,11 @@ def live_checks(browser):
 
     wrapped_chip(NORMAL_CHIP)
     scan_day(continuation,messages=False)
-    chip.evaluate("""el=>{
+    chip.evaluate("""async el=>{
         const cover=document.createElement('div');
         cover.style.cssText='position:fixed;inset:0;z-index:999';
         document.body.append(cover);
-        el.replaceWith(el.cloneNode(true));
+        await readyReplace(el);
     }""")
     check("obstructed replacement is recognized but cannot pass the hit test or enter Start",
           page.evaluate("sent.at(-1).state==='review' && sent.at(-1).targets[0].held && "
@@ -1849,7 +1875,7 @@ def live_checks(browser):
         for label, change in (
             ("count", "el.querySelector('.reactionCount_fixture').textContent='2'"),
             ("removal wording", "el.ariaLabel=el.ariaLabel.replace('remove', 'unknown')"),
-            ("replacement", "el.replaceWith(el.cloneNode(true))"),
+            ("replacement", "await readyReplace(el)"),
             ("disappearance", "el.parentElement.remove()"),
             ("persistent animation", "el.classList.add('shakeReaction_test')"),
             ("layout switch", "el.ariaLabel='👀, " + variant + " reaction'"),
@@ -1859,10 +1885,10 @@ def live_checks(browser):
                 scan_day(continuation, messages=False)
                 if dispatched:
                     chip.evaluate("el => el.onclick=()=>{el.ariaPressed='false';"
-                                  "el.parentElement.classList.remove('reactionMe_fixture');" + change + "}")
+                                  "el.parentElement.classList.remove('reactionMe_fixture');" + change.replace("await ","") + "}")
                 start([key])
                 if not dispatched:
-                    chip.evaluate("el => {" + change + "}")
+                    chip.evaluate("async el => {" + change + "}")
                 page.clock.run_for(5100)
                 result = page.evaluate("sent.at(-1)")
                 if dispatched:
@@ -1927,7 +1953,7 @@ def live_checks(browser):
           page.evaluate("sent.at(-1).results[0].outcome === 'Confirmed' && gestures.length === 1"))
 
     for label, change in (
-        ("replaced control", "el.replaceWith(el.cloneNode(true))"),
+        ("replaced control", "await readyReplace(el)"),
         ("strip detached from its bound accessories", "const strip=el.closest('[role=group]');"
          "strip.parentElement.after(strip)"),
         ("ambiguous variant", "el.ariaLabel='👍'"),
@@ -1942,10 +1968,10 @@ def live_checks(browser):
             scan_day(continuation, messages=False)
             if dispatched:
                 chip.evaluate("el => el.onclick=()=>{el.ariaPressed='false';"
-                              "el.parentElement.classList.remove('reactionMe_fixture');" + change + "}")
+                              "el.parentElement.classList.remove('reactionMe_fixture');" + change.replace("await ","") + "}")
             start([grouped_reaction])
             if not dispatched:
-                chip.evaluate("el => {" + change + "}")
+                chip.evaluate("async el => {" + change + "}")
             page.clock.run_for(5000)
             if dispatched:
                 check(label + " after dispatch is unknown", page.evaluate(
