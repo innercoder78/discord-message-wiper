@@ -32,7 +32,7 @@ def audit(package):
     assert set(manifest) == {"manifest_version", "name", "version", "description", "permissions",
                              "host_permissions", "icons", "action"}
     assert set(manifest["action"]) == {"default_title", "default_icon", "default_popup"}
-    assert manifest["manifest_version"] == 3 and manifest["version"] == "1.2.0"
+    assert manifest["manifest_version"] == 3 and manifest["version"] == "2.0"
     assert manifest["permissions"] == ["activeTab", "scripting"] and manifest["host_permissions"] == []
     assert manifest["action"]["default_popup"] == "popup/popup.html"
     assert {p.relative_to(package).as_posix() for p in package.rglob("*") if p.is_file()} == set(FILES)
@@ -53,7 +53,7 @@ def audit(package):
     scripts.update(package / "live" / name for name in ("dom.js", "trace.js", "session.js", "panel.js", "diagnostics.js"))
     assert scripts == set(package.rglob("*.js"))
     forbidden = re.compile(r"\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|"
-                           r"sendBeacon|localStorage|sessionStorage|indexedDB|cookie|caches|postMessage|"
+                           r"sendBeacon|sessionStorage|indexedDB|cookie|caches|postMessage|"
                            r"innerHTML|outerHTML|insertAdjacentHTML|"
                            r"contentWindow|eval|Function|Worker|importScripts|import|require)\s*\b|"
                            r"\.(?:opener|parent)\s*\.|createElement\(['\"](?:script|iframe|a|img)['\"]")
@@ -64,6 +64,14 @@ def audit(package):
             assert "URL.createObjectURL(file)" in source and "JSON.stringify(report,null,2)" in source
             assert 'download="discord-wiper-diagnostics.json"' in (package / "popup/popup.html").read_text()
         assert not forbidden.search(source), script.name
+        if script.name == "popup.js":
+            assert source.count("localStorage") == 3
+            assert "discordWiperDebugMode" in source
+            assert "localStorage.getItem(DEBUG_KEY)" in source
+            assert "localStorage.setItem(DEBUG_KEY, '1')" in source
+            assert "localStorage.removeItem(DEBUG_KEY)" in source
+        else:
+            assert "localStorage" not in source
     diagnostic = (package / "live/diagnostics.js").read_text()
     trace = (package / "live/trace.js").read_text()
     assert "new MutationObserver(" in trace
@@ -73,7 +81,7 @@ def audit(package):
     archived = Path(__file__).parent / "preview"
     gesture = re.compile(r"\b(?:chrome|browser)\s*\.|\b(?:dispatchEvent|MouseEvent|PointerEvent)\b|\.click\s*\(")
     for script in archived.glob("*.js"):
-        assert not forbidden.search(script.read_text()) and not gesture.search(script.read_text()), script.name
+        assert not forbidden.search(script.read_text()) and "localStorage" not in script.read_text() and not gesture.search(script.read_text()), script.name
     for css in package.rglob("*.css"):
         assert not re.search(r"@import|url\s*\(", css.read_text(), re.I)
     for image in [*manifest["icons"].values(), *manifest["action"]["default_icon"].values()]:

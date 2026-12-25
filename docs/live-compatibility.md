@@ -5,8 +5,8 @@ The adapters target the English desktop Discord Web layout. The previous impleme
 | Surface | Evidence required in the open tab | Live status |
 | --- | --- | --- |
 | One-on-one DM | DM route, selected conversation link with one peer identity, profile toggle in the chat header, identifiable operator, writable composer, unique primary history and channel-qualified message IDs | Test 15 observed automatic inspection of simplified rows and recognition of custom reactions. Automatic deletion remains unverified |
-| Ordinary server text | Guild and channel route, selected link for that exact guild and channel, positively labelled text-channel icon, operator, writable composer and unique primary history with matching channel-qualified rows | Owner observed Test 8 stop at a hidden More. End-to-end actions unverified |
-| Group DM, announcement, thread, forum or voice chat | No adapter | Unavailable |
+| Ordinary server text | Guild and channel route, selected link for that exact guild and channel, positively labelled text-channel icon, operator, writable composer and unique primary history with matching channel-qualified rows | Listed only while Debug Mode is on. Owner observed Test 8 stop at a hidden More. End-to-end actions unverified. Channel deletion remains on hold |
+| Group DM, announcement, thread, forum or voice chat | No adapter | Listed only while Debug Mode is on. Scan remains unavailable |
 | Extra histories, unknown types and conflicting identity | Scan stops when it cannot bind a single supported scope | Unavailable |
 
 ## What changed after the original DM implementation
@@ -510,6 +510,18 @@ If closure precedes observer delivery or conflicting evidence prevents identific
 **Empty dates.** The old focus selector exposed the native empty template on pointer focus. In Windows Chrome for Testing the original popup showed `dd-----yyyy` with either picker open. The revised popup showed **Select date** in each open picker test. Keyboard editing exposes the native segments. Partial or invalid input remains distinguishable through native validity, even without a canonical value. The calendar indicator, localized selection, local date comparisons and Everything settings remain native or unchanged. Brave still needs a visual check.
 
 **Next inspection.** In a refreshed controlled DM, leave the profile sidebar visible. Enable recording, both operations and Everything, supply the exact Display Name and open review once. Let the scan settle without interacting. Compare loaded, eligible and held counts. If it stops, use **Scan again** in that same panel once. Close and export in the same conversation. Check attempt numbers, focus, offsets, comparison category and holds. Separately open, cancel, select and clear both date fields. Never confirm or start an action. Share only sanitized counts and categories. Live compatibility and release remain unverified.
+
+## Version 2.0.0 conversation types and Debug Mode
+
+**Release notes.** The default conversation-type control lists only Direct Messages. A small checkbox at the bottom of the Discord Message Wiper panel, labeled **Enable Debug Mode**, unlocks the other conversation types the extension already recognizes. The label is 12-pixel text matching the 12-pixel checkbox. The checkbox is unchecked by default. Its state persists in the popup’s local storage as `discordWiperDebugMode`. Turning the checkbox on or off updates the conversation-type control immediately. When Debug Mode is on, the other types appear with no “Planned Feature” or “unavailable” label. The extension version in `manifest.json` is 2.0.0.
+
+**What Debug Mode unlocks.** Checking the box lists Group Direct Messages, Server Text Channels, Announcement Channels, Public Threads, Private Threads, Forum Posts and Voice Channel Text Chat alongside Direct Messages. Selecting Server Text Channels runs the existing scan and review. Types without a live adapter remain unable to start a scan. Debug Mode does not enable Moderator Mode, bulk execution, or any other unapproved path.
+
+**What Debug Mode does not enable.** Normal mode continues to never delete others’ messages, even for moderators. The existing confirmation, ownership enforcement, unresolved-action protections, experimental single-target restrictions and pacing remain in place. Channel and server deletion remain on hold until the virtualized row-recycle case is solved. The checkbox only unlocks inspection of those types.
+
+**Offline validation.** Playwright Chromium passed 1,693 checks. The headed installed suite passed 15 checks, then stopped at a native focus-event assertion that also failed on verified main in this environment. Chromium fixture results do not establish signed-in Brave compatibility.
+
+**Next controlled Brave test.** Load the unpacked extension. Confirm that Conversation type lists only Direct Messages and that Enable Debug Mode is unchecked. Check Enable Debug Mode and confirm the other recognized types appear without an unavailable label. Close and reopen the panel and confirm the checkbox stayed checked. Leave Start untouched. Share only the observed control labels and checkbox state. Signed-in Brave compatibility remains unverified.
 
 ## Test 39 presentation animation with live control-count drift
 

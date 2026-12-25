@@ -4,6 +4,38 @@
   if (location.protocol !== 'chrome-extension:') return;
   let pending = false, inspecting = false;
   const recording = () => $('record-diagnostics').checked;
+  const DEBUG_KEY = 'discordWiperDebugMode';
+  const KINDS = [
+    ['one-to-one', 'Direct Messages'],
+    ['group-dm', 'Group Direct Messages'],
+    ['server-text', 'Server Text Channels'],
+    ['server-announcement', 'Announcement Channels'],
+    ['public-thread', 'Public Threads'],
+    ['private-thread', 'Private Threads'],
+    ['forum-post', 'Forum Posts'],
+    ['voice-chat', 'Voice Channel Text Chat'],
+  ];
+  function debugEnabled() {
+    try { return localStorage.getItem(DEBUG_KEY) === '1'; } catch { return false; }
+  }
+  function persistDebug(on) {
+    try {
+      if (on) localStorage.setItem(DEBUG_KEY, '1');
+      else localStorage.removeItem(DEBUG_KEY);
+    } catch {}
+  }
+  function applyKinds() {
+    const select = $('kind');
+    const previous = select.value;
+    const kinds = $('debug-mode').checked ? KINDS : KINDS.slice(0, 1);
+    select.replaceChildren(...kinds.map(([value, label]) => {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = label;
+      return option;
+    }));
+    select.value = kinds.some(([value]) => value === previous) ? previous : 'one-to-one';
+  }
   // Chromium also returns an empty value for incomplete native segments.
   // Recheck on blur even when the edit produced no input event.
   for (const field of [$('from'),$('to')]) {
@@ -53,7 +85,8 @@
     $('export-diagnostics').disabled = inspecting || pending;
     $('from').disabled = f.everything;
     $('to').disabled = f.everything;
-    const valid = ['one-to-one','server-text'].includes(f.kind) && (!f.messages || f.displayName.trim()) && (f.everything || f.from <= f.to) && (f.messages || f.reactions);
+    const allowed = $('debug-mode').checked ? ['one-to-one','server-text'] : ['one-to-one'];
+    const valid = allowed.includes(f.kind) && (!f.messages || f.displayName.trim()) && (f.everything || f.from <= f.to) && (f.messages || f.reactions);
     $('scan').disabled = inspecting || pending || !valid;
   }
   $('settings').addEventListener('input', () => {
@@ -160,5 +193,12 @@
   }
   $('run-diagnostics').onclick = () => inspect(true);
   $('export-diagnostics').onclick = () => inspect(false);
+  $('debug-mode').checked = debugEnabled();
+  applyKinds();
+  $('debug-mode').addEventListener('change', () => {
+    persistDebug($('debug-mode').checked);
+    applyKinds();
+    refresh();
+  });
   refresh();
 })();

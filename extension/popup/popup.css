@@ -137,4 +137,16 @@ button:disabled { cursor: default; }
 #scan { width: 100%; margin-top: 10px; }
 #scan:enabled { background: var(--primary); color: white; }
 #status { margin-bottom: 6px; font-weight: 600; }
+label.debug-mode {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 12px;
+  color: var(--muted);
+  align-items: center;
+}
+label.debug-mode input[type=checkbox] {
+  width: 12px;
+  height: 12px;
+  margin: 0;
+}
 [hidden] { display: none !important; }

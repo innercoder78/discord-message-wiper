@@ -568,7 +568,9 @@ def diagnostic_checks(browser):
                 const window = {close:() => document.body.dataset.closed='true'};
             """ + popup_js + "}", sources)
             assert popup.get_by_label("Record Diagnostics", exact=True).count() == 1
-            assert popup.get_by_role("checkbox").count() == 4
+            assert popup.get_by_role("checkbox").count() == 5
+            assert not popup.get_by_label("Enable Debug Mode").is_checked()
+            assert popup.locator("#kind option").evaluate_all("options => options.map(o => o.textContent)") == ["Direct Messages"]
             assert not popup.get_by_label("Record Diagnostics").is_checked()
 
         def download():
@@ -748,4 +750,220 @@ def diagnostic_checks(browser):
         status_after_export("Could not start the JSON download")
         assert len(unexpected_downloads) == 1
         record("an export failure is visible and leaves the retained report available")
+    return checked
+
+
+DEBUG_KINDS = [
+    ["one-to-one", "Direct Messages"],
+    ["group-dm", "Group Direct Messages"],
+    ["server-text", "Server Text Channels"],
+    ["server-announcement", "Announcement Channels"],
+    ["public-thread", "Public Threads"],
+    ["private-thread", "Private Threads"],
+    ["forum-post", "Forum Posts"],
+    ["voice-chat", "Voice Channel Text Chat"],
+]
+
+
+def debug_mode_checks(browser):
+    checked = 0
+
+    def record(label):
+        nonlocal checked
+        checked += 1
+        print("PASS  " + label)
+
+    with browser.new_context(offline=True, service_workers="block") as ctx:
+        page = ctx.new_page()
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        context_requests = []
+        ctx.on("request", lambda request: context_requests.append(request.url))
+
+        def route(request):
+            if request.request.is_navigation_request():
+                request.fulfill(body="<html><body></body></html>", content_type="text/html")
+            else:
+                request.fulfill(body='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"/>',
+                                content_type="image/svg+xml")
+
+        ctx.route("**/*", route)
+        popup_dir = ROOT / "extension/popup"
+        fixture_url = "https://discord.com/popup/popup.html"
+        for resource in ("popup.html", "popup.css", "popup.js"):
+            ctx.route("https://discord.com/popup/" + resource, lambda r: r.fulfill(
+                path=popup_dir / r.request.url.rsplit("/", 1)[1]))
+        ctx.route("https://discord.com/live/filters.js", lambda r: r.fulfill(path=ROOT / "extension/live/filters.js"))
+        popup_js = (popup_dir / "popup.js").read_text()
+        sources = {p.name: p.read_text() for p in (ROOT / "extension/live").glob("*.js")}
+
+        def scene(dm=True):
+            path, html = scene_markup(dm)
+            page.goto("https://discord.com" + path)
+            page.set_content(html)
+            page.evaluate("""() => {
+                window.clicks = 0;
+                document.addEventListener('click', event => {
+                    if (event.target.closest('li,[role=menu],[role=dialog]')) window.clicks++;
+                }, true);
+            }""")
+
+        def open_popup():
+            with page.expect_popup() as opened:
+                page.evaluate("void window.open('about:blank')")
+            popup = opened.value
+            popup.bring_to_front()
+            popup.goto(fixture_url)
+            popup.evaluate("""sources => {
+                const target = globalThis.opener;
+                globalThis.docId = 'fixture-document';
+                const chrome = {
+                    tabs:{query:async () => [{id:1, url:target.location.href}]},
+                    scripting:{executeScript:async ({files,func,args,target:destination}) => {
+                        if (destination.documentIds && destination.documentIds[0] !== globalThis.docId) throw Error();
+                        for (const path of files || []) target.eval(sources[path.split('/').pop()]);
+                        const result = func && target.eval('(' + func.toString() + ')')(...(args || []));
+                        return [{documentId:globalThis.docId, result}];
+                    }},
+                    runtime:{getManifest:() => ({version:'2.0'})}
+                };
+                const location = {protocol:'chrome-extension:'};
+                const window = {close:() => document.body.dataset.closed='true'};
+            """ + popup_js + "}", sources)
+            return popup
+
+        def kinds(popup):
+            return popup.locator("#kind option").evaluate_all(
+                "options => options.map(o => [o.value, o.disabled, o.textContent])")
+
+        def labels_clean(popup):
+            return popup.locator("#kind").evaluate(
+                """select => ![...select.options].some(o => /Planned Feature|unavailable/i.test(o.textContent))
+                    && !/Planned Feature|unavailable/i.test(select.textContent)""")
+
+        scene(True)
+        popup = open_popup()
+        assert not popup.get_by_label("Enable Debug Mode").is_checked()
+        assert kinds(popup) == [["one-to-one", False, "Direct Messages"]]
+        assert labels_clean(popup)
+        box = popup.locator("#debug-mode").bounding_box()
+        label_size = popup.locator("label.debug-mode").evaluate("el => parseFloat(getComputedStyle(el).fontSize)")
+        assert box and box["width"] <= 14 and box["height"] <= 14 and label_size <= 12
+        record("default conversation-type control lists only Direct Messages with Debug Mode unchecked")
+
+        popup.get_by_label("Enable Debug Mode").check()
+        assert popup.get_by_label("Enable Debug Mode").is_checked()
+        assert kinds(popup) == [[value, False, label] for value, label in DEBUG_KINDS]
+        assert labels_clean(popup)
+        record("checking Debug Mode lists recognized conversation types without unavailable labels")
+
+        popup.get_by_label("Enable Debug Mode").uncheck()
+        assert kinds(popup) == [["one-to-one", False, "Direct Messages"]]
+        record("unchecking Debug Mode returns the conversation-type control to Direct Messages only")
+
+        popup.get_by_label("Enable Debug Mode").check()
+        popup.close()
+        popup = open_popup()
+        assert popup.get_by_label("Enable Debug Mode").is_checked()
+        assert kinds(popup) == [[value, False, label] for value, label in DEBUG_KINDS]
+        record("Debug Mode checked state persists after closing and reopening the panel")
+
+        popup.close()
+        restarted = ctx.new_page()
+        page.close()
+        page = restarted
+        scene(True)
+        popup = open_popup()
+        assert popup.get_by_label("Enable Debug Mode").is_checked()
+        assert kinds(popup) == [[value, False, label] for value, label in DEBUG_KINDS]
+        record("Debug Mode checked state persists across a simulated session restart")
+
+        popup.locator("#kind").select_option("server-text")
+        popup.get_by_label("Everything currently loaded").check()
+        popup.get_by_label("Exact Display Name for message deletion").fill("Same name")
+        assert popup.locator("#scan").is_enabled()
+        popup.close()
+        scene(False)
+        popup = open_popup()
+        assert popup.get_by_label("Enable Debug Mode").is_checked()
+        popup.locator("#kind").select_option("server-text")
+        popup.get_by_label("Everything currently loaded").check()
+        popup.get_by_label("Exact Display Name for message deletion").fill("Same name")
+        popup.get_by_role("button", name="Open review in Discord").click()
+        popup.locator("body[data-closed=true]").wait_for(timeout=5000)
+        page.bring_to_front()
+        ui = Panel(page)
+        ui.wait("standalone reaction")
+        panel_text = ui.text()
+        assert "Moderator Mode" not in panel_text and "MODERATOR DELETE" not in panel_text
+        assert page.evaluate("window.clicks === 0")
+        ui.click("Close review")
+        record("selecting a non-DM type in Debug Mode runs existing scan and review without Moderator Mode")
+
+        popup = open_popup()
+        popup.locator("#kind").select_option("group-dm")
+        popup.get_by_label("Everything currently loaded").check()
+        popup.get_by_label("Exact Display Name for message deletion").fill("Same name")
+        assert popup.locator("#scan").is_disabled()
+        assert page.evaluate("window.clicks === 0")
+        popup.close()
+        record("selecting an unrecognized adapter type in Debug Mode does not enable an unapproved path")
+
+        popup = open_popup()
+        popup.get_by_label("Enable Debug Mode").uncheck()
+        popup.close()
+        reviews = []
+        for recording in (False, True):
+            scene(True)
+            popup = open_popup()
+            assert not popup.get_by_label("Enable Debug Mode").is_checked()
+            assert kinds(popup) == [["one-to-one", False, "Direct Messages"]]
+            popup.get_by_label("Everything currently loaded").check()
+            popup.get_by_label("Exact Display Name for message deletion").fill("Same name")
+            if recording:
+                popup.get_by_label("Record Diagnostics").check()
+            popup.get_by_role("button", name="Open review in Discord").click()
+            popup.locator("body[data-closed=true]").wait_for(timeout=5000)
+            page.bring_to_front()
+            ui = Panel(page)
+            ui.wait("standalone reaction")
+            text = ui.text()
+            assert "Moderator Mode" not in text
+            assert page.evaluate("window.clicks === 0")
+            reviews.append(text)
+            ui.click("Close review")
+            popup.close()
+        def counts(text):
+            return [line for line in text.splitlines() if "message" in line or "reaction" in line or "loaded rows" in line]
+        assert counts(reviews[0]) == counts(reviews[1])
+        record("existing Direct Message scan and review remain unchanged with recording parity and zero dispatches")
+
+        scene(True)
+        popup = open_popup()
+        popup.get_by_label("Everything currently loaded").check()
+        popup.get_by_label("Exact Display Name for message deletion").fill("Same name")
+        popup.get_by_role("button", name="Open review in Discord").click()
+        popup.locator("body[data-closed=true]").wait_for(timeout=5000)
+        page.bring_to_front()
+        ui = Panel(page)
+        ui.wait("standalone reaction")
+        assert ui.evaluate("""function(){
+            const start=[...this.querySelectorAll('button')].find(el=>el.textContent.trim()==='Start');
+            const typed=[...this.querySelectorAll('label')].find(el=>el.textContent.includes('Type DELETE to confirm'));
+            return Boolean(start && start.disabled && typed);
+        }""")
+        assert page.evaluate("window.clicks === 0")
+        ui.click("Close review")
+        popup.close()
+        record("existing Direct Message confirmation path still gates Start")
+
+        manifest = json.loads((ROOT / "extension/manifest.json").read_text())
+        assert manifest["version"] == "2.0"
+        assert manifest["permissions"] == ["activeTab", "scripting"] and manifest["host_permissions"] == []
+        record("manifest.json version is 2.0 with unchanged permissions")
+
+        assert not errors, errors
+        unexpected = [url for url in context_requests if not url.startswith((
+            "https://discord.com/", "https://cdn.discordapp.com/"))]
+        assert not unexpected, unexpected
     return checked
