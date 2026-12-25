@@ -2914,4 +2914,182 @@ def review_animation_checks(browser):
         ev("controls[1].ariaPressed='false'")
         assert ev("sent.at(-1).state==='ended'")
         done("selection change after a held live control-count drift still invalidates")
+
+        def group_node():
+            ev("window.group=controls[0].parentElement")
+
+        def insert_hidden_svg():
+            ev("""()=>{
+                window.temp=document.createElementNS('http://www.w3.org/2000/svg','svg');
+                temp.setAttribute('aria-hidden','true');
+                temp.setAttribute('width','16');
+                temp.setAttribute('height','16');
+                group.append(temp);
+            }""")
+
+        def insert_vector_svg():
+            ev("""()=>{
+                window.temp=document.createElementNS('http://www.w3.org/2000/svg','svg');
+                temp.setAttribute('aria-hidden','true');
+                temp.innerHTML='<use href="#spark"></use><image href="/assets/paint.png" width="4" height="4"></image>';
+                group.append(temp);
+            }""")
+
+        def insert_extra_control():
+            ev("""()=>{
+                window.extra=document.createElement('div');
+                extra.className='reactionInner_fixture';
+                extra.setAttribute('role','button');
+                extra.setAttribute('tabindex','0');
+                extra.setAttribute('aria-pressed','false');
+                extra.setAttribute('aria-expanded','false');
+                extra.setAttribute('aria-disabled','false');
+                group.append(extra);
+            }""")
+
+        def restore_group():
+            ev("""()=>{
+                window.temp?.remove();
+                window.extra?.remove();
+                group.classList.remove('shakeReaction_fixture');
+                art.classList.remove('hideEmoji_fixture');
+            }""")
+
+        # Temporary animation shapes inside an already-verified group must not
+        # invalidate a settled review or let the timeout exclude the strip.
+        for record in (True, False):
+            start(owner_markup, record, multiple=True)
+            first, before, identities = reaction_snapshot()
+            group_node()
+            hover()
+            insert_hidden_svg()
+            during, during_counts, during_identities = reaction_snapshot()
+            assert during["state"] == "review" and during["suspended"]
+            assert during_counts["reactions"] == before["reactions"]
+            assert during_counts["recognized"] == before["recognized"]
+            assert during_identities == identities
+            advance(1100)
+            held_review, held_counts, held_identities = assert_stable(before, identities, True)
+            assert held_review["revision"] >= 2
+            if record:
+                events = ev(attempt + ".events")
+                assert any(e["type"] == "presentation animation held" for e in events)
+                assert not any(e.get("disposition") == "exclude strip" for e in events
+                               if e["type"] == "review strip comparison")
+                assert not any(e["type"] == "review animation timeout" for e in events)
+            else:
+                assert not ev("discordWiperDiagnostics.latest()")
+            restore_group()
+            page.mouse.move(1, 1)
+            advance(160)
+            recovered, recovered_counts, recovered_identities = assert_stable(
+                before, identities, False)
+            assert recovered_identities == identities
+            done(f"settled review holds through temporary aria-hidden SVG · recording {record}")
+
+        start(owner_markup, True, multiple=True)
+        first, before, identities = reaction_snapshot()
+        group_node()
+        hover()
+        insert_vector_svg()
+        advance(1100)
+        assert_stable(before, identities, True)
+        ev("group.classList.add('shakeReaction_fixture')")
+        advance(50)
+        assert_stable(before, identities, True)
+        restore_group()
+        page.mouse.move(1, 1)
+        advance(160)
+        assert_stable(before, identities, False)
+        done("settled review holds through SVG with use or image and animation class")
+
+        start(owner_markup, True, multiple=True)
+        first, before, identities = reaction_snapshot()
+        group_node()
+        hover()
+        insert_extra_control()
+        during = ev("sent.at(-1)")
+        assert during["state"] == "review" and during["suspended"]
+        assert during["counts"]["reactions"] == before["reactions"]
+        advance(1100)
+        assert_stable(before, identities, True, hits=False)
+        restore_group()
+        page.mouse.move(1, 1)
+        advance(160)
+        assert_stable(before, identities, False)
+        done("temporary control-count difference under the verified group stays held")
+
+        start(owner_markup, True, multiple=True)
+        first, before, identities = reaction_snapshot()
+        group_node()
+        hover()
+        unmarked_nested()
+        advance(15)
+        ev("html=>nested.innerHTML=html", unmarked_svg())
+        advance(1100)
+        assert_stable(before, identities, True)
+        ev("nested.replaceChildren();shell.remove();layer.remove()")
+        insert_hidden_svg()
+        advance(1100)
+        assert_stable(before, identities, True)
+        restore_group()
+        page.mouse.move(1, 1)
+        advance(160)
+        assert_stable(before, identities, False)
+        done("animation timeout does not exclude a temporary group SVG after a held hover")
+
+        start(custom)
+        custom_first, custom_before, custom_identities = reaction_snapshot()
+        group_node()
+        hover()
+        insert_vector_svg()
+        advance(1100)
+        assert_stable(custom_before, custom_identities, True)
+        restore_group()
+        page.mouse.move(1, 1)
+        advance(160)
+        assert_stable(custom_before, custom_identities, False)
+        done("custom emoji temporary group SVG keeps counts")
+
+        start(owner_markup, True, multiple=True)
+        group_node()
+        hover()
+        insert_hidden_svg()
+        advance(1100)
+        assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+        ev("controls[1].ariaPressed='false'")
+        assert ev("sent.at(-1).state==='ended'")
+        done("selection change during a temporary group SVG still invalidates")
+
+        start(owner_markup, True, multiple=True)
+        group_node()
+        hover()
+        insert_hidden_svg()
+        advance(200)
+        ev("controls[1].closest('.reaction_fixture').classList.remove('reactionMe_fixture')")
+        assert ev("sent.at(-1).state==='ended'")
+        done("ownership change during a temporary group SVG still invalidates")
+
+        start(owner_markup, True, multiple=True)
+        group_node()
+        hover()
+        insert_hidden_svg()
+        advance(200)
+        ev("""()=>{
+            const img=controls[1].querySelector('img');
+            img.alt='👍';
+            img.dataset.name='👍';
+        }""")
+        assert ev("sent.at(-1).state==='ended'")
+        done("identity change during a temporary group SVG still invalidates")
+
+        start(owner_markup, True, multiple=True)
+        group_node()
+        hover()
+        insert_hidden_svg()
+        ev("""()=>{
+            temp.innerHTML='<use href="javascript:SecretUrl"></use>';
+        }""")
+        assert ev("sent.at(-1).state==='ended'")
+        done("temporary group SVG still rejects an unsafe scheme")
     return passed

@@ -65,6 +65,12 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 
 ## Recorded validation
 
+### Temporary reaction animation shapes
+
+On this Linux environment, Python 3.12.3, Playwright 1.66.1 and Chrome for Testing 161.0.8219.4, `python -X utf8 tests/run.py` passed **1,718 checks with zero failures**. The headed installed suite passed 18 checks, then stopped at a native focus-event assertion. Signed-in Brave remains unverified.
+
+An already-settled review stays valid when a verified reaction’s group temporarily shows an aria-hidden SVG with no use or image, an SVG with a use or image, or an animation class. A temporary difference in the number of controls under the group is also held. The animation timeout does not exclude the strip for those temporary shapes. When the original shape returns, the review stays valid. A real change to identity, ownership, or selection still invalidates. Existing Direct Message scan, review, and confirmation paths remain in place. Recording parity and zero destructive dispatches are required. See [Temporary reaction animation shapes](../docs/live-compatibility.md#temporary-reaction-animation-shapes).
+
 ### Review panel text
 
 On this Linux environment, Python 3.12.3, Playwright 1.66.1 and Chrome for Testing 161.0.8219.4, `python -X utf8 tests/run.py` passed **1,708 checks with zero failures**. The headed installed suite passed 18 checks, including the simplified normal-mode counts and the Debug Mode structured summary on the installed review paths that ran, then stopped at a native focus-event assertion. Signed-in Brave remains unverified.

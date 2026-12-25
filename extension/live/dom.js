@@ -667,6 +667,98 @@
     }
     return true;
   }
+  function verifiedReactionChip(prior, node) {
+    if (!prior?.chips || !node) return null;
+    const el = node instanceof Element ? node : node.parentElement;
+    if (!el) return null;
+    return prior.chips.find(({group, control}) =>
+      el === group || el === control || group.contains(el) || control.contains(el)) || null;
+  }
+  function settledChipNode(prior, node) {
+    if (!prior?.chips || !(node instanceof Element)) return false;
+    return prior.chips.some(({group, control}) => {
+      if (node === group || node === control) return true;
+      const img = control.querySelector('img');
+      const count = control.querySelector(countMarker);
+      return node === img || node === count || !!(img && img.contains(node)) ||
+        !!(count && count.contains(node));
+    });
+  }
+  function extraGroupControl(prior, node) {
+    if (!(node instanceof Element) || settledChipNode(prior, node)) return false;
+    if (prior?.chips?.some(({control}) => control === node || control.contains(node))) return false;
+    // Removed temporary controls are detached, so containment cannot be required.
+    return node.matches('[aria-pressed],button[aria-pressed],[role="button"][aria-pressed]');
+  }
+  function temporaryGroupRoot(prior, root) {
+    if (!(root instanceof Element)) {
+      return root?.nodeType === Node.COMMENT_NODE ||
+        (root?.nodeType === Node.TEXT_NODE && root.length <= 128 && !/[^\t\n\f\r ]/.test(root.data));
+    }
+    return root instanceof SVGElement && root.localName === 'svg' || extraGroupControl(prior, root);
+  }
+  function temporaryGroupShape(group, records = []) {
+    if (!group) return false;
+    if (animationObserved(group, records)) return true;
+    if (group.querySelector('svg')) return true;
+    const controls = [...group.querySelectorAll('button,[role="button"],[aria-pressed]')]
+      .filter(el => !el.closest(addReaction));
+    return controls.length > 1;
+  }
+  // Temporary animation trees inside an already-verified group can rewrite
+  // into SVG, vector references or extra controls. Unsafe schemes, interactive
+  // nodes that are not extra reaction controls, foreignObject content, text
+  // and identity attributes still fail.
+  function temporaryPresentationFailure(root, prior, budget) {
+    if (!(root instanceof Element) && root?.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) {
+      if (root?.nodeType === Node.COMMENT_NODE ||
+          (root?.nodeType === Node.TEXT_NODE && root.length <= 128 && !/[^\t\n\f\r ]/.test(root.data))) {
+        return;
+      }
+      return {node:root,rule:'non-element'};
+    }
+    const walker = document.createTreeWalker(root);
+    for (let node = root; node; node = walker.nextNode()) {
+      if (budget && --budget.left < 0) return {limited:true};
+      if (!(node instanceof Element)) {
+        if (node.parentElement && settledChipNode(prior, node.parentElement)) continue;
+        if (node.nodeType === Node.COMMENT_NODE ||
+            (node.nodeType === Node.TEXT_NODE && node.length <= 128 && !/[^\t\n\f\r ]/.test(node.data))) continue;
+        return {node,rule:'non-element'};
+      }
+      if (settledChipNode(prior, node)) continue;
+      const extra = extraGroupControl(prior, node) ||
+        !!(node.parentElement && extraGroupControl(prior, node.closest('[aria-pressed],[role="button"],button')));
+      const allowedReference = presentationVectorReference(node);
+      if (node.matches(resourceSelector) && !allowedReference) {
+        return {node,rule:'resource element',
+          attribute:unsafeVectorReference(node) ? 'external resource' : undefined,
+          shape:vectorReferenceShape(node)};
+      }
+      if (node.matches(interactiveSelector) && !extra) {
+        return {node,rule:'interactive element'};
+      }
+      if (!(node instanceof SVGElement) && !node.matches('div,span,canvas') && !extra) {
+        return {node,rule:'unsupported element'};
+      }
+      if (reactionOwner(node) && !extra) return {node,rule:'ownership marker'};
+      if (node.matches(countMarker)) return {node,rule:'count marker'};
+      for (const name of node.getAttributeNames()) {
+        if (extra && ['class','style','role','tabindex','aria-pressed','aria-expanded','aria-disabled',
+              'aria-hidden','aria-label'].includes(name)) continue;
+        if (decorativeAttribute(node, name, true)) continue;
+        return {node,rule:'unsupported attribute',attribute:attributeKind(name)};
+      }
+    }
+  }
+  function verifiedGroupsSafe(prior) {
+    if (!prior?.chips || !presentationLayersSafe(prior)) return false;
+    for (const {control, group} of prior.chips) {
+      if (!control?.isConnected || !group?.isConnected) return false;
+      if (temporaryPresentationFailure(group, prior)) return false;
+    }
+    return true;
+  }
   function artworkChange(r,prior,budget) {
     const layer = (r.target.closest ? r.target : r.target.parentElement)?.closest(layerSelector);
     const known = prior.layers.get(layer);
@@ -674,11 +766,24 @@
       layer.getAttribute('aria-hidden') === 'true';
     const attached = !!(layer && prior.chips.some(({control}) => control.contains(layer)));
     const unmarked = !!(layer && layer.getAttribute('aria-hidden') !== 'true');
+    const groupChip = verifiedReactionChip(prior, r.target);
+    const inVerifiedGroup = !!(groupChip && (groupChip.group === r.target ||
+      groupChip.group.contains(r.target) || groupChip.control.contains(r.target)));
+    // Keep the existing effects-wrapper diagnostics. Temporary shapes that
+    // rewrite the verified group itself, outside those wrappers, use the
+    // group presentation rule. Writes on the original control, image or
+    // count stay on the earlier identity path.
+    const groupPresentation = !!(!layer && inVerifiedGroup);
+    const groupAttributePresentation = !!(groupPresentation && r.target instanceof Element &&
+      !settledChipNode(prior, r.target));
     const result = {layer,previous:!!known,formatting,unmarked:unmarked || undefined};
     // aria-hidden still controls the formatting exception. Presentation
     // references are accepted inside an attached scanned-control wrapper
-    // even when that wrapper is unmarked.
-    const presentation = !!(attached && (!known || known.parent === layer.parentElement));
+    // even when that wrapper is unmarked. Temporary animation trees inside
+    // an already-verified reaction group use the same presentation rule.
+    const presentation = !!(groupAttributePresentation ||
+      (attached && (!known || known.parent === layer.parentElement)));
+    const groupSafe = () => !temporaryPresentationFailure(groupChip.group, prior, budget);
     if (r.attributeNamespace) {
       // Namespaced href on <use> or <image> is presentation-only inside an
       // attached effects wrapper. Unverified effects still need a local fragment
@@ -686,7 +791,7 @@
       if (presentation && r.target instanceof Element &&
           (r.attributeName === 'href' || r.attributeName === 'xlink:href') &&
           presentationVectorReference(r.target) &&
-          !decorativeFailure(layer, formatting, budget, true)) {
+          (groupAttributePresentation ? groupSafe() : !decorativeFailure(layer, formatting, budget, true))) {
         return {...result,category:'verified decorative presentation',
           fragment:localVectorReference(r.target) || undefined,
           asset:presentationAssetReference(r.target) || undefined,
@@ -720,7 +825,7 @@
       // change identity. Dangerous attributes still fail the structural walk.
       if (presentation && r.target instanceof Element &&
           decorativeAttribute(r.target, r.attributeName, true) &&
-          !decorativeFailure(layer, formatting, budget, true)) {
+          (groupAttributePresentation ? groupSafe() : !decorativeFailure(layer, formatting, budget, true))) {
         return {...result,category:'verified decorative presentation',
           fragment:localVectorReference(r.target) || undefined,
           asset:presentationAssetReference(r.target) || undefined,
@@ -743,7 +848,9 @@
         // A tracked effects wrapper leaves the control on removal. Its earlier
         // presentation references must use the same acceptance rule as insertion.
         const removedPresentation = !!(cleanup && root.matches?.(layerSelector));
-        const failure = decorativeFailure(root,formatting ||
+        const temporaryRoot = groupPresentation && temporaryGroupRoot(prior, root);
+        const failure = temporaryRoot ? temporaryPresentationFailure(root, prior, budget) :
+          decorativeFailure(root,formatting ||
           (cleanup?.formatting && cleanup.parent === r.target && root.matches(layerSelector) &&
            root.getAttribute('aria-hidden') === 'true'),budget,
           presentation || !!inserted || removedPresentation);
@@ -752,7 +859,9 @@
             root.getAttribute('aria-hidden') !== 'true') || undefined,
           pending:pendingVectorReference(failure.node) || treeHasPendingReference(root) || undefined,
           shape:failure.shape};
-        if (!layer && !root.matches?.(layerSelector)) return {...result,source,root,node:root,rule:'missing layer'};
+        if (!layer && !root.matches?.(layerSelector) && !temporaryRoot) {
+          return {...result,source,root,node:root,rule:'missing layer'};
+        }
       }
     }
     if (result.layerFailure) return {...result,source:'enclosing layer',...result.layerFailure,
@@ -1280,5 +1389,5 @@
     accountSources, rowSelectors,
     headerSelector, toolbarSelector, headerRegions, dmHeaderEvidence, channelIconNames, reactionPlacement, controls,
     rowId, nested, historySelector, panelSelector, stripSelector, profileSelector, settingsSelector, wrapperSelector,
-    composerSelector, reactionSelector, messageWrapper, addReaction, animationObserved, artworkChange, rememberLayers, seedLayers, decorativeState, presentationLayersSafe, layerSelector, reactionOwner});
+    composerSelector, reactionSelector, messageWrapper, addReaction, animationObserved, artworkChange, rememberLayers, seedLayers, decorativeState, presentationLayersSafe, verifiedGroupsSafe, temporaryGroupShape, layerSelector, reactionOwner});
 })();
