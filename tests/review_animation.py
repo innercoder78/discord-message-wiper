@@ -1468,11 +1468,32 @@ def review_animation_checks(browser):
             layer.innerHTML='<svg><use href="https://SecretUrl.invalid/sprite.svg#spark"/></svg>';
             art.parentElement.append(layer);
         }""")
+        assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+        if ev("discordWiperDiagnostics.latest()"):
+            paint = next(e for e in ev(attempt + ".events.filter(e=>e.type==='review strip comparison')")
+                         if e.get("mutation") == "insertion")
+            assert paint["structure"]["previous"] is False
+            assert paint["structure"]["content"] == "presentation reference"
+            assert "https://" not in str(paint) and "SecretUrl" not in str(paint)
+        ev("layer.remove()")
+        advance(160)
+        assert ev("sent.at(-1).state==='review' && !sent.at(-1).suspended")
+        done("unverified effect with a presentation URL still requires structural verification")
+
+        start()
+        ev("""()=>{
+            window.layer=document.createElement('div');
+            layer.className='effectsWrapper_fixture';
+            layer.setAttribute('aria-hidden','true');
+            layer.innerHTML='<svg><use href="javascript:SecretUrl"/></svg>';
+            art.parentElement.append(layer);
+        }""")
         assert ev("sent.at(-1).state==='ended'")
         detail = ev(attempt + ".stripFailure.structure")
         assert detail["previous"] is False and detail["content"] == "external resource"
-        assert "https://" not in str(detail) and "SecretUrl" not in str(detail)
-        done("unverified effect still rejects an external fragment reference")
+        assert detail.get("referenceShape") == "other-scheme"
+        assert "javascript:" not in str(detail) and "SecretUrl" not in str(detail)
+        done("unverified effect still rejects an unsafe fragment scheme")
 
         def presentation_svg(reference='href="/assets/sprite.svg#spark"', extra=""):
             paths = "".join('<path d="M0 0" fill="none" fill-opacity="1"/>' for _ in range(30))
@@ -1720,10 +1741,16 @@ def review_animation_checks(browser):
             layer.innerHTML=html;
             art.parentElement.append(layer);
         }""", presentation_svg())
-        assert ev("sent.at(-1).state==='ended'")
-        detail = ev(attempt + ".stripFailure.structure")
-        assert detail["previous"] is False and detail["content"] == "external resource"
-        assert "https://" not in str(detail) and "/assets/" not in str(detail)
+        assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+        if ev("discordWiperDiagnostics.latest()"):
+            paint = next(e for e in ev(attempt + ".events.filter(e=>e.type==='review strip comparison')")
+                         if e.get("mutation") == "insertion")
+            assert paint["structure"]["previous"] is False
+            assert paint["structure"]["content"] == "presentation reference"
+            assert "/assets/" not in str(paint) and "https://" not in str(paint)
+        ev("layer.remove()")
+        advance(160)
+        assert ev("sent.at(-1).state==='review' && !sent.at(-1).suspended")
         done("unverified effect with a presentation reference still requires structural verification")
 
         def pending_svg(reference="", extra=""):
@@ -1982,9 +2009,309 @@ def review_animation_checks(browser):
             layer.innerHTML=html;
             art.parentElement.append(layer);
         }""", pending_svg())
+        assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+        if ev("discordWiperDiagnostics.latest()"):
+            paint = next(e for e in ev(attempt + ".events.filter(e=>e.type==='review strip comparison')")
+                         if e.get("mutation") == "insertion")
+            assert paint["structure"]["previous"] is False
+            assert paint["structure"]["content"] == "pending reference"
+            assert "<use" not in str(paint) and "href" not in str(paint)
+        ev("layer.remove()")
+        advance(160)
+        assert ev("sent.at(-1).state==='review' && !sent.at(-1).suspended")
+        done("unverified effect with a pending reference still requires structural verification")
+
+        def unmarked_nested():
+            ev("""()=>{
+                window.layer=document.createElement('div');
+                layer.className='effectsWrapper_fixture';
+                art.parentElement.append(layer);
+            }""")
+            ev("""()=>{
+                window.shell=document.createElement('span');
+                window.nested=document.createElement('div');
+                nested.className='effect_fixture';
+                shell.append(nested);
+                layer.append(shell);
+            }""")
+
+        def unmarked_svg(image='href="/assets/paint.png"', use='href="#spark"', extra=""):
+            paths = "".join('<path d="M0 0" fill="none" fill-opacity="1"/>' for _ in range(30))
+            return ('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
+                    'width="24" height="24" viewBox="0 0 24 24"' + extra + ">"
+                    '<defs><clipPath id="spark"><rect width="4" height="4"/></clipPath>'
+                    '<linearGradient id="paint"><stop offset="0"/></linearGradient>'
+                    '<mask id="fade"><rect width="4" height="4"/></mask>'
+                    '<radialGradient id="glow"><stop offset="1"/></radialGradient></defs>'
+                    "<g><g><g>" + paths + "<use " + use + "/>"
+                    "<image " + image + ' width="4" height="4"/>'
+                    '<image href="paint.png" width="4" height="4"/></g></g></g></svg>')
+
+        # Previous rejection on verified main: unmarked nested wrapper, delayed SVG
+        # with a relative image and a fragment use. The same sequence must now stay valid.
+        for record in (True, False):
+            start(unselected(SUPER_CHIP) + selected, record, multiple=True)
+            first = ev("sent.at(-1)")
+            identities = [(t["id"], t["emoji"], t["variant"], t["held"]) for t in first["targets"]
+                          if t["kind"] == "reaction"]
+            assert first["counts"]["recognized"] == 6 and first["loaded"] == 12 and not first["counts"]["held"]
+            hover()
+            unmarked_nested()
+            advance(15)
+            ev("html=>nested.innerHTML=html", unmarked_svg())
+            assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended"), ev("sent.at(-1)")
+            if record:
+                events = ev(attempt + ".events.filter(e=>e.type==='review strip comparison')")
+                paint = next(e for e in events if e.get("mutation") == "insertion" and
+                             e["structure"]["added"] and e["structure"]["added"][0]["element"] == "vector")
+                detail = paint["structure"]
+                sample = detail["added"][0]
+                assert paint["elapsedMs"] == 15 and paint["documentFocus"]
+                assert paint["area"] == "control contents" and paint["phase"] == "mutation"
+                assert paint["category"] == "verified decorative presentation"
+                assert paint["disposition"] == "continue checking" and paint["evidence"] == "presentation"
+                assert detail["previous"] and detail["verifiedLayer"] and detail["nested"]
+                assert detail["unmarkedLayer"] and not detail["formatting"]
+                assert detail["effect"] == "nested" and detail["content"] == "unmarked presentation reference"
+                assert sample["element"] == "vector" and sample["depth"] == 4
+                assert sample["visited"] == sample["elements"] == 32 and sample["truncated"]
+                blob = str(events)
+                assert "/assets/" not in blob and "paint.png" not in blob and "https://" not in blob
+                assert "<use" not in blob and "<image" not in blob and "xlink" not in blob
+            else:
+                assert not ev("discordWiperDiagnostics.latest()")
+            ev("nested.replaceChildren();shell.remove();layer.remove()")
+            page.mouse.move(1, 1)
+            advance(160)
+            recovered = ev("sent.at(-1)")
+            assert recovered["state"] == "review" and not recovered["suspended"]
+            assert [(t["id"], t["emoji"], t["variant"], t["held"]) for t in recovered["targets"]
+                    if t["kind"] == "reaction"] == identities
+            done(f"owner unmarked presentation hover remains valid · recording {record}")
+
+        start()
+        unmarked_nested()
+        advance(12)
+        ev("html=>nested.innerHTML=html", unmarked_svg())
+        assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+        if ev("discordWiperDiagnostics.latest()"):
+            paint = next(e for e in ev(attempt + ".events.filter(e=>e.type==='review strip comparison')")
+                         if e.get("mutation") == "insertion" and e["structure"].get("content") ==
+                         "unmarked presentation reference")
+            assert paint["structure"]["unmarkedLayer"] and paint["structure"]["verifiedLayer"]
+        ev("nested.replaceChildren();shell.remove();layer.remove()")
+        advance(160)
+        assert ev("sent.at(-1).state==='review' && !sent.at(-1).suspended")
+        done("unmarked wrapper accepts a relative image and a fragment use")
+
+        start()
+        unmarked_nested()
+        advance(11)
+        ev("html=>nested.innerHTML=html", unmarked_svg())
+        ev("nested.querySelector('image').setAttribute('href','/assets/other.png')")
+        assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+        ev("nested.querySelector('use').setAttribute('href','#fade')")
+        assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+        done("presentation writes inside an unmarked wrapper stay accepted")
+
+        start()
+        unmarked_nested()
+        advance(10)
+        ev("html=>nested.innerHTML=html", unmarked_svg())
+        assert ev("sent.at(-1).suspended")
+        ev("nested.querySelector('image').setAttribute('href','javascript:SecretUrl')")
         assert ev("sent.at(-1).state==='ended'")
         detail = ev(attempt + ".stripFailure.structure")
-        assert detail["previous"] is False and detail["content"] == "pending reference"
-        assert "<use" not in str(detail) and "href" not in str(detail)
-        done("unverified effect with a pending reference still requires structural verification")
+        assert detail["verifiedLayer"] and detail["unmarkedLayer"]
+        assert detail["rule"] == "attribute write" and detail.get("referenceShape") == "other-scheme"
+        assert "javascript:" not in str(detail) and "SecretUrl" not in str(detail)
+        done("scripted write after an unmarked presentation reference still invalidates")
+
+        for markup, content, rule, shape in (
+            ('<svg><use href="javascript:SecretUrl"/></svg>', "external resource", "resource element", "other-scheme"),
+            ('<svg><image href="vbscript:SecretUrl"/></svg>', "external resource", "resource element", "other-scheme"),
+            ('<svg><use href="file:///SecretUrl.invalid/paint.svg"/></svg>', "external resource", "resource element", "other-scheme"),
+            ('<svg><image href="about:blank"/></svg>', "external resource", "resource element", "other-scheme"),
+            ('<svg><image href="data:text/html,SecretUrl"/></svg>', "external resource", "resource element", "data"),
+            ("<svg><foreignObject><span></span></foreignObject></svg>", "resource", "resource element", None),
+            ("<button></button>", "interactive", "interactive element", None),
+            ("<span>PrivateMessageBody</span>", "rejected presentation", "non-element", None),
+            ('<svg data-owner-id="SecretAttribute"><use href="#spark"/></svg>', "ownership", "unsupported attribute", None),
+            ('<svg data-name="SecretAttribute"><image href="/assets/paint.png"/></svg>', "identity", "unsupported attribute", None),
+            ('<svg aria-pressed="true"><use href="#spark"/></svg>', "identity", "unsupported attribute", None),
+        ):
+            start()
+            unmarked_nested()
+            advance(10)
+            ev("html=>nested.innerHTML=html", unmarked_svg())
+            assert ev("sent.at(-1).suspended")
+            ev("html=>nested.insertAdjacentHTML('beforeend', html)", markup)
+            assert ev("sent.at(-1).state==='ended'"), markup
+            detail = ev(attempt + ".stripFailure.structure")
+            assert detail["verifiedLayer"] and detail["effect"] == "nested" and detail["unmarkedLayer"]
+            assert detail["content"] == content and detail["rule"] == rule, detail
+            if shape:
+                assert detail.get("referenceShape") == shape, detail
+            blob = str(detail)
+            assert "SecretUrl" not in blob and "SecretAttribute" not in blob
+            assert "PrivateMessageBody" not in blob and "https://" not in blob
+            assert "javascript:" not in blob and "vbscript:" not in blob
+            done("unmarked wrapper still rejects " + content + " · " + rule)
+
+        for markup, label in (
+            (NORMAL_CHIP, "selected normal Unicode"),
+            (unselected(NORMAL_CHIP) + SUPER_CHIP, "unselected normal Unicode"),
+            (SUPER_CHIP, "selected Super Reaction"),
+            (unselected(SUPER_CHIP) + NORMAL_CHIP, "unselected Super Reaction"),
+        ):
+            start(markup)
+            identities = [(t["id"], t["emoji"], t["variant"], t["held"]) for t in ev("sent.at(-1).targets")
+                          if t["kind"] == "reaction"]
+            unmarked_nested()
+            advance(16)
+            ev("html=>nested.innerHTML=html", unmarked_svg())
+            assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+            ev("nested.replaceChildren();shell.remove();layer.remove()")
+            advance(160)
+            assert ev("sent.at(-1).state==='review' && !sent.at(-1).suspended")
+            unmarked_nested()
+            advance(12)
+            ev("html=>nested.innerHTML=html", unmarked_svg('href="paint.png"', 'href="#fade"'))
+            assert ev("sent.at(-1).suspended")
+            ev("nested.replaceChildren();shell.remove();layer.remove()")
+            advance(160)
+            result = ev("sent.at(-1)")
+            assert result["state"] == "review" and not result["suspended"]
+            assert [(t["id"], t["emoji"], t["variant"], t["held"]) for t in result["targets"]
+                    if t["kind"] == "reaction"] == identities
+            done("repeated unmarked presentation animation · " + label)
+
+        start(custom)
+        custom_targets = [t for t in ev("sent.at(-1).targets") if t["kind"] == "reaction"]
+        assert custom_targets and custom_targets[0]["emoji"].startswith("custom/")
+        unmarked_nested()
+        advance(12)
+        ev("html=>nested.innerHTML=html", unmarked_svg())
+        assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+        ev("nested.replaceChildren();shell.remove();layer.remove()")
+        advance(160)
+        recovered = [t for t in ev("sent.at(-1).targets") if t["kind"] == "reaction"]
+        assert ev("sent.at(-1).state==='review' && !sent.at(-1).suspended")
+        assert [(t["id"], t["emoji"], t["variant"], t["held"]) for t in recovered] == [
+            (t["id"], t["emoji"], t["variant"], t["held"]) for t in custom_targets]
+        done("custom emoji unmarked presentation animation remains valid")
+
+        start()
+        ev("document.hasFocus=()=>false")
+        ev("window.dispatchEvent(new Event('blur'))")
+        unmarked_nested()
+        advance(14)
+        ev("html=>nested.innerHTML=html", unmarked_svg())
+        assert ev("sent.at(-1).suspended")
+        ev("document.hasFocus=()=>true")
+        ev("window.dispatchEvent(new Event('focus'))")
+        ev("nested.replaceChildren();shell.remove();layer.remove()")
+        advance(160)
+        assert ev("sent.at(-1).state==='review' && !sent.at(-1).suspended")
+        done("focus loss and restoration during unmarked presentation animation")
+
+        for record in (True, False):
+            start(selected, record, multiple=True)
+            first = ev("sent.at(-1)")
+            identities = [(t["id"], t["emoji"], t["variant"], t["held"]) for t in first["targets"]
+                          if t["kind"] == "reaction"]
+            hover()
+            unmarked_nested()
+            advance(9)
+            ev("html=>nested.innerHTML=html", unmarked_svg())
+            assert ev("sent.at(-1).suspended")
+            ev("nested.replaceChildren();shell.remove();layer.remove()")
+            page.mouse.move(1, 1)
+            advance(160)
+            recovered = ev("sent.at(-1)")
+            assert recovered["state"] == "review" and not recovered["suspended"]
+            assert [(t["id"], t["emoji"], t["variant"], t["held"]) for t in recovered["targets"]
+                    if t["kind"] == "reaction"] == identities
+            ev("scan()")
+            advance(200)
+            second = ev("sent.at(-1)")
+            assert second["documentScan"] == 2 and second["state"] == "review"
+            assert second["counts"]["recognized"] == 6 and second["counts"]["reactions"] == 6
+            assert [(t["id"], t["emoji"], t["variant"], t["held"]) for t in second["targets"]
+                    if t["kind"] == "reaction"] == identities
+            hover()
+            unmarked_nested()
+            advance(11)
+            ev("html=>nested.innerHTML=html", unmarked_svg())
+            assert ev("sent.at(-1).suspended")
+            ev("nested.replaceChildren();shell.remove();layer.remove()")
+            page.mouse.move(1, 1)
+            advance(160)
+            hover()
+            assert ev("sent.at(-1).suspended")
+            page.mouse.move(1, 1)
+            advance(160)
+            final = ev("sent.at(-1)")
+            assert final["state"] == "review" and final["counts"]["recognized"] == 6
+            assert [(t["id"], t["emoji"], t["variant"], t["held"]) for t in final["targets"]
+                    if t["kind"] == "reaction"] == identities
+            if record:
+                report = ev("discordWiperDiagnostics.latest()")
+                scans = [a["documentScan"] for a in report["previousAttempts"]] + [
+                    report["executionDiagnostics"]["documentScan"]]
+                assert scans == [1, 2]
+            else:
+                assert not ev("discordWiperDiagnostics.latest()")
+            done(f"first scan, unmarked presentation hover, Scan again and continued hover · recording {record}")
+
+        start()
+        ev("""html=>{
+            window.layer=document.createElement('div');
+            layer.className='effectsWrapper_fixture';
+            layer.innerHTML=html;
+            art.parentElement.append(layer);
+        }""", unmarked_svg())
+        assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+        if ev("discordWiperDiagnostics.latest()"):
+            paint = next(e for e in ev(attempt + ".events.filter(e=>e.type==='review strip comparison')")
+                         if e.get("mutation") == "insertion")
+            assert paint["structure"]["previous"] is False
+            assert paint["structure"]["content"] == "unmarked presentation reference"
+            assert "/assets/" not in str(paint) and "paint.png" not in str(paint)
+        ev("layer.remove()")
+        advance(160)
+        assert ev("sent.at(-1).state==='review' && !sent.at(-1).suspended")
+        done("unverified unmarked effect still requires structural verification")
+
+        start()
+        ev("""()=>{
+            window.layer=document.createElement('div');
+            layer.className='effectsWrapper_fixture';
+            layer.innerHTML='<svg><image href="javascript:SecretUrl"/></svg>';
+            art.parentElement.append(layer);
+        }""")
+        assert ev("sent.at(-1).state==='ended'")
+        detail = ev(attempt + ".stripFailure.structure")
+        assert detail["previous"] is False and detail["content"] == "external resource"
+        assert detail.get("referenceShape") == "other-scheme"
+        assert "javascript:" not in str(detail) and "SecretUrl" not in str(detail)
+        done("unverified unmarked effect still rejects an unsafe scheme")
+
+        start()
+        hover()
+        unmarked_nested()
+        advance(15)
+        ev("html=>nested.innerHTML=html", unmarked_svg())
+        assert ev("sent.at(-1).suspended")
+        ev("nested.replaceChildren();shell.remove();layer.remove()")
+        page.mouse.move(1, 1)
+        advance(160)
+        recovered = ev("sent.at(-1)")
+        assert recovered["state"] == "review" and not recovered["suspended"]
+        hover()
+        unmarked_nested()
+        advance(12)
+        ev("html=>nested.innerHTML=html", unmarked_svg())
+        assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+        done("Scan again hover after an unmarked presentation insertion remains valid")
     return passed

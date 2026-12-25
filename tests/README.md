@@ -65,6 +65,12 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 
 ## Recorded validation
 
+### Test 37 unmarked effects wrapper vector references
+
+On this Linux environment, Python 3.12.3, Playwright 1.66.1 and Chrome for Testing 161.0.8219.4, `python -X utf8 tests/run.py` passed **1,635 checks with zero failures**. The headed installed suite passed 13 checks, then stopped at a native focus-event assertion. Verified main failed that same installed assertion in this environment. Signed-in Brave remains unverified.
+
+`review_animation.py` first keeps the previous rejection of an unsafe or unverified `<use>` or `<image>` outside an attached effects wrapper. It then reproduces the owner sequence with an accepted outer effect, a nested wrapper without `aria-hidden`, a delayed SVG containing a relative `<image>` and a fragment `<use>`, and focused hover on the first scan. Presentation vector references inside that unmarked wrapper are accepted, including after **Scan again**. Explicitly unsafe schemes, interactive elements, `foreignObject` content, non-whitespace text, and identity, ownership or selection attributes still invalidate. The cases also cover repeated animation, selected and unselected normal and Super Reaction controls, custom and Unicode emoji, focus loss and restoration, first scan then Scan again with continued hover, recording parity and zero dispatches. See [Test 37 interpretation](../docs/live-compatibility.md#test-37-unmarked-effects-wrapper-vector-references).
+
 ### Test 36 pending presentation vector references
 
 On this Linux environment, Python 3.12.3, Playwright 1.66.1 and Chrome for Testing 161.0.8219.4, `python -X utf8 tests/run.py` passed **1,607 checks with zero failures**. The headed installed suite passed 13 checks, then stopped at a native focus-event assertion. Verified main failed that same installed assertion in this environment. Signed-in Brave remains unverified.
