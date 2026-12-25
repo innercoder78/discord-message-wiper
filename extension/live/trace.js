@@ -97,7 +97,7 @@
       // Bound that optional second look independently of the real decision.
       const budget = {left:64};
       change ??= d.artworkChange(record,prior,budget);
-      const {layer,previous,formatting,source,root,node,rule,attribute,layerFailure,fragment,asset} = change;
+      const {layer,previous,formatting,source,root,node,rule,attribute,layerFailure,fragment,asset,pending} = change;
       let accepted = previous ? layer : target;
       let steps = 0;
       while (accepted && !prior.layers.has(accepted) && steps < 32) {
@@ -113,10 +113,12 @@
         nested:!!layer?.parentElement?.closest(d.layerSelector),
         verifiedLayer:!!previous,
         effect:!layer ? 'absent' : layer.parentElement?.closest(d.layerSelector) ? 'nested' : 'root',
-        content:!rule ? (fragment ? 'local fragment' : asset ? 'presentation reference' :
+        content:!rule ? (fragment ? 'local fragment' : pending ? 'pending reference' :
+          asset ? 'presentation reference' :
           previous ? 'presentation' : 'unverified presentation') :
           rule === 'interactive element' ? 'interactive' :
-          rule === 'resource element' ? (attribute === 'external resource' ? 'external resource' : 'resource') :
+          rule === 'resource element' ? (attribute === 'external resource' ? 'external resource' :
+            pending ? 'pending reference' : 'resource') :
           rule === 'ownership marker' || attribute === 'ownership' ? 'ownership' :
           rule === 'count marker' || attribute === 'count' || attribute === 'identity' ||
             attribute === 'selection' ? 'identity' :

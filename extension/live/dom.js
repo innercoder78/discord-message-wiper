@@ -480,13 +480,25 @@
     const values = fragmentValues(node);
     return values.length > 0 && values.every(localFragmentValue);
   }
+  function pendingReferenceValue(value) {
+    return !String(value || '').trim();
+  }
+  // Discord can insert <use> or <image> before href is populated. Inside a
+  // verified decorative layer that pending paint does not change identity.
+  function pendingVectorReference(node) {
+    if (!vectorReferenceNode(node)) return false;
+    const values = fragmentValues(node);
+    return !values.length || values.every(pendingReferenceValue);
+  }
   function presentationVectorReference(node) {
     if (!vectorReferenceNode(node)) return false;
     const values = fragmentValues(node);
-    return values.length > 0 && values.every(presentationAssetValue);
+    return !values.length || values.every(value =>
+      pendingReferenceValue(value) || presentationAssetValue(value));
   }
   function presentationAssetReference(node) {
-    return presentationVectorReference(node) && !localVectorReference(node);
+    return presentationVectorReference(node) && !localVectorReference(node) &&
+      !pendingVectorReference(node);
   }
   function externalVectorReference(node) {
     return vectorReferenceNode(node) && fragmentValues(node).some(value => !localFragmentValue(value));
@@ -505,6 +517,11 @@
     if (root instanceof Element && presentationAssetReference(root)) return true;
     return [...(root.querySelectorAll?.('use,image') || [])].some(presentationAssetReference);
   }
+  function treeHasPendingReference(root) {
+    if (!(root instanceof Element) && root?.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) return false;
+    if (root instanceof Element && pendingVectorReference(root)) return true;
+    return [...(root.querySelectorAll?.('use,image') || [])].some(pendingVectorReference);
+  }
   function decorativeAttribute(node, name, presentation) {
     if (name === 'aria-hidden') return node.getAttribute(name) === 'true';
     if (name === 'xmlns' || name.startsWith('xmlns:')) return true;
@@ -513,7 +530,8 @@
     if ((name === 'href' || name === 'xlink:href') && vectorReferenceNode(node)) {
       const value = name === 'href' ? node.getAttribute('href') :
         (node.getAttribute('xlink:href') ?? node.getAttributeNS(xlinkNamespace, 'href'));
-      return presentation ? presentationAssetValue(value) : localFragmentValue(value);
+      return presentation ? (pendingReferenceValue(value) || presentationAssetValue(value)) :
+        localFragmentValue(value);
     }
     const kind = attributeKind(name);
     if (['selection','count','ownership','identity','navigation','interaction','accessibility'].includes(kind)) {
@@ -618,9 +636,11 @@
           !decorativeFailure(layer, formatting, budget, true)) {
         return {...result,category:'verified decorative presentation',
           fragment:localVectorReference(r.target) || undefined,
-          asset:presentationAssetReference(r.target) || undefined};
+          asset:presentationAssetReference(r.target) || undefined,
+          pending:pendingVectorReference(r.target) || undefined};
       }
-      return {...result,rule:'namespaced write'};
+      return {...result,rule:'namespaced write',
+        pending:r.target instanceof Element && pendingVectorReference(r.target) || undefined};
     }
     if (r.attributeName === 'style') return {...result,category:'presentation style'};
     if (r.attributeName === 'class') {
@@ -630,7 +650,8 @@
       // only while marked. Normal removal goes through childList below.
       if (!r.target.matches(layerSelector) && prior.layers.get(r.target)?.formatting) {
         const failure = decorativeFailure(r.target,false,budget);
-        if (failure) return {...result,source:'enclosing layer',layerFailure:failure,...failure};
+        if (failure) return {...result,source:'enclosing layer',layerFailure:failure,...failure,
+          pending:pendingVectorReference(failure.node) || undefined};
       }
       const transition = layer && !decorativeFailure(layer,formatting,budget,presentation);
       const fixed = names => names.filter(name => !animationClass(name) &&
@@ -647,7 +668,8 @@
           !decorativeFailure(layer, formatting, budget, true)) {
         return {...result,category:'verified decorative presentation',
           fragment:localVectorReference(r.target) || undefined,
-          asset:presentationAssetReference(r.target) || undefined};
+          asset:presentationAssetReference(r.target) || undefined,
+          pending:pendingVectorReference(r.target) || undefined};
       }
       return {...result,rule:r.attributeName ? 'attribute write' : 'text write',
         attribute:r.attributeName && attributeKind(r.attributeName)};
@@ -662,17 +684,22 @@
         const failure = decorativeFailure(root,formatting ||
           (cleanup?.formatting && cleanup.parent === r.target && root.matches(layerSelector) &&
            root.getAttribute('aria-hidden') === 'true'),budget,presentation);
-        if (failure) return {...result,source,root,...failure};
+        if (failure) return {...result,source,root,...failure,
+          pending:pendingVectorReference(failure.node) || treeHasPendingReference(root) || undefined};
         if (!layer && !root.matches?.(layerSelector)) return {...result,source,root,node:root,rule:'missing layer'};
       }
     }
-    if (result.layerFailure) return {...result,source:'enclosing layer',...result.layerFailure};
+    if (result.layerFailure) return {...result,source:'enclosing layer',...result.layerFailure,
+      pending:pendingVectorReference(result.layerFailure.node) || undefined};
     const fragment = [...r.addedNodes, ...r.removedNodes].some(treeHasLocalFragment) ||
       (r.target instanceof Element && localVectorReference(r.target));
     const asset = [...r.addedNodes, ...r.removedNodes].some(treeHasPresentationAsset) ||
       (r.target instanceof Element && presentationAssetReference(r.target));
+    const pending = [...r.addedNodes, ...r.removedNodes].some(treeHasPendingReference) ||
+      (r.target instanceof Element && pendingVectorReference(r.target));
     return {...result,category:layer ? (known ? 'verified decorative presentation' : 'decorative layer contents') :
-      'decorative layer', fragment:fragment || undefined, asset:asset || undefined};
+      'decorative layer', fragment:fragment || undefined, asset:asset || undefined,
+      pending:pending || undefined};
   }
   const unicodeEmoji = /^\p{RGI_Emoji}$/v;
   const customAsset = /^\/emojis\/([1-9]\d{14,19})\.(?:webp|png|gif|jpe?g)$/;
