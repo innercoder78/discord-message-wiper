@@ -26,6 +26,8 @@ An already-scanned review can also keep waiting when the first hover inserts a r
 
 Hovering a Super Reaction or custom emoji no longer reduces the recognized reaction count when the animation is presentation-only. The review keeps the previously recognized, hit-testable and held counts, including during continued hover and scroll. Start stays disabled and confirmation clears until fresh complete evidence is obtained. A genuine exclusion or stabilization failure remains distinct. [Test 38 release notes and diagnostic guide](docs/live-compatibility.md#test-38-stable-counts-through-presentation-animation)
 
+The same hold now keeps those counts when a presentation-only hover temporarily changes the live control count. Already-scanned emoji identity, ownership, selection and message binding stay in the review. Start stays disabled and confirmation clears until fresh complete evidence is obtained. [Test 39 release notes and diagnostic guide](docs/live-compatibility.md#test-39-presentation-animation-with-live-control-count-drift)
+
 ## Install for a controlled test
 
 1. Open **Extensions → Manage extensions** in desktop Chrome. Turn on **Developer mode** and choose **Load unpacked**. Select the `extension` directory in this checkout, which contains the manifest. To build an identical install directory from the package allowlist, run `python tools/package.py dist/unpacked` from the repository root and load that new directory.

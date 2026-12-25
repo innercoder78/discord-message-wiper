@@ -940,19 +940,35 @@
       const fading = new Set();
       if (reasons.has(reason.duplicate)) reject('duplicate reaction');
       if (reasons.has(reason.ownership)) reject('ownership');
-      if (controls.length !== prior.chips.length) reject('control count','conflict',
+      // A presentation-only hover can change the live control census without
+      // changing any already-scanned emoji. Keep the prior scan in that case.
+      const originalsMissing = prior.chips.some(c => !readings.has(c.control));
+      const driftHold = activeRows.has(row) && presentationAnimationHold(row, reading) &&
+        (originalsMissing || !boundStrip);
+      if (controls.length !== prior.chips.length && !driftHold) reject('control count','conflict',
         changed.find(r => r.type === 'childList'));
       for (const [i,c] of prior.chips.entries()) {
         const {control,group} = c;
         const next = readings.get(control);
         const movement = changed.find(r => [...r.removedNodes].some(n => n.contains(control)));
-        if (controls[i] !== control) reject(next ? 'control order' : 'original control replaced','conflict',movement,control);
+        if (controls[i] !== control && !(driftHold && originalChipUnchanged(c, prior, i, reading))) {
+          reject(next ? 'control order' : 'original control replaced','conflict',movement,control);
+        }
         if (movement || group.parentElement !== prior.parents[i] || control.parentElement !== group) {
           reject('control placement','conflict',movement,control);
         }
         const write = changed.find(r => r.target === group || r.target === control);
-        if (d.enabled(control) !== c.enabled) reject('enabled state','conflict',write,control);
+        if (d.enabled(control) !== c.enabled && !(driftHold && !d.shown(control) &&
+            control.getAttribute('aria-disabled') !== 'true')) {
+          reject('enabled state','conflict',write,control);
+        }
         if (d.reactionOwner(group) !== c.mine) reject('ownership','conflict',write,control);
+        if (!next) {
+          if (!(driftHold && originalChipUnchanged(c, prior, i, reading))) {
+            reject('original control replaced','conflict',movement,control);
+          }
+          continue;
+        }
         if (next.reason === reason.conflict) reject('selection','conflict',write,control);
         if (next.reason === reason.state) reject('state unavailable','unavailable',write,control);
         // Only a previously marked control can still be finishing its
@@ -973,7 +989,10 @@
           if (difference) reject(difference,'conflict',changed.find(r => group.contains(r.target)),control);
         }
       }
-      if (!boundStrip) reject('strip placement','unavailable',changed[0]);
+      if (!boundStrip && !driftHold) reject('strip placement','unavailable',changed[0]);
+      if (driftHold && presentationCountDrift(prior, reading) && changed.length) {
+        stripEvent(row,'presentation count drift','continue checking','presentation',changed[0]);
+      }
       for (const r of changed) {
         const change = d.artworkChange(r,prior);
         const {category} = change;
@@ -992,6 +1011,8 @@
       }
       for (const issue of reasons) {
         if (activeRows.has(row) && issue === reason.animation) continue;
+        if (driftHold && (issue === reason.structure || issue === reason.unavailable ||
+            issue === reason.identity || issue === reason.variant || issue === reason.count)) continue;
         if (issue === reason.identity && fading.size &&
             controls.every(c => readings.get(c).reason !== issue || fading.has(c))) continue;
         const category = issue === reason.identity ? 'emoji identity unavailable' :
@@ -1067,24 +1088,43 @@
     }
     // Continued presentation-only animation is not a new identity. Keep the
     // prior verified scan, stay suspended, and wait for fresh complete evidence.
-    function presentationAnimationHold(row) {
+    // The live reading may temporarily report a different control count.
+    function originalChipUnchanged(c, prior, index, reading) {
+      const {control, group} = c;
+      if (!control?.isConnected || !group?.isConnected) return false;
+      if (group.parentElement !== prior.parents[index] || control.parentElement !== group) return false;
+      if (control.getAttribute('aria-pressed') !== c.pressed) return false;
+      if (d.reactionOwner(group) !== c.mine) return false;
+      if (c.enabled && control.getAttribute('aria-disabled') === 'true') return false;
+      const next = reading?.readings.get(control);
+      if (!next) return true;
+      if (next.reason === d.reactionReason.conflict || next.reason === d.reactionReason.state) return false;
+      if (next.pressed && next.pressed !== c.pressed) return false;
+      return !chipDifference(c, next, true);
+    }
+    function presentationCountDrift(prior, reading) {
+      if (!prior?.chips || !reading) return false;
+      const controls = [...reading.readings.keys()];
+      return controls.length !== prior.chips.length || !reading.boundStrip ||
+        prior.chips.some((c, i) => controls[i] !== c.control);
+    }
+    function presentationAnimationHold(row, reading) {
       const prior = reviewStrips.get(row);
       if (!prior?.strip?.isConnected || !prior.chips?.length) return false;
       if (!prior.chips.some(c => c.group && d.animationObserved(c.group, []))) return false;
       if (!d.presentationLayersSafe(prior)) return false;
       const target = plan.find(t => t.kind === 'reaction' && t.row === row);
       if (!target) return false;
-      const reading = d.reactions(hostFor(target));
-      if ([...reading.reasons].some(reason => reason !== d.reactionReason.animation)) return false;
-      const controls = [...reading.readings.keys()];
-      if (controls.length !== prior.chips.length) return false;
-      for (const [i,c] of prior.chips.entries()) {
-        const next = reading.readings.get(c.control);
-        if (controls[i] !== c.control || !next) return false;
-        if (c.group.parentElement !== prior.parents[i] || c.control.parentElement !== c.group) return false;
-        if (d.enabled(c.control) !== c.enabled || d.reactionOwner(c.group) !== c.mine) return false;
-        if (chipDifference(c, next, true)) return false;
+      if (!reading?.readings) reading = d.reactions(hostFor(target));
+      if (reading.reasons.has(d.reactionReason.duplicate) || reading.reasons.has(d.reactionReason.ownership)) {
+        return false;
       }
+      const originals = new Set(prior.chips.map(c => c.control));
+      for (const control of reading.readings.keys()) {
+        // A new live reaction control is a material strip change.
+        if (!originals.has(control)) return false;
+      }
+      if (!prior.chips.every((c, i) => originalChipUnchanged(c, prior, i, reading))) return false;
       return plan.filter(t => t.kind === 'reaction' && t.row === row).every(t => {
         const binding = bindings.get(t);
         return binding && prior.chips.some(c => c.control === binding.control && c.emoji === t.emoji &&
@@ -1113,16 +1153,24 @@
       const pending = new Set([...affected].filter(([,status]) => !status.verified).map(([row]) => row));
       const remaining = until-performance.now();
       if (remaining <= 0) {
-        const heldPresentation = new Set([...pending].filter(presentationAnimationHold));
+        const heldPresentation = new Set([...pending].filter(row => presentationAnimationHold(row)));
         const unstable = new Set([...pending].filter(row => !heldPresentation.has(row)));
         if (heldPresentation.size) {
           const reactions = plan.filter(t => t.kind === 'reaction').length;
+          const drifted = [...heldPresentation].some(row => {
+            const target = plan.find(t => t.kind === 'reaction' && t.row === row);
+            return target && presentationCountDrift(reviewStrips.get(row), d.reactions(hostFor(target)));
+          });
           log('presentation animation held', () => ({
             revision,rows:heldPresentation.size,recognized:reviewSummary.recognized,reactions,
-            held:plan.filter(held).length,selection:'unavailable',documentFocus:document.hasFocus()
+            held:plan.filter(held).length,selection:'unavailable',documentFocus:document.hasFocus(),
+            controlCountChanged:drifted || undefined
           }));
           for (const row of heldPresentation) {
-            stripEvent(row,'presentation hold','continue checking','presentation');
+            const target = plan.find(t => t.kind === 'reaction' && t.row === row);
+            const driftedRow = target && presentationCountDrift(reviewStrips.get(row), d.reactions(hostFor(target)));
+            stripEvent(row, driftedRow ? 'presentation hold count drift' : 'presentation hold',
+              'continue checking','presentation');
             affected.set(row,{});
           }
         }
