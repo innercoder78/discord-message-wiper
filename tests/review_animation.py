@@ -526,9 +526,12 @@ def review_animation_checks(browser):
             advance(799)
             reviewed(9, 1, 4, True)
             advance(1)
-            remaining = reviewed(10, 0, 3, excluded=1)
-            assert remaining == [t for t in before if not t["held"]]
-            done(f"cross-row recovery, repeated strip replacement and shared timeout · recording {record}")
+            remaining = reviewed(9, 1, 4, True)
+            assert remaining == before
+            ev("strips[2].querySelector('[aria-pressed=true] img').classList.remove('hideEmoji_fixture')")
+            advance(160)
+            assert reviewed(10, 1, 4) == before
+            done(f"cross-row recovery, repeated strip replacement and continued hover · recording {record}")
 
         for restore in (mixed, normal, None):
             start(multiple=restore is None)
@@ -611,12 +614,20 @@ def review_animation_checks(browser):
         assert ev("sent.at(-1).suspended")
         advance(1)
         counts = ev("sent.at(-1).counts")
-        assert counts["messages"] == 6 and counts["reactions"] == 1 and counts["excludedReactions"] == 3
-        assert counts["incompleteReactionRows"] == 2 and counts["admitted"] == 7
+        identities = [(t["id"], t["emoji"], t["variant"], t["held"]) for t in ev("sent.at(-1).targets")
+                      if t["kind"] == "reaction"]
+        assert counts["messages"] == 6 and counts["reactions"] == 4 and counts["excludedReactions"] == 0
+        assert counts["incompleteReactionRows"] == 0 and counts["recognized"] == 4
+        assert ev("sent.at(-1).suspended")
         page.mouse.move(1, 1)
-        advance(500)
-        assert ev("sent.at(-1).counts") == counts
-        done("simultaneous continuous hover expires at the first deadline")
+        ev("strips[0].querySelector('img').classList.remove('hideEmoji_fixture')")
+        advance(160)
+        recovered = ev("sent.at(-1)")
+        assert recovered["state"] == "review" and not recovered["suspended"]
+        assert recovered["counts"]["reactions"] == 4 and recovered["counts"]["excludedReactions"] == 0
+        assert [(t["id"], t["emoji"], t["variant"], t["held"]) for t in recovered["targets"]
+                if t["kind"] == "reaction"] == identities
+        done("simultaneous continuous hover keeps recognized counts")
 
         start(multiple=True)
         hover()
@@ -625,9 +636,15 @@ def review_animation_checks(browser):
         ev("other.classList.remove('hideEmoji_fixture')")
         advance(700)
         counts = ev("sent.at(-1).counts")
-        assert counts["reactions"] == 3 and counts["excludedReactions"] == 1
-        assert counts["incompleteReactionRows"] == 1 and counts["admitted"] == 9
-        done("stable sibling row survives another row's timeout")
+        assert counts["reactions"] == 4 and counts["excludedReactions"] == 0
+        assert counts["incompleteReactionRows"] == 0 and counts["recognized"] == 4
+        assert ev("sent.at(-1).suspended")
+        page.mouse.move(1, 1)
+        advance(160)
+        recovered = ev("sent.at(-1)")
+        assert recovered["state"] == "review" and not recovered["suspended"]
+        assert recovered["counts"]["reactions"] == 4 and recovered["counts"]["excludedReactions"] == 0
+        done("stable sibling row survives continued presentation hover")
 
         start()
         ev("""()=>{
@@ -642,7 +659,13 @@ def review_animation_checks(browser):
         advance(850)
         assert ev("sent.at(-1).suspended")
         advance(50)
-        assert ev("sent.at(-1).counts.excludedReactions===1 && !sent.at(-1).suspended")
+        held_counts = ev("sent.at(-1).counts")
+        assert held_counts["excludedReactions"] == 0 and held_counts["reactions"] == 1
+        assert ev("sent.at(-1).suspended")
+        page.mouse.move(1, 1)
+        advance(160)
+        assert ev("sent.at(-1).state==='review' && !sent.at(-1).suspended")
+        assert ev("sent.at(-1).counts.reactions===1 && sent.at(-1).counts.excludedReactions===0")
         ev("session.command(original)")
         assert ev("sent.at(-1).state==='review'")
         done("same-batch animation consumes part of the next hover budget")
@@ -2314,4 +2337,270 @@ def review_animation_checks(browser):
         ev("html=>nested.innerHTML=html", unmarked_svg())
         assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
         done("Scan again hover after an unmarked presentation insertion remains valid")
+
+        def reaction_snapshot():
+            result = ev("sent.at(-1)")
+            counts = result["counts"]
+            identities = [(t["id"], t["emoji"], t["variant"], t["held"]) for t in result["targets"]
+                          if t["kind"] == "reaction"]
+            return result, counts, identities
+
+        def assert_stable(before_counts, before_identities, suspended=None, hits=True):
+            result, counts, identities = reaction_snapshot()
+            assert result["state"] == "review", result
+            if suspended is not None:
+                assert result["suspended"] is suspended
+            assert counts["recognized"] == before_counts["recognized"]
+            assert counts["reactions"] == before_counts["reactions"]
+            assert counts["held"] == before_counts["held"]
+            if hits:
+                assert counts["hitTestable"] == before_counts["hitTestable"]
+            assert counts["excludedReactions"] == 0
+            assert counts["incompleteReactionRows"] == before_counts["incompleteReactionRows"]
+            assert "Reaction artwork did not stabilize during review." not in counts["reactionExclusions"]
+            assert identities == before_identities
+            return result, counts, identities
+
+        # Verified main kept the review open, then a continued presentation hover
+        # reduced recognized reactions and marked one row unstable at 1000 ms.
+        owner_markup = unselected(SUPER_CHIP) + normal
+        six_markup = NORMAL_CHIP + normal + NORMAL_CHIP.replace("eyes", "laugh").replace("👀", "🤣")
+        for record in (True, False):
+            start(owner_markup, record, multiple=True)
+            first, before, identities = reaction_snapshot()
+            assert first["counts"]["messages"] == 6 and before["reactions"] == 4
+            assert before["recognized"] == 4 and first["revision"] == 1
+            hover()
+            unmarked_nested()
+            advance(15)
+            ev("html=>nested.innerHTML=html", unmarked_svg())
+            during, during_counts, _ = reaction_snapshot()
+            assert during["state"] == "review" and during["suspended"]
+            assert during_counts["reactions"] == 4 and during_counts["recognized"] == 4
+            advance(1100)
+            held_review, held_counts, held_identities = assert_stable(before, identities, True)
+            assert held_review["revision"] >= 2
+            if record:
+                events = ev(attempt + ".events")
+                held_event = next(e for e in events if e["type"] == "presentation animation held")
+                assert held_event["reactions"] == 4 and held_event["recognized"] == 4
+                comparisons = [e for e in events if e["type"] == "review strip comparison"]
+                assert any(e["category"] == "presentation hold" and e["disposition"] == "continue checking"
+                           and e["evidence"] == "presentation" for e in comparisons)
+                assert not any(e.get("disposition") == "exclude strip" for e in comparisons)
+                blob = str(events)
+                assert "/assets/" not in blob and "paint.png" not in blob and "https://" not in blob
+                assert "<use" not in blob and "<image" not in blob and "xlink" not in blob
+            else:
+                assert not ev("discordWiperDiagnostics.latest()")
+            ev("port.scrollTop = Math.max(0, port.scrollTop - 80)")
+            advance(80)
+            assert_stable(before, identities, True, hits=False)
+            hover()
+            advance(1100)
+            assert_stable(before, identities, True, hits=False)
+            ev("nested.replaceChildren();shell.remove();layer.remove()")
+            page.mouse.move(1, 1)
+            advance(160)
+            recovered, recovered_counts, recovered_identities = assert_stable(
+                before, identities, False, hits=False)
+            assert recovered_identities == identities
+            done(f"owner presentation hover keeps recognized counts · recording {record}")
+
+        start(owner_markup, True, multiple=True)
+        first, before, identities = reaction_snapshot()
+        hover()
+        unmarked_nested()
+        advance(15)
+        ev("html=>nested.innerHTML=html", unmarked_svg())
+        advance(1100)
+        assert_stable(before, identities, True)
+        ev("nested.replaceChildren();shell.remove();layer.remove()")
+        page.mouse.move(1, 1)
+        advance(160)
+        assert_stable(before, identities, False)
+        hover()
+        unmarked_nested()
+        advance(11)
+        ev("html=>nested.innerHTML=html", unmarked_svg())
+        advance(1100)
+        assert_stable(before, identities, True)
+        done("continued presentation hover keeps past and later reaction counts")
+
+        start()
+        ev("readyReplace(controls[1])")
+        hover()
+        advance(40)
+        ev("art.style.visibility='hidden'")
+        page.mouse.move(1, 1)
+        advance(120)
+        ev("art.style.visibility=''")
+        advance(150)
+        held_first, held_before, held_identities = reaction_snapshot()
+        assert held_before["held"] >= 1
+        hover()
+        unmarked_nested()
+        advance(14)
+        ev("html=>nested.innerHTML=html", unmarked_svg())
+        advance(1100)
+        assert_stable(held_before, held_identities, True)
+        ev("nested.replaceChildren();shell.remove();layer.remove()")
+        page.mouse.move(1, 1)
+        advance(160)
+        assert_stable(held_before, held_identities, False)
+        done("held reaction counts stay stable through presentation hover")
+
+        for markup, content, rule, shape in (
+            ('<svg><use href="javascript:SecretUrl"/></svg>', "external resource", "resource element", "other-scheme"),
+            ('<svg><image href="vbscript:SecretUrl"/></svg>', "external resource", "resource element", "other-scheme"),
+            ('<svg><use href="file:///SecretUrl.invalid/paint.svg"/></svg>', "external resource", "resource element", "other-scheme"),
+            ('<svg><image href="about:blank"/></svg>', "external resource", "resource element", "other-scheme"),
+            ('<svg><image href="data:text/html,SecretUrl"/></svg>', "external resource", "resource element", "data"),
+            ("<svg><foreignObject><span></span></foreignObject></svg>", "resource", "resource element", None),
+            ("<button></button>", "interactive", "interactive element", None),
+            ("<span>PrivateMessageBody</span>", "rejected presentation", "non-element", None),
+            ('<svg data-owner-id="SecretAttribute"><use href="#spark"/></svg>', "ownership", "unsupported attribute", None),
+            ('<svg data-name="SecretAttribute"><image href="/assets/paint.png"/></svg>', "identity", "unsupported attribute", None),
+            ('<svg aria-pressed="true"><use href="#spark"/></svg>', "identity", "unsupported attribute", None),
+        ):
+            start(owner_markup, True, multiple=True)
+            hover()
+            unmarked_nested()
+            advance(10)
+            ev("html=>nested.innerHTML=html", unmarked_svg())
+            advance(1100)
+            assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+            ev("html=>nested.insertAdjacentHTML('beforeend', html)", markup)
+            assert ev("sent.at(-1).state==='ended'"), markup
+            detail = ev(attempt + ".stripFailure.structure")
+            assert detail["content"] == content and detail["rule"] == rule, detail
+            if shape:
+                assert detail.get("referenceShape") == shape, detail
+            blob = str(detail)
+            assert "SecretUrl" not in blob and "SecretAttribute" not in blob
+            assert "PrivateMessageBody" not in blob and "javascript:" not in blob
+            done("continued presentation hover still rejects " + content + " · " + rule)
+
+        for markup, label in (
+            (NORMAL_CHIP, "selected normal Unicode"),
+            (unselected(NORMAL_CHIP) + SUPER_CHIP, "unselected normal Unicode"),
+            (SUPER_CHIP, "selected Super Reaction"),
+            (unselected(SUPER_CHIP) + NORMAL_CHIP, "unselected Super Reaction"),
+        ):
+            start(markup)
+            first, before, identities = reaction_snapshot()
+            hover()
+            unmarked_nested()
+            advance(16)
+            ev("html=>nested.innerHTML=html", unmarked_svg())
+            advance(1100)
+            assert_stable(before, identities, True)
+            ev("nested.replaceChildren();shell.remove();layer.remove()")
+            page.mouse.move(1, 1)
+            advance(160)
+            hover()
+            unmarked_nested()
+            advance(12)
+            ev("html=>nested.innerHTML=html", unmarked_svg('href="paint.png"', 'href="#fade"'))
+            advance(1100)
+            assert_stable(before, identities, True)
+            ev("nested.replaceChildren();shell.remove();layer.remove()")
+            page.mouse.move(1, 1)
+            advance(160)
+            assert_stable(before, identities, False)
+            done("repeated presentation hover keeps counts · " + label)
+
+        start(custom)
+        custom_first, custom_before, custom_identities = reaction_snapshot()
+        assert custom_identities and custom_identities[0][1].startswith("custom/")
+        hover()
+        unmarked_nested()
+        advance(12)
+        ev("html=>nested.innerHTML=html", unmarked_svg())
+        advance(1100)
+        assert_stable(custom_before, custom_identities, True)
+        ev("nested.replaceChildren();shell.remove();layer.remove()")
+        page.mouse.move(1, 1)
+        advance(160)
+        assert_stable(custom_before, custom_identities, False)
+        done("custom emoji presentation hover keeps counts")
+
+        start()
+        first, before, identities = reaction_snapshot()
+        ev("document.hasFocus=()=>false")
+        ev("window.dispatchEvent(new Event('blur'))")
+        hover()
+        unmarked_nested()
+        advance(14)
+        ev("html=>nested.innerHTML=html", unmarked_svg())
+        advance(1100)
+        assert_stable(before, identities, True)
+        ev("document.hasFocus=()=>true")
+        ev("window.dispatchEvent(new Event('focus'))")
+        assert_stable(before, identities, True)
+        ev("nested.replaceChildren();shell.remove();layer.remove()")
+        page.mouse.move(1, 1)
+        advance(160)
+        assert_stable(before, identities, False)
+        done("focus loss and restoration during continued presentation hover")
+
+        for record in (True, False):
+            start(six_markup, record, multiple=True)
+            first, before, identities = reaction_snapshot()
+            hover()
+            unmarked_nested()
+            advance(9)
+            ev("html=>nested.innerHTML=html", unmarked_svg())
+            advance(1100)
+            assert_stable(before, identities, True)
+            ev("nested.replaceChildren();shell.remove();layer.remove()")
+            page.mouse.move(1, 1)
+            advance(160)
+            assert_stable(before, identities, False)
+            ev("scan()")
+            advance(200)
+            second, second_counts, second_identities = reaction_snapshot()
+            assert second["documentScan"] == 2 and second_counts["recognized"] == before["recognized"]
+            hover()
+            unmarked_nested()
+            advance(11)
+            ev("html=>nested.innerHTML=html", unmarked_svg())
+            advance(1100)
+            assert_stable(second_counts, second_identities, True)
+            ev("port.scrollTop = Math.max(0, port.scrollTop - 60)")
+            advance(50)
+            assert_stable(second_counts, second_identities, True, hits=False)
+            ev("nested.replaceChildren();shell.remove();layer.remove()")
+            page.mouse.move(1, 1)
+            advance(160)
+            hover()
+            advance(1100)
+            assert_stable(second_counts, second_identities, True)
+            page.mouse.move(1, 1)
+            advance(160)
+            final, final_counts, final_identities = assert_stable(second_counts, second_identities, False)
+            assert final_counts["recognized"] == before["recognized"]
+            if record:
+                report = ev("discordWiperDiagnostics.latest()")
+                scans = [a["documentScan"] for a in report["previousAttempts"]] + [
+                    report["executionDiagnostics"]["documentScan"]]
+                assert scans == [1, 2]
+                held_events = [e for e in report["executionDiagnostics"]["events"]
+                               if e["type"] == "presentation animation held"]
+                assert held_events and all(e["recognized"] == e["reactions"] for e in held_events)
+            else:
+                assert not ev("discordWiperDiagnostics.latest()")
+            done(f"first scan, presentation hover, Scan again and continued hover · recording {record}")
+
+        start(owner_markup, True, multiple=True)
+        first, before, identities = reaction_snapshot()
+        hover()
+        unmarked_nested()
+        advance(15)
+        ev("html=>nested.innerHTML=html", unmarked_svg())
+        advance(1100)
+        assert_stable(before, identities, True)
+        ev("controls[1].ariaPressed='false'")
+        assert ev("sent.at(-1).state==='ended'")
+        done("selection change after a held presentation hover still invalidates")
     return passed
