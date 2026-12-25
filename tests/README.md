@@ -67,11 +67,11 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 
 ### Test 32 decorative SVG presentation
 
-On this Linux environment, Python 3.12.3, Playwright 1.66.1 and Chrome for Testing 161.0.8219.4, `python -X utf8 tests/run.py` passed **1,504 checks with zero failures**. The headed installed suite passed 13 checks, then stopped at a native focus-event assertion. Verified main failed that same installed assertion in this environment. Signed-in Brave remains unverified.
+On this Linux environment, Python 3.12.3, Playwright 1.66.1 and Chrome for Testing 161.0.8219.4, `python -X utf8 tests/run.py` passed **1,509 checks with zero failures**. The headed installed suite passed 13 checks, then stopped at a native focus-event assertion. Verified main failed that same installed assertion in this environment. Signed-in Brave remains unverified.
 
-`review_animation.py` reproduces the 47 ms unfocused and 41 ms focused sequences with an accepted outer effect, a nested marked wrapper and a delayed SVG deeper than the diagnostic sample. Presentation and namespace attributes can recover. Rendering, resource, interaction and unknown attributes still invalidate, including an unsafe descendant beyond the sample. The cases also cover repeated nested paints, focus loss and restoration, movement between reactions, existing effect markup, recording parity and zero dispatches.
+`review_animation.py` reproduces the 47 ms unfocused and 41 ms focused sequences with an accepted outer effect, a nested marked wrapper and a delayed SVG deeper than the diagnostic sample. Presentation and namespace attributes can recover. Rendering, resource, interaction and unknown attributes still invalidate, including an unsafe descendant beyond the sample. The cases also cover repeated nested paints, focus loss and restoration, movement between reactions, existing effect markup, one continuous scan-failure-rescan-hover-focus session, recording parity and zero dispatches.
 
-`first_scan.py` compares heading-loss and preloaded rescans on equivalent stable fixtures. Separate cases leave unidentified SVG or animation on one remaining host and require the reduced recognized count to match the exclusion. See [Test 32 interpretation](../docs/live-compatibility.md#test-32-decorative-svg-presentation).
+`first_scan.py` compares heading-loss and preloaded rescans on equivalent stable fixtures. Separate cases leave unidentified SVG, leftover animation or existing nested effect markup on one remaining host and require the reduced recognized count to match the exclusion. See [Test 32 interpretation](../docs/live-compatibility.md#test-32-decorative-svg-presentation).
 
 ### Test 31 reaction mutation evidence
 

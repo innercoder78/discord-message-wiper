@@ -1141,7 +1141,7 @@
         admittedReactions:reactions-heldCount,hitTestable:targets.filter(t => t.controlState === 'available').length});
       if (trace) trace.report.review = counts;
       if (initial) log('reaction monitoring', () => ({
-        documentScan,recognized:recognized.size,reactions,
+        documentScan,recognized,reactions,
         held:heldCount,incompleteReactionRows,documentFocus:document.hasFocus(),
         existingEffects:[...reviewStrips.values()].filter(prior =>
           prior.chips?.some(c => d.decorativeState(c.group).existingEffect)).length,

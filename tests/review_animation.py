@@ -794,6 +794,9 @@ def review_animation_checks(browser):
                 result = ev("sent.at(-1)")
                 assert result["state"] == "review" and not result["suspended"]
                 assert result["counts"]["messages"] == 6 and result["counts"]["reactions"] == 6
+                identities = [(t["id"], t["emoji"], t["variant"], t["held"]) for t in result["targets"]
+                              if t["kind"] == "reaction"]
+                assert len(identities) == 6
                 done(f"nested presentation SVG at {delay} ms · focus {focused}, recording {record}")
 
         start()
@@ -888,4 +891,103 @@ def review_animation_checks(browser):
         }""")
         assert ev("sent.at(-1).suspended")
         done("existing effect markup at review remains monitored")
+
+        start()
+        nested_effect()
+        advance(41)
+        ev("html=>nested.innerHTML=html", deep_svg(' focusable="false"'))
+        assert ev("sent.at(-1).state==='ended'")
+        detail = ev(attempt + ".stripFailure.structure")
+        assert detail["rule"] == "unsupported attribute" and detail["attribute"] == "interaction"
+        assert detail["failed"]["element"] == "vector" and detail["location"] == "root"
+        done("interaction attribute on nested SVG remains rejected")
+
+        for record in (True, False):
+            start(unselected(SUPER_CHIP) + selected, record, multiple=True)
+            first = ev("sent.at(-1)")
+            identities = [(t["id"], t["emoji"], t["variant"], t["held"]) for t in first["targets"]
+                          if t["kind"] == "reaction"]
+            assert first["counts"]["recognized"] == 6 and len(identities) == 6
+            if record:
+                monitoring = ev(attempt + ".events.filter(e=>e.type==='reaction monitoring')")
+                assert monitoring[-1]["recognized"] == 6 and monitoring[-1]["reactions"] == 6
+                assert monitoring[-1]["existingEffects"] == 0
+            nested_effect()
+            advance(47)
+            ev("html=>nested.innerHTML=html", deep_svg())
+            assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+            ev("nested.replaceChildren();shell.remove();layer.remove()")
+            advance(160)
+            recovered = ev("sent.at(-1)")
+            assert recovered["state"] == "review" and not recovered["suspended"]
+            assert [(t["id"], t["emoji"], t["variant"], t["held"]) for t in recovered["targets"]
+                    if t["kind"] == "reaction"] == identities
+            nested_effect()
+            advance(41)
+            ev("html=>nested.innerHTML=html", deep_svg(' overflow="visible"'))
+            assert ev("sent.at(-1).state==='ended'")
+            ev("nested.replaceChildren();shell.remove();layer.remove()")
+            ev("scan()")
+            second = ev("sent.at(-1)")
+            assert second["documentScan"] == 2 and second["state"] == "review"
+            assert second["counts"]["recognized"] == 6 and second["counts"]["reactions"] == 6
+            assert [(t["id"], t["emoji"], t["variant"], t["held"]) for t in second["targets"]
+                    if t["kind"] == "reaction"] == identities
+            hover()
+            assert ev("sent.at(-1).suspended")
+            page.mouse.move(1, 1)
+            advance(150)
+            hover()
+            assert ev("sent.at(-1).suspended")
+            page.mouse.move(1, 1)
+            advance(150)
+            ev("document.hasFocus=()=>false")
+            ev("window.dispatchEvent(new Event('blur'))")
+            assert ev("sent.at(-1).state==='review' && !sent.at(-1).suspended")
+            ev("document.hasFocus=()=>true")
+            ev("window.dispatchEvent(new Event('focus'))")
+            final = ev("sent.at(-1)")
+            assert final["state"] == "review" and final["counts"]["recognized"] == 6
+            assert [(t["id"], t["emoji"], t["variant"], t["held"]) for t in final["targets"]
+                    if t["kind"] == "reaction"] == identities
+            if record:
+                report = ev("discordWiperDiagnostics.latest()")
+                scans = [a["documentScan"] for a in report["previousAttempts"]] + [
+                    report["executionDiagnostics"]["documentScan"]]
+                assert scans == [1, 2]
+                monitoring = ev(attempt + ".events.filter(e=>e.type==='reaction monitoring')")
+                assert monitoring[-1]["documentScan"] == 2 and monitoring[-1]["recognized"] == 6
+                assert report["previousAttempts"][0]["failed"]
+            else:
+                assert not ev("discordWiperDiagnostics.latest()")
+            done(f"continuous scan, nested recovery, failure, rescan, hover and focus · recording {record}")
+
+        start(selected, multiple=True)
+        first = ev("sent.at(-1)")
+        identities = [(t["id"], t["emoji"], t["variant"], t["held"]) for t in first["targets"]
+                      if t["kind"] == "reaction"]
+        nested_effect()
+        ev("html=>nested.innerHTML=html", deep_svg())
+        ev("scan()")
+        advance(1200)
+        excluded = ev("sent.at(-1)")
+        assert excluded["documentScan"] == 2 and excluded["state"] == "review"
+        assert excluded["counts"]["recognized"] == 3 and excluded["counts"]["reactions"] == 3
+        remaining = [(t["id"], t["emoji"], t["variant"], t["held"]) for t in excluded["targets"]
+                     if t["kind"] == "reaction"]
+        assert remaining == identities[:3]
+        report = ev("discordWiperDiagnostics.latest()")
+        failure = [e for e in report["executionDiagnostics"]["events"] if e["type"] == "reaction excluded"][-1]
+        assert failure["existingEffect"] and failure["animating"] and failure["decorativeSvg"]
+        ev("nested.replaceChildren();shell.remove();layer.remove()")
+        ev("scan()")
+        advance(1400)
+        restored = ev("sent.at(-1)")
+        assert restored["documentScan"] == 3 and restored["state"] == "review"
+        assert restored["counts"]["recognized"] == 6 and restored["counts"]["reactions"] == 6
+        assert [(t["id"], t["emoji"], t["variant"]) for t in restored["targets"]
+                if t["kind"] == "reaction"] == [(i, e, v) for i, e, v, _ in identities]
+        monitoring = ev(attempt + ".events.filter(e=>e.type==='reaction monitoring')")
+        assert monitoring[-1]["documentScan"] == 3 and monitoring[-1]["recognized"] == 6
+        done("rescan with existing nested effect markup then cleanup restores monitoring")
     return passed

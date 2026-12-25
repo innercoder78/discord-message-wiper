@@ -1459,6 +1459,10 @@ def first_scan_checks(browser):
         page.clock.run_for(200)
         second = span_review(6,12,False)
         assert second["documentScan"]==2 and second["counts"]["recognized"]==6
+        report = page.evaluate("discordWiperDiagnostics.latest()")
+        monitoring = [e for e in report["executionDiagnostics"]["events"] if e["type"]=="reaction monitoring"]
+        assert monitoring[-1]["documentScan"]==2 and monitoring[-1]["recognized"]==6
+        assert monitoring[-1]["reactions"]==6
         done("preloaded stable rescan keeps six recognized reactions")
 
         launch_span(change="heading.remove()")
@@ -1493,6 +1497,39 @@ def first_scan_checks(browser):
         assert counts["recognized"]==5 and counts["reactions"]==5
         assert "Reaction artwork is temporarily animating." in counts["reactionExclusions"]
         done("rescan with leftover animation excludes only the unsettled host")
+
+        events = launch_span(preloaded=True, offset=515)
+        first = span_review(6,12,False)
+        identities = [(t["id"], t["emoji"], t["variant"]) for t in first["targets"] if t["kind"]=="reaction"]
+        page.evaluate("""()=>{
+            const control=peers[2].querySelector('[aria-pressed]');
+            const art=control.querySelector('img');
+            const layer=document.createElement('div');
+            layer.className='effectsWrapper_fixture';
+            layer.setAttribute('aria-hidden','true');
+            const nested=document.createElement('div');
+            nested.className='effect_fixture';
+            nested.setAttribute('aria-hidden','true');
+            nested.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><g><path d="M0 0"/></g></svg>';
+            layer.append(nested);
+            art.parentElement.append(layer);
+            scan();
+        }""")
+        page.clock.run_for(1200)
+        review = page.evaluate("sent.at(-1)")
+        counts = review["counts"]
+        remaining = [(t["id"], t["emoji"], t["variant"]) for t in review["targets"] if t["kind"]=="reaction"]
+        assert review["state"]=="review" and counts["recognized"]==3 and counts["reactions"]==3
+        assert counts["incompleteReactionRows"]==1
+        assert "Reaction artwork is temporarily animating." in counts["reactionExclusions"]
+        assert remaining == identities[:3]
+        report = page.evaluate("discordWiperDiagnostics.latest()")
+        excluded = [e for e in report["executionDiagnostics"]["events"] if e["type"]=="reaction excluded"]
+        assert excluded[-1]["reason"].startswith("Reaction artwork is temporarily animating")
+        assert excluded[-1]["existingEffect"] and excluded[-1]["animating"] and excluded[-1]["decorativeSvg"]
+        monitoring = [e for e in report["executionDiagnostics"]["events"] if e["type"]=="reaction monitoring"]
+        assert monitoring[-1]["recognized"]==3 and monitoring[-1]["reactions"]==3
+        done("rescan with existing nested effect markup excludes only the unsettled host")
     return passed
 
 
