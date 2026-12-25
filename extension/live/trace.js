@@ -111,6 +111,16 @@
         artwork:relation(prior.images[index]),wrapper:relation(prior.wrappers[index]),strip:relation(prior.strip),
         layer:ref(layer),layerRelation:relation(layer),previous,formatting,
         nested:!!layer?.parentElement?.closest(d.layerSelector),
+        verifiedLayer:!!previous,
+        effect:!layer ? 'absent' : layer.parentElement?.closest(d.layerSelector) ? 'nested' : 'root',
+        content:!rule ? (previous ? 'presentation' : 'unverified presentation') :
+          rule === 'interactive element' ? 'interactive' :
+          rule === 'resource element' ? 'resource' :
+          rule === 'ownership marker' || attribute === 'ownership' ? 'ownership' :
+          rule === 'count marker' || attribute === 'count' || attribute === 'identity' ||
+            attribute === 'selection' ? 'identity' :
+          rule === 'unsupported attribute' && ['navigation','interaction','accessibility','resource'].includes(attribute) ?
+            attribute : 'rejected presentation',
         acceptedLayer:ref(accepted),acceptedRelation:relation(accepted),ancestryLimited:limited,
         comparisonLimited:budget.left < 0,
         addedCount:Math.min(255,addedNodes.length),removedCount:Math.min(255,removedNodes.length),

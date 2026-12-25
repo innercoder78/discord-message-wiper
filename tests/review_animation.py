@@ -147,9 +147,9 @@ def review_animation_checks(browser):
         for markup, rule, kind, attribute in (
             ("PrivateMessageBody", "non-element", "text", None),
             (" " * 129, "non-element", "long text", None),
-            ("<svg><circle/></svg>", "unsupported element", "vector shape", None),
-            ("<svg><use/></svg>", "unsupported element", "vector reference", None),
-            ("<svg><defs/></svg>", "unsupported element", "other vector", None),
+            ("<svg><use/></svg>", "resource element", "vector reference", None),
+            ("<svg><image/></svg>", "resource element", "vector reference", None),
+            ("<svg><foreignObject><span></span></foreignObject></svg>", "resource element", "other vector", None),
             ("<sensitive-fixture/>", "unsupported element", "other", None),
             ("<span role=button></span>", "interactive element", "wrapper", None),
             ("<div class=reactionMe_fixture></div>", "ownership marker", "wrapper", None),
@@ -162,11 +162,10 @@ def review_animation_checks(browser):
             ("<span id=SecretSelector></span>", "unsupported attribute", "wrapper", "identity"),
             ("<span aria-labelledby=SecretSelector></span>", "unsupported attribute", "wrapper", "accessibility"),
             ("<span href='https://SecretUrl.invalid'></span>", "unsupported attribute", "wrapper", "navigation"),
-            ("<svg><path clip-path='url(#SecretAttribute)'/></svg>", "unsupported attribute", "path", "resource"),
+            ("<svg><path clip-path='inset(0)'/></svg>", "unsupported attribute", "path", "resource"),
             ("<svg focusable='false'><path/></svg>", "unsupported attribute", "vector", "interaction"),
-            ("<svg overflow='visible'><path/></svg>", "unsupported attribute", "vector", "rendering"),
-            ("<svg xmlns:xlink='http://www.w3.org/1999/xlink'><use/></svg>", "unsupported element", "vector reference", None),
-            ("<canvas private-fixture=SecretAttribute></canvas>", "unsupported attribute", "canvas", "unsupported"),
+            ("<svg xmlns:xlink='http://www.w3.org/1999/xlink'><use/></svg>", "resource element", "vector reference", None),
+            ("<canvas data-name=SecretAttribute></canvas>", "unsupported attribute", "canvas", "identity"),
         ):
             start()
             effect()
@@ -330,7 +329,7 @@ def review_animation_checks(browser):
                 if record:
                     events = ev("discordWiperDiagnostics.latest().executionDiagnostics.events")
                     comparisons = [e for e in events if e["type"] == "review strip comparison"]
-                    paint = next(e for e in comparisons if e["category"] == "decorative layer contents")
+                    paint = next(e for e in comparisons if e["category"] == "verified decorative presentation")
                     assert paint["elapsedMs"] == delay and paint["phase"] == "mutation"
                     assert paint["mutation"] == "insertion" and paint["documentFocus"] == focused
                     assert paint["area"] == "control contents"
@@ -742,7 +741,9 @@ def review_animation_checks(browser):
             paths = "".join('<path d="M0 0" fill="none" fill-opacity="1"/>' for _ in range(30))
             return ('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
                     'width="24" height="24" viewBox="0 0 24 24" preserveAspectRatio="xMidYMid meet"'
-                    + extra + "><g><g><g>" + paths + "</g></g></g></svg>")
+                    + extra + "><defs><linearGradient id=\"paint\"><stop offset=\"0\" stop-color=\"#fff\"/>"
+                    "</linearGradient><mask id=\"fade\"><rect width=\"24\" height=\"24\" fill=\"white\"/></mask>"
+                    "</defs><g><g><g>" + paths + "<circle cx=\"2\" cy=\"2\" r=\"1\"/></g></g></g></svg>")
 
         def nested_effect():
             ev("""()=>{
@@ -782,11 +783,14 @@ def review_animation_checks(browser):
                     sample = detail["added"][0]
                     assert paint["elapsedMs"] == delay and paint["documentFocus"] == focused
                     assert paint["area"] == "control contents" and paint["disposition"] == "continue checking"
+                    assert paint["category"] == "verified decorative presentation"
                     assert detail["previous"] and detail["nested"] and detail["formatting"]
+                    assert detail["verifiedLayer"] and detail["effect"] == "nested" and detail["content"] == "presentation"
                     assert detail["layerRelation"] == "self"
                     assert detail["wrapper"] == "descendant" and detail["artwork"] == "outside"
                     assert sample["depth"] == 4 and sample["visited"] == sample["elements"] == 32 and sample["truncated"]
                     assert "focusable" not in str(events) and "xlink" not in str(events)
+                    assert "linearGradient" not in str(events) and "circle" not in str(events)
                 else:
                     assert not ev("discordWiperDiagnostics.latest()")
                 ev("nested.replaceChildren();shell.remove();layer.remove()")
@@ -803,11 +807,11 @@ def review_animation_checks(browser):
         nested_effect()
         advance(47)
         ev("html=>nested.innerHTML=html", deep_svg(' overflow="visible"'))
-        assert ev("sent.at(-1).state==='ended'")
-        detail = ev(attempt + ".stripFailure.structure")
-        assert detail["rule"] == "unsupported attribute" and detail["attribute"] == "rendering"
-        assert detail["failed"]["element"] == "vector" and detail["location"] == "root"
-        done("rendering attribute on nested SVG remains rejected")
+        assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+        ev("nested.replaceChildren();shell.remove();layer.remove()")
+        advance(160)
+        assert ev("sent.at(-1).state==='review' && !sent.at(-1).suspended")
+        done("rendering attribute on nested SVG remains presentation")
 
         start()
         nested_effect()
@@ -817,9 +821,14 @@ def review_animation_checks(browser):
             const path=nested.querySelector('path');
             path.setAttribute('clip-path','url(#SecretAttribute)');
         }""")
+        assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+        ev("""()=>{
+            const path=nested.querySelector('path');
+            path.setAttribute('clip-path','inset(0)');
+        }""")
         assert ev("sent.at(-1).state==='ended'")
         assert ev(attempt + ".stripFailure.structure.attribute") == "resource"
-        done("resource write after accepted presentation SVG invalidates")
+        done("local paint-server write stays presentation and external resource write invalidates")
 
         start()
         nested_effect()
@@ -924,7 +933,8 @@ def review_animation_checks(browser):
                     if t["kind"] == "reaction"] == identities
             nested_effect()
             advance(41)
-            ev("html=>nested.innerHTML=html", deep_svg(' overflow="visible"'))
+            ev("html=>nested.innerHTML=html", deep_svg())
+            ev("nested.insertAdjacentHTML('beforeend','<span tabindex=0></span>')")
             assert ev("sent.at(-1).state==='ended'")
             ev("nested.replaceChildren();shell.remove();layer.remove()")
             ev("scan()")
@@ -990,4 +1000,202 @@ def review_animation_checks(browser):
         monitoring = ev(attempt + ".events.filter(e=>e.type==='reaction monitoring')")
         assert monitoring[-1]["documentScan"] == 3 and monitoring[-1]["recognized"] == 6
         done("rescan with existing nested effect markup then cleanup restores monitoring")
+
+        complex_svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" overflow="visible">'
+            '<defs><linearGradient id="g1"><stop offset="0" stop-color="#fff" stop-opacity="1"/></linearGradient>'
+            '<mask id="m1"><rect width="24" height="24" fill="url(#g1)"/></mask>'
+            '<clipPath id="c1"><circle cx="12" cy="12" r="10"/></clipPath></defs>'
+            '<g mask="url(#m1)" clip-path="url(#c1)" filter="url(#g1)">'
+            '<ellipse cx="8" cy="8" rx="4" ry="3"/><polygon points="1,1 2,2 3,1"/>'
+            '<animate attributeName="opacity" values="1;0.4;1" dur="0.2s"/>'
+            '<unknownPresentation data-fixture-paint="1"/>'
+            '</g></svg>'
+        )
+
+        # Owner sequence: accepted outer effect, nested wrapper, delayed complex SVG,
+        # focused hover. The previous closed element set rejected this paint.
+        for record in (True, False):
+            start(unselected(SUPER_CHIP) + selected, record, multiple=True)
+            first = ev("sent.at(-1)")
+            identities = [(t["id"], t["emoji"], t["variant"], t["held"]) for t in first["targets"]
+                          if t["kind"] == "reaction"]
+            assert first["counts"]["recognized"] == 6 and first["loaded"] == 12 and not first["counts"]["held"]
+            hover()
+            nested_effect()
+            advance(13)
+            ev("html=>nested.innerHTML=html", deep_svg())
+            assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended"), ev("sent.at(-1)")
+            if record:
+                events = ev(attempt + ".events.filter(e=>e.type==='review strip comparison')")
+                paint = next(e for e in events if e.get("mutation") == "insertion" and
+                             e["structure"]["added"] and e["structure"]["added"][0]["element"] == "vector")
+                detail = paint["structure"]
+                sample = detail["added"][0]
+                assert paint["elapsedMs"] == 13 and paint["documentFocus"]
+                assert paint["category"] == "verified decorative presentation"
+                assert paint["disposition"] == "continue checking" and paint["evidence"] == "presentation"
+                assert detail["previous"] and detail["verifiedLayer"] and detail["nested"]
+                assert detail["effect"] == "nested" and detail["content"] == "presentation"
+                assert sample["element"] == "vector" and sample["depth"] == 4
+                assert sample["visited"] == sample["elements"] == 32 and sample["truncated"]
+                assert "linearGradient" not in str(events) and "circle" not in str(events)
+            else:
+                assert not ev("discordWiperDiagnostics.latest()")
+            ev("nested.querySelector('g').setAttribute('opacity','0.6')")
+            assert ev("sent.at(-1).suspended")
+            ev("nested.replaceChildren();shell.remove();layer.remove()")
+            page.mouse.move(1, 1)
+            advance(160)
+            recovered = ev("sent.at(-1)")
+            assert recovered["state"] == "review" and not recovered["suspended"]
+            assert [(t["id"], t["emoji"], t["variant"], t["held"]) for t in recovered["targets"]
+                    if t["kind"] == "reaction"] == identities
+            done(f"owner nested complex SVG hover remains valid · recording {record}")
+
+        for markup, label in (
+            (NORMAL_CHIP, "selected normal Unicode"),
+            (unselected(NORMAL_CHIP) + SUPER_CHIP, "unselected normal Unicode"),
+            (SUPER_CHIP, "selected Super Reaction"),
+            (unselected(SUPER_CHIP) + NORMAL_CHIP, "unselected Super Reaction"),
+        ):
+            start(markup)
+            identities = [(t["id"], t["emoji"], t["variant"], t["held"]) for t in ev("sent.at(-1).targets")
+                          if t["kind"] == "reaction"]
+            nested_effect()
+            advance(16)
+            ev("html=>nested.innerHTML=html", complex_svg)
+            assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+            nested_effect_cleanup = "nested.replaceChildren();shell.remove();layer.remove()"
+            ev(nested_effect_cleanup)
+            advance(160)
+            assert ev("sent.at(-1).state==='review' && !sent.at(-1).suspended")
+            nested_effect()
+            advance(12)
+            ev("html=>nested.innerHTML=html", complex_svg)
+            assert ev("sent.at(-1).suspended")
+            ev(nested_effect_cleanup)
+            advance(160)
+            result = ev("sent.at(-1)")
+            assert result["state"] == "review" and not result["suspended"]
+            assert [(t["id"], t["emoji"], t["variant"], t["held"]) for t in result["targets"]
+                    if t["kind"] == "reaction"] == identities
+            done("repeated complex animation · " + label)
+
+        custom = (NORMAL_CHIP.replace('data-name="👀"', 'data-id="100000000000000017"')
+                  .replace("eyes", "PrivateEmoji").replace("👀", "PrivateEmoji")
+                  .replace("/assets/emoji.svg", "https://cdn.discordapp.com/emojis/100000000000000017.png"))
+        start(custom)
+        custom_targets = [t for t in ev("sent.at(-1).targets") if t["kind"] == "reaction"]
+        assert custom_targets and custom_targets[0]["emoji"].startswith("custom/")
+        nested_effect()
+        advance(12)
+        ev("html=>nested.innerHTML=html", complex_svg)
+        assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+        ev("nested.replaceChildren();shell.remove();layer.remove()")
+        advance(160)
+        recovered = [t for t in ev("sent.at(-1).targets") if t["kind"] == "reaction"]
+        assert ev("sent.at(-1).state==='review' && !sent.at(-1).suspended")
+        assert [(t["id"], t["emoji"], t["variant"], t["held"]) for t in recovered] == [
+            (t["id"], t["emoji"], t["variant"], t["held"]) for t in custom_targets]
+        done("custom emoji complex animation remains valid")
+
+        for change, content in (
+            ("nested.insertAdjacentHTML('beforeend','<button></button>')", "interactive"),
+            ("nested.insertAdjacentHTML('beforeend','<svg><foreignObject><span></span></foreignObject></svg>')", "resource"),
+            ("nested.insertAdjacentText('beforeend','PrivateMessageBody')", "rejected presentation"),
+            ("nested.querySelector('svg').setAttribute('data-owner-id','SecretAttribute')", "ownership"),
+            ("nested.querySelector('svg').setAttribute('data-name','SecretAttribute')", "identity"),
+        ):
+            start()
+            nested_effect()
+            advance(10)
+            ev("html=>nested.innerHTML=html", complex_svg)
+            assert ev("sent.at(-1).suspended")
+            ev("()=>{" + change + "}")
+            assert ev("sent.at(-1).state==='ended'"), change
+            detail = ev(attempt + ".stripFailure.structure")
+            assert detail["verifiedLayer"] and detail["effect"] == "nested"
+            assert detail["content"] == content, detail
+            assert "SecretAttribute" not in str(detail) and "PrivateMessageBody" not in str(detail)
+            done("verified layer still rejects " + content)
+
+        start()
+        ev("document.hasFocus=()=>false")
+        ev("window.dispatchEvent(new Event('blur'))")
+        nested_effect()
+        advance(14)
+        ev("html=>nested.innerHTML=html", complex_svg)
+        assert ev("sent.at(-1).suspended")
+        ev("document.hasFocus=()=>true")
+        ev("window.dispatchEvent(new Event('focus'))")
+        ev("nested.replaceChildren();shell.remove();layer.remove()")
+        advance(160)
+        assert ev("sent.at(-1).state==='review' && !sent.at(-1).suspended")
+        done("focus loss and restoration during complex animation")
+
+        start(selected, multiple=True)
+        first = ev("sent.at(-1)")
+        identities = [(t["id"], t["emoji"], t["variant"], t["held"]) for t in first["targets"]
+                      if t["kind"] == "reaction"]
+        hover()
+        nested_effect()
+        advance(9)
+        ev("html=>nested.innerHTML=html", complex_svg)
+        assert ev("sent.at(-1).suspended")
+        ev("nested.replaceChildren();shell.remove();layer.remove()")
+        page.mouse.move(1, 1)
+        advance(160)
+        recovered = ev("sent.at(-1)")
+        assert recovered["state"] == "review" and not recovered["suspended"]
+        assert [(t["id"], t["emoji"], t["variant"], t["held"]) for t in recovered["targets"]
+                if t["kind"] == "reaction"] == identities
+        ev("scan()")
+        advance(200)
+        second = ev("sent.at(-1)")
+        assert second["documentScan"] == 2 and second["state"] == "review"
+        assert second["counts"]["recognized"] == 6 and second["counts"]["reactions"] == 6
+        assert [(t["id"], t["emoji"], t["variant"], t["held"]) for t in second["targets"]
+                if t["kind"] == "reaction"] == identities
+        hover()
+        nested_effect()
+        advance(11)
+        ev("html=>nested.innerHTML=html", complex_svg)
+        assert ev("sent.at(-1).suspended")
+        ev("nested.replaceChildren();shell.remove();layer.remove()")
+        page.mouse.move(1, 1)
+        advance(160)
+        final = ev("sent.at(-1)")
+        assert final["state"] == "review" and final["counts"]["recognized"] == 6
+        assert [(t["id"], t["emoji"], t["variant"], t["held"]) for t in final["targets"]
+                if t["kind"] == "reaction"] == identities
+        done("first scan, complex hover, Scan again and continued hover")
+
+        start()
+        ev("""html=>{
+            window.layer=document.createElement('div');
+            layer.className='effectsWrapper_fixture';
+            layer.setAttribute('aria-hidden','true');
+            layer.innerHTML=html;
+            art.parentElement.append(layer);
+        }""", complex_svg)
+        assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+        if ev("discordWiperDiagnostics.latest()"):
+            paint = next(e for e in ev(attempt + ".events.filter(e=>e.type==='review strip comparison')")
+                         if e.get("mutation") == "insertion")
+            assert paint["structure"]["previous"] is False
+            assert paint["structure"]["content"] == "unverified presentation"
+            assert paint["category"] == "decorative layer"
+        ev("layer.remove()")
+        advance(160)
+        assert ev("sent.at(-1).state==='review' && !sent.at(-1).suspended")
+        done("unverified effect still requires structural verification before acceptance")
+
+        start()
+        nested_effect()
+        advance(15)
+        ev("html=>nested.innerHTML=html", complex_svg)
+        ev("nested.querySelector('unknownPresentation').setAttribute('opacity','0.5')")
+        assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+        done("unknown presentation write inside verified layer stays accepted")
     return passed

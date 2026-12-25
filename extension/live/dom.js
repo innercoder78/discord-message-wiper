@@ -417,16 +417,16 @@
       ((r.attributeName === 'class' && r.oldValue?.split(/\s+/).some(animationClass)) ||
        [...r.removedNodes].some(node => node instanceof Element && node.matches(animationSelector))));
   }
-  // Decorative painting and namespace metadata cannot identify a reaction.
-  // Interaction, resource, identity and unknown attributes stay outside this set.
+  // Decorative painting cannot identify a reaction. Known paint names stay
+  // classified for diagnostics; unknown presentation names are not a closed set.
   const paintAttributes = new Set(['class','style','width','height','viewBox','d','fill','stroke',
     'transform','opacity','stroke-width','xmlns','fill-opacity','stroke-opacity','fill-rule','clip-rule',
     'stroke-linecap','stroke-linejoin','stroke-miterlimit','stroke-dasharray','stroke-dashoffset',
     'preserveAspectRatio','color','stop-color','stop-opacity','offset','vector-effect','paint-order']);
-  function decorativeAttribute(node, name) {
-    return paintAttributes.has(name) ||
-      (node instanceof SVGElement && (name === 'xmlns' || name.startsWith('xmlns:')));
-  }
+  const interactiveSelector = 'button,input,select,textarea,a,summary,[role="button"],[role="link"],' +
+    '[role="menuitem"],[role="tab"],[contenteditable]:not([contenteditable="false"])';
+  const resourceSelector = 'img,picture,source,video,audio,track,embed,object,iframe,frame,script,link,' +
+    'image,use,feImage,foreignObject';
   function attributeKind(name) {
     if (['aria-pressed','aria-checked','aria-selected'].includes(name)) return 'selection';
     if (['data-count','data-reaction-count'].includes(name)) return 'count';
@@ -442,6 +442,21 @@
     if (['overflow','display','visibility','xml:space','baseProfile','version'].includes(name)) return 'rendering';
     return 'unsupported';
   }
+  function localPaintServer(value) {
+    return /^(?:none|url\(\s*(['"]?)#[^)'"]+\1\s*\))$/i.test((value || '').trim());
+  }
+  function decorativeAttribute(node, name) {
+    if (name === 'aria-hidden') return node.getAttribute(name) === 'true';
+    if (name === 'xmlns' || name.startsWith('xmlns:')) return true;
+    // SVG paint servers need local ids. HTML ids can still collide with identity.
+    if (name === 'id') return node instanceof SVGElement;
+    const kind = attributeKind(name);
+    if (['selection','count','ownership','identity','navigation','interaction','accessibility'].includes(kind)) {
+      return false;
+    }
+    if (kind === 'resource') return localPaintServer(node.getAttribute(name));
+    return true;
+  }
   const countMarker = markers(['reactionCount']);
   // This is the decision itself. Keep the first failing node in memory only
   // until the optional trace has assigned it a local reference.
@@ -454,15 +469,18 @@
             (node.nodeType === Node.TEXT_NODE && node.length <= 128 && !/[^\t\n\f\r ]/.test(node.data)))) continue;
         return {node,rule:'non-element'};
       }
-      if (node.matches('button,input,select,textarea,a,summary,[role="button"],[role="link"]')) {
-        return {node,rule:'interactive element'};
+      if (node.matches(resourceSelector)) return {node,rule:'resource element'};
+      if (node.matches(interactiveSelector)) return {node,rule:'interactive element'};
+      // HTML stays limited to wrappers and canvas. Arbitrary SVG presentation
+      // is ignored for identity once the surrounding effect is decorative.
+      if (!(node instanceof SVGElement) && !node.matches('div,span,canvas')) {
+        return {node,rule:'unsupported element'};
       }
-      if (!node.matches('div,span,svg,g,path,canvas')) return {node,rule:'unsupported element'};
       if (reactionOwner(node)) return {node,rule:'ownership marker'};
       if (node.matches(countMarker)) return {node,rule:'count marker'};
       if (node.matches(nestedReactionEvidence + ',' + innerSelector)) return {node,rule:'reaction structure'};
       for (const name of node.getAttributeNames()) {
-        if (decorativeAttribute(node, name) || (name === 'aria-hidden' && node.getAttribute(name) === 'true')) continue;
+        if (decorativeAttribute(node, name)) continue;
         return {node,rule:'unsupported attribute',attribute:attributeKind(name)};
       }
     }
@@ -537,8 +555,17 @@
       const owner = names => names.some(name => name.startsWith('reactionMe_'));
       return {...result,rule:'class change',attribute:owner(before) !== owner(after) ? 'ownership' : undefined};
     }
-    if (r.type !== 'childList') return {...result,rule:r.attributeName ? 'attribute write' : 'text write',
-      attribute:r.attributeName && attributeKind(r.attributeName)};
+    if (r.type !== 'childList') {
+      // Presentation writes inside an already verified decorative layer cannot
+      // change identity. Dangerous attributes still fail the structural walk.
+      if (layer && known && formatting && r.target instanceof Element &&
+          decorativeAttribute(r.target, r.attributeName) &&
+          !decorativeFailure(layer, formatting, budget)) {
+        return {...result,category:'verified decorative presentation'};
+      }
+      return {...result,rule:r.attributeName ? 'attribute write' : 'text write',
+        attribute:r.attributeName && attributeKind(r.attributeName)};
+    }
 
     // The observer sees the layer AFTER the edit. Test the delta separately
     // so a bad descendant cannot masquerade as a missing layer marker.
@@ -554,7 +581,8 @@
       }
     }
     if (result.layerFailure) return {...result,source:'enclosing layer',...result.layerFailure};
-    return {...result,category:layer ? 'decorative layer contents' : 'decorative layer'};
+    return {...result,category:layer ? (known ? 'verified decorative presentation' : 'decorative layer contents') :
+      'decorative layer'};
   }
   const unicodeEmoji = /^\p{RGI_Emoji}$/v;
   const customAsset = /^\/emojis\/([1-9]\d{14,19})\.(?:webp|png|gif|jpe?g)$/;
