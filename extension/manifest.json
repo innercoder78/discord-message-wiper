@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Discord Message Wiper",
-  "version": "1.2.0",
+  "version": "2.0",
   "description": "Inspect loaded messages and test own-message deletion and reaction removal in a controlled Discord Web conversation.",
   "permissions": [
     "activeTab",
