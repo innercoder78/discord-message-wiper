@@ -20,6 +20,8 @@ The same review can also keep waiting when that artwork uses a local `<use>` or 
 
 An established review can keep waiting when a verified decorative effect later paints Super Reaction or custom emoji artwork through a presentation `<use>` or `<image>` reference, including a path or asset URL. Hovering that animation does not reset the review to **Scan again**. Interactive, identity, ownership or selection content inside the same layer still stops review. [Test 35 release notes and diagnostic guide](docs/live-compatibility.md#test-35-presentation-vector-references)
 
+The same review can also keep waiting when that first hover inserts a `<use>` or `<image>` whose presentation reference is empty or not yet set. The pending paint does not change the emoji identity. Explicitly unsafe schemes and interactive or identity-bearing content still stop review. [Test 36 release notes and diagnostic guide](docs/live-compatibility.md#test-36-pending-presentation-vector-references)
+
 ## Install for a controlled test
 
 1. Open **Extensions → Manage extensions** in desktop Chrome. Turn on **Developer mode** and choose **Load unpacked**. Select the `extension` directory in this checkout, which contains the manifest. To build an identical install directory from the package allowlist, run `python tools/package.py dist/unpacked` from the repository root and load that new directory.

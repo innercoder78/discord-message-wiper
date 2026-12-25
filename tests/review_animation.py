@@ -153,8 +153,8 @@ def review_animation_checks(browser):
         for markup, rule, kind, attribute in (
             ("PrivateMessageBody", "non-element", "text", None),
             (" " * 129, "non-element", "long text", None),
-            ("<svg><use/></svg>", "resource element", "vector reference", None),
-            ("<svg><image/></svg>", "resource element", "vector reference", None),
+            ('<svg><use href="javascript:SecretUrl"/></svg>', "resource element", "vector reference", "external resource"),
+            ('<svg><image href="file:///SecretUrl.invalid/paint.png"/></svg>', "resource element", "vector reference", "external resource"),
             ("<svg><foreignObject><span></span></foreignObject></svg>", "resource element", "other vector", None),
             ("<sensitive-fixture/>", "unsupported element", "other", None),
             ("<span role=button></span>", "interactive element", "wrapper", None),
@@ -170,7 +170,8 @@ def review_animation_checks(browser):
             ("<span href='https://SecretUrl.invalid'></span>", "unsupported attribute", "wrapper", "navigation"),
             ("<svg><path clip-path='inset(0)'/></svg>", "unsupported attribute", "path", "resource"),
             ("<svg focusable='false'><path/></svg>", "unsupported attribute", "vector", "interaction"),
-            ("<svg xmlns:xlink='http://www.w3.org/1999/xlink'><use/></svg>", "resource element", "vector reference", None),
+            ("<svg xmlns:xlink='http://www.w3.org/1999/xlink'><use href='javascript:SecretUrl'/></svg>",
+             "resource element", "vector reference", "external resource"),
             ("<canvas data-name=SecretAttribute></canvas>", "unsupported attribute", "canvas", "identity"),
         ):
             start()
@@ -1299,8 +1300,8 @@ def review_animation_checks(browser):
         done("local fragment writes inside verified layer stay accepted")
 
         for markup, content, rule in (
-            ("<svg><use/></svg>", "resource", "resource element"),
-            ("<svg><image/></svg>", "resource", "resource element"),
+            ('<svg><use href="javascript:SecretUrl"/></svg>', "external resource", "resource element"),
+            ('<svg><image href="file:///SecretUrl.invalid/paint.png"/></svg>', "external resource", "resource element"),
             ("<svg><foreignObject><span></span></foreignObject></svg>", "resource", "resource element"),
             ("<button></button>", "interactive", "interactive element"),
             ("<span>PrivateMessageBody</span>", "rejected presentation", "non-element"),
@@ -1576,8 +1577,8 @@ def review_animation_checks(browser):
         for markup, content, rule in (
             ('<svg><use href="javascript:SecretUrl"/></svg>', "external resource", "resource element"),
             ('<svg><image href="file:///SecretUrl.invalid/paint.png"/></svg>', "external resource", "resource element"),
-            ("<svg><use/></svg>", "resource", "resource element"),
-            ("<svg><image/></svg>", "resource", "resource element"),
+            ('<svg><use href="vbscript:SecretUrl"/></svg>', "external resource", "resource element"),
+            ('<svg><image href="about:blank"/></svg>', "external resource", "resource element"),
             ("<svg><foreignObject><span></span></foreignObject></svg>", "resource", "resource element"),
             ("<button></button>", "interactive", "interactive element"),
             ("<span>PrivateMessageBody</span>", "rejected presentation", "non-element"),
@@ -1602,6 +1603,7 @@ def review_animation_checks(browser):
             assert "SecretUrl" not in blob and "SecretAttribute" not in blob
             assert "PrivateMessageBody" not in blob and "https://" not in blob
             assert "/assets/" not in blob and "javascript:" not in blob
+            assert "vbscript:" not in blob and "about:" not in blob and "file:" not in blob
             done("verified layer still rejects " + content + " · " + rule)
 
         for markup, label in (
@@ -1723,4 +1725,266 @@ def review_animation_checks(browser):
         assert detail["previous"] is False and detail["content"] == "external resource"
         assert "https://" not in str(detail) and "/assets/" not in str(detail)
         done("unverified effect with a presentation reference still requires structural verification")
+
+        def pending_svg(reference="", extra=""):
+            paths = "".join('<path d="M0 0" fill="none" fill-opacity="1"/>' for _ in range(30))
+            use = "<use" + ((" " + reference) if reference else "") + "/>"
+            image = '<image width="4" height="4"/>' if not reference else '<image href="" width="4" height="4"/>'
+            return ('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
+                    'width="24" height="24" viewBox="0 0 24 24"' + extra + ">"
+                    '<defs><symbol id="spark"><circle cx="2" cy="2" r="1"/></symbol>'
+                    '<g id="tile"><rect width="4" height="4"/></g></defs>'
+                    "<g><g><g>" + paths + use + image + "</g></g></g></svg>")
+
+        # Owner sequence after Test 35: accepted outer effect, nested wrapper,
+        # delayed SVG containing a vector reference that is empty or not yet set.
+        for record in (True, False):
+            start(unselected(SUPER_CHIP) + selected, record, multiple=True)
+            first = ev("sent.at(-1)")
+            identities = [(t["id"], t["emoji"], t["variant"], t["held"]) for t in first["targets"]
+                          if t["kind"] == "reaction"]
+            assert first["counts"]["recognized"] == 6 and first["loaded"] == 12 and not first["counts"]["held"]
+            hover()
+            nested_effect()
+            advance(15)
+            ev("html=>nested.innerHTML=html", pending_svg())
+            assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended"), ev("sent.at(-1)")
+            if record:
+                events = ev(attempt + ".events.filter(e=>e.type==='review strip comparison')")
+                paint = next(e for e in events if e.get("mutation") == "insertion" and
+                             e["structure"]["added"] and e["structure"]["added"][0]["element"] == "vector")
+                detail = paint["structure"]
+                sample = detail["added"][0]
+                assert paint["elapsedMs"] == 15 and paint["documentFocus"]
+                assert paint["area"] == "control contents" and paint["phase"] == "mutation"
+                assert paint["category"] == "verified decorative presentation"
+                assert paint["disposition"] == "continue checking" and paint["evidence"] == "presentation"
+                assert detail["previous"] and detail["verifiedLayer"] and detail["nested"]
+                assert detail["effect"] == "nested" and detail["content"] == "pending reference"
+                assert sample["element"] == "vector" and sample["depth"] == 4
+                assert sample["visited"] == sample["elements"] == 32 and sample["truncated"]
+                blob = str(events)
+                assert "/assets/" not in blob and "sprite.svg" not in blob and "https://" not in blob
+                assert "<use" not in blob and "<image" not in blob and "xlink" not in blob
+            else:
+                assert not ev("discordWiperDiagnostics.latest()")
+            ev("nested.querySelector('use').setAttribute('href','/assets/sprite.svg#spark')")
+            ev("nested.querySelector('image').setAttribute('href','/assets/paint.png')")
+            assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+            ev("nested.replaceChildren();shell.remove();layer.remove()")
+            page.mouse.move(1, 1)
+            advance(160)
+            recovered = ev("sent.at(-1)")
+            assert recovered["state"] == "review" and not recovered["suspended"]
+            assert [(t["id"], t["emoji"], t["variant"], t["held"]) for t in recovered["targets"]
+                    if t["kind"] == "reaction"] == identities
+            done(f"owner pending reference hover remains valid · recording {record}")
+
+        for reference, label in (
+            ("", "missing href use"),
+            ('href=""', "empty href use"),
+            ('href=" "', "blank href use"),
+            ('xlink:href=""', "empty xlink href use"),
+        ):
+            start()
+            nested_effect()
+            advance(12)
+            ev("html=>nested.innerHTML=html", pending_svg(reference))
+            assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended"), label
+            if ev("discordWiperDiagnostics.latest()"):
+                paint = next(e for e in ev(attempt + ".events.filter(e=>e.type==='review strip comparison')")
+                             if e.get("mutation") == "insertion" and e["structure"].get("content") == "pending reference")
+                assert paint["structure"]["verifiedLayer"]
+            ev("nested.replaceChildren();shell.remove();layer.remove()")
+            advance(160)
+            assert ev("sent.at(-1).state==='review' && !sent.at(-1).suspended")
+            done("verified layer accepts " + label)
+
+        start()
+        nested_effect()
+        advance(10)
+        ev("""()=>{
+            nested.innerHTML='<svg xmlns="http://www.w3.org/2000/svg"><image width="4" height="4"/></svg>';
+        }""")
+        assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+        assert ev(attempt + ".events.filter(e=>e.type==='review strip comparison').at(-1).structure.content") == (
+            "pending reference")
+        done("pending image accepted inside verified decorative layer")
+
+        start()
+        nested_effect()
+        advance(11)
+        ev("html=>nested.innerHTML=html", pending_svg())
+        ev("nested.querySelector('use').setAttribute('href','')")
+        assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+        assert ev(attempt + ".events.filter(e=>e.type==='review strip comparison').at(-1).structure.content") == (
+            "pending reference")
+        ev("""()=>{
+            nested.querySelector('use').setAttributeNS('http://www.w3.org/1999/xlink','href','');
+        }""")
+        assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+        ev("nested.querySelector('use').setAttribute('href','https://SecretUrl.invalid/sprite.svg#spark')")
+        assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+        done("pending reference writes inside verified layer stay accepted")
+
+        start()
+        nested_effect()
+        advance(10)
+        ev("html=>nested.innerHTML=html", pending_svg())
+        assert ev("sent.at(-1).suspended")
+        ev("nested.querySelector('use').setAttribute('href','javascript:SecretUrl')")
+        assert ev("sent.at(-1).state==='ended'")
+        detail = ev(attempt + ".stripFailure.structure")
+        assert detail["verifiedLayer"] and detail["rule"] == "attribute write"
+        assert "javascript:" not in str(detail) and "SecretUrl" not in str(detail)
+        done("scripted write after a pending reference still invalidates")
+
+        for markup, content, rule in (
+            ('<svg><use href="javascript:SecretUrl"/></svg>', "external resource", "resource element"),
+            ('<svg><image href="vbscript:SecretUrl"/></svg>', "external resource", "resource element"),
+            ('<svg><use href="file:///SecretUrl.invalid/paint.svg"/></svg>', "external resource", "resource element"),
+            ('<svg><image href="about:blank"/></svg>', "external resource", "resource element"),
+            ('<svg><image href="data:text/html,SecretUrl"/></svg>', "external resource", "resource element"),
+            ("<svg><foreignObject><span></span></foreignObject></svg>", "resource", "resource element"),
+            ("<button></button>", "interactive", "interactive element"),
+            ("<span>PrivateMessageBody</span>", "rejected presentation", "non-element"),
+            ('<svg data-owner-id="SecretAttribute"><use/></svg>', "ownership", "unsupported attribute"),
+            ('<svg data-name="SecretAttribute"><image/></svg>', "identity", "unsupported attribute"),
+            ('<svg aria-pressed="true"><use/></svg>', "identity", "unsupported attribute"),
+        ):
+            start()
+            nested_effect()
+            advance(10)
+            ev("html=>nested.innerHTML=html", pending_svg())
+            assert ev("sent.at(-1).suspended")
+            ev("html=>nested.insertAdjacentHTML('beforeend', html)", markup)
+            assert ev("sent.at(-1).state==='ended'"), markup
+            detail = ev(attempt + ".stripFailure.structure")
+            assert detail["verifiedLayer"] and detail["effect"] == "nested"
+            assert detail["content"] == content and detail["rule"] == rule, detail
+            blob = str(detail)
+            assert "SecretUrl" not in blob and "SecretAttribute" not in blob
+            assert "PrivateMessageBody" not in blob and "https://" not in blob
+            assert "javascript:" not in blob and "vbscript:" not in blob
+            done("verified layer still rejects " + content + " · " + rule)
+
+        for markup, label in (
+            (NORMAL_CHIP, "selected normal Unicode"),
+            (unselected(NORMAL_CHIP) + SUPER_CHIP, "unselected normal Unicode"),
+            (SUPER_CHIP, "selected Super Reaction"),
+            (unselected(SUPER_CHIP) + NORMAL_CHIP, "unselected Super Reaction"),
+        ):
+            start(markup)
+            identities = [(t["id"], t["emoji"], t["variant"], t["held"]) for t in ev("sent.at(-1).targets")
+                          if t["kind"] == "reaction"]
+            nested_effect()
+            advance(16)
+            ev("html=>nested.innerHTML=html", pending_svg())
+            assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+            ev("nested.replaceChildren();shell.remove();layer.remove()")
+            advance(160)
+            assert ev("sent.at(-1).state==='review' && !sent.at(-1).suspended")
+            nested_effect()
+            advance(12)
+            ev("html=>nested.innerHTML=html", pending_svg('href=""'))
+            assert ev("sent.at(-1).suspended")
+            ev("nested.replaceChildren();shell.remove();layer.remove()")
+            advance(160)
+            result = ev("sent.at(-1)")
+            assert result["state"] == "review" and not result["suspended"]
+            assert [(t["id"], t["emoji"], t["variant"], t["held"]) for t in result["targets"]
+                    if t["kind"] == "reaction"] == identities
+            done("repeated pending reference animation · " + label)
+
+        start(custom)
+        custom_targets = [t for t in ev("sent.at(-1).targets") if t["kind"] == "reaction"]
+        assert custom_targets and custom_targets[0]["emoji"].startswith("custom/")
+        nested_effect()
+        advance(12)
+        ev("html=>nested.innerHTML=html", pending_svg())
+        assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+        ev("nested.replaceChildren();shell.remove();layer.remove()")
+        advance(160)
+        recovered = [t for t in ev("sent.at(-1).targets") if t["kind"] == "reaction"]
+        assert ev("sent.at(-1).state==='review' && !sent.at(-1).suspended")
+        assert [(t["id"], t["emoji"], t["variant"], t["held"]) for t in recovered] == [
+            (t["id"], t["emoji"], t["variant"], t["held"]) for t in custom_targets]
+        done("custom emoji pending reference animation remains valid")
+
+        start()
+        ev("document.hasFocus=()=>false")
+        ev("window.dispatchEvent(new Event('blur'))")
+        nested_effect()
+        advance(14)
+        ev("html=>nested.innerHTML=html", pending_svg())
+        assert ev("sent.at(-1).suspended")
+        ev("document.hasFocus=()=>true")
+        ev("window.dispatchEvent(new Event('focus'))")
+        ev("nested.replaceChildren();shell.remove();layer.remove()")
+        advance(160)
+        assert ev("sent.at(-1).state==='review' && !sent.at(-1).suspended")
+        done("focus loss and restoration during pending reference animation")
+
+        for record in (True, False):
+            start(selected, record, multiple=True)
+            first = ev("sent.at(-1)")
+            identities = [(t["id"], t["emoji"], t["variant"], t["held"]) for t in first["targets"]
+                          if t["kind"] == "reaction"]
+            hover()
+            nested_effect()
+            advance(9)
+            ev("html=>nested.innerHTML=html", pending_svg())
+            assert ev("sent.at(-1).suspended")
+            ev("nested.replaceChildren();shell.remove();layer.remove()")
+            page.mouse.move(1, 1)
+            advance(160)
+            recovered = ev("sent.at(-1)")
+            assert recovered["state"] == "review" and not recovered["suspended"]
+            assert [(t["id"], t["emoji"], t["variant"], t["held"]) for t in recovered["targets"]
+                    if t["kind"] == "reaction"] == identities
+            ev("scan()")
+            advance(200)
+            second = ev("sent.at(-1)")
+            assert second["documentScan"] == 2 and second["state"] == "review"
+            assert second["counts"]["recognized"] == 6 and second["counts"]["reactions"] == 6
+            assert [(t["id"], t["emoji"], t["variant"], t["held"]) for t in second["targets"]
+                    if t["kind"] == "reaction"] == identities
+            hover()
+            nested_effect()
+            advance(11)
+            ev("html=>nested.innerHTML=html", pending_svg())
+            assert ev("sent.at(-1).suspended")
+            ev("nested.replaceChildren();shell.remove();layer.remove()")
+            page.mouse.move(1, 1)
+            advance(160)
+            hover()
+            assert ev("sent.at(-1).suspended")
+            page.mouse.move(1, 1)
+            advance(160)
+            final = ev("sent.at(-1)")
+            assert final["state"] == "review" and final["counts"]["recognized"] == 6
+            assert [(t["id"], t["emoji"], t["variant"], t["held"]) for t in final["targets"]
+                    if t["kind"] == "reaction"] == identities
+            if record:
+                report = ev("discordWiperDiagnostics.latest()")
+                scans = [a["documentScan"] for a in report["previousAttempts"]] + [
+                    report["executionDiagnostics"]["documentScan"]]
+                assert scans == [1, 2]
+            else:
+                assert not ev("discordWiperDiagnostics.latest()")
+            done(f"first scan, pending reference hover, Scan again and continued hover · recording {record}")
+
+        start()
+        ev("""html=>{
+            window.layer=document.createElement('div');
+            layer.className='effectsWrapper_fixture';
+            layer.setAttribute('aria-hidden','true');
+            layer.innerHTML=html;
+            art.parentElement.append(layer);
+        }""", pending_svg())
+        assert ev("sent.at(-1).state==='ended'")
+        detail = ev(attempt + ".stripFailure.structure")
+        assert detail["previous"] is False and detail["content"] == "pending reference"
+        assert "<use" not in str(detail) and "href" not in str(detail)
+        done("unverified effect with a pending reference still requires structural verification")
     return passed
