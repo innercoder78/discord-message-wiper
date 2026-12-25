@@ -65,6 +65,12 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 
 ## Recorded validation
 
+### Peer Super Reaction ownership markers
+
+On this Linux environment, Python 3.12.3, Playwright 1.66.1 and Chrome for Testing 161.0.8219.4, `python -X utf8 tests/run.py` passed **1,730 checks with zero failures**. The headed installed suite passed 18 checks, then stopped at a native focus-event assertion. Windows validation was not available in this environment. Signed-in Brave remains unverified.
+
+A peer Super Reaction that carries an ownership class or label inside an already-recognized reaction does not invalidate a settled review when it animates automatically on first appearance or on hover. The “did not stabilize” exclusion does not fire for that temporary marker. The previously accepted temporary SVG, animation-class, and control-count shapes remain accepted. A real change to identity or selection still invalidates. A change to the verified group’s own ownership class still invalidates. Your own Super Reaction path remains unchanged. Existing Direct Message scan, review, and confirmation paths remain in place. Recording parity and zero destructive dispatches are required. See [Peer Super Reaction ownership markers](../docs/live-compatibility.md#peer-super-reaction-ownership-markers).
+
 ### Temporary reaction animation shapes
 
 On this Linux environment, Python 3.12.3, Playwright 1.66.1 and Chrome for Testing 161.0.8219.4, `python -X utf8 tests/run.py` passed **1,718 checks with zero failures**. The headed installed suite passed 18 checks, then stopped at a native focus-event assertion. Signed-in Brave remains unverified.

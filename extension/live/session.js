@@ -1131,6 +1131,8 @@
       if (!prior?.strip?.isConnected || !prior.chips?.length) return false;
       if (!prior.chips.some(c => c.group && (d.animationObserved(c.group, []) ||
           d.temporaryGroupShape(c.group)))) return false;
+      // Inner ownership class or label on a peer Super Reaction is presentation.
+      // The verified group's own ownership class still has to match.
       if (!d.verifiedGroupsSafe(prior)) return false;
       const target = plan.find(t => t.kind === 'reaction' && t.row === row);
       if (!target) return false;

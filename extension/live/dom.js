@@ -690,12 +690,21 @@
     // Removed temporary controls are detached, so containment cannot be required.
     return node.matches('[aria-pressed],button[aria-pressed],[role="button"][aria-pressed]');
   }
+  // A peer Super Reaction can carry an ownership class or label inside an
+  // already-recognized group. That inner marker is presentation. The group's
+  // own reactionMe class and the original control label stay identity evidence.
+  function innerOwnershipPresentation(prior, node) {
+    if (!(node instanceof Element) || !prior?.chips || settledChipNode(prior, node)) return false;
+    if (prior.chips.some(({group, control}) => node === group || node === control)) return false;
+    return reactionOwner(node) || node.hasAttribute('aria-label');
+  }
   function temporaryGroupRoot(prior, root) {
     if (!(root instanceof Element)) {
       return root?.nodeType === Node.COMMENT_NODE ||
         (root?.nodeType === Node.TEXT_NODE && root.length <= 128 && !/[^\t\n\f\r ]/.test(root.data));
     }
-    return root instanceof SVGElement && root.localName === 'svg' || extraGroupControl(prior, root);
+    return root instanceof SVGElement && root.localName === 'svg' || extraGroupControl(prior, root) ||
+      innerOwnershipPresentation(prior, root);
   }
   function temporaryGroupShape(group, records = []) {
     if (!group) return false;
@@ -741,11 +750,13 @@
       if (!(node instanceof SVGElement) && !node.matches('div,span,canvas') && !extra) {
         return {node,rule:'unsupported element'};
       }
-      if (reactionOwner(node) && !extra) return {node,rule:'ownership marker'};
+      const innerOwner = innerOwnershipPresentation(prior, node);
+      if (reactionOwner(node) && !extra && !innerOwner) return {node,rule:'ownership marker'};
       if (node.matches(countMarker)) return {node,rule:'count marker'};
       for (const name of node.getAttributeNames()) {
         if (extra && ['class','style','role','tabindex','aria-pressed','aria-expanded','aria-disabled',
               'aria-hidden','aria-label'].includes(name)) continue;
+        if (innerOwner && name === 'aria-label') continue;
         if (decorativeAttribute(node, name, true)) continue;
         return {node,rule:'unsupported attribute',attribute:attributeKind(name)};
       }
@@ -818,13 +829,22 @@
         !(transition && /^(transition|enter|exit)_/.test(name))).sort().join(' ');
       if (fixed(before) === fixed(after)) return {...result,category:transition ? 'decorative class' : 'animation class'};
       const owner = names => names.some(name => name.startsWith('reactionMe_'));
+      const innerOwnerClass = groupAttributePresentation && groupChip && r.target !== groupChip.group &&
+        r.target !== groupChip.control && owner(before) !== owner(after) &&
+        fixed(before.filter(name => !name.startsWith('reactionMe_'))) ===
+          fixed(after.filter(name => !name.startsWith('reactionMe_')));
+      if (innerOwnerClass && groupSafe()) {
+        return {...result,category:'verified decorative presentation'};
+      }
       return {...result,rule:'class change',attribute:owner(before) !== owner(after) ? 'ownership' : undefined};
     }
     if (r.type !== 'childList') {
       // Presentation writes inside an already verified decorative layer cannot
       // change identity. Dangerous attributes still fail the structural walk.
       if (presentation && r.target instanceof Element &&
-          decorativeAttribute(r.target, r.attributeName, true) &&
+          (decorativeAttribute(r.target, r.attributeName, true) ||
+            (groupAttributePresentation && r.attributeName === 'aria-label' &&
+              innerOwnershipPresentation(prior, r.target))) &&
           (groupAttributePresentation ? groupSafe() : !decorativeFailure(layer, formatting, budget, true))) {
         return {...result,category:'verified decorative presentation',
           fragment:localVectorReference(r.target) || undefined,
