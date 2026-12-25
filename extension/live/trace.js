@@ -97,7 +97,8 @@
       // Bound that optional second look independently of the real decision.
       const budget = {left:64};
       change ??= d.artworkChange(record,prior,budget);
-      const {layer,previous,formatting,source,root,node,rule,attribute,layerFailure,fragment,asset,pending} = change;
+      const {layer,previous,formatting,source,root,node,rule,attribute,layerFailure,fragment,asset,pending,
+        unmarked,shape} = change;
       let accepted = previous ? layer : target;
       let steps = 0;
       while (accepted && !prior.layers.has(accepted) && steps < 32) {
@@ -112,8 +113,10 @@
         layer:ref(layer),layerRelation:relation(layer),previous,formatting,
         nested:!!layer?.parentElement?.closest(d.layerSelector),
         verifiedLayer:!!previous,
+        unmarkedLayer:!!unmarked || undefined,
         effect:!layer ? 'absent' : layer.parentElement?.closest(d.layerSelector) ? 'nested' : 'root',
-        content:!rule ? (fragment ? 'local fragment' : pending ? 'pending reference' :
+        content:!rule ? (unmarked && (fragment || pending || asset) ? 'unmarked presentation reference' :
+          fragment ? 'local fragment' : pending ? 'pending reference' :
           asset ? 'presentation reference' :
           previous ? 'presentation' : 'unverified presentation') :
           rule === 'interactive element' ? 'interactive' :
@@ -124,6 +127,7 @@
             attribute === 'selection' ? 'identity' :
           rule === 'unsupported attribute' && ['navigation','interaction','accessibility','resource'].includes(attribute) ?
             attribute : 'rejected presentation',
+        referenceShape:rule && shape ? shape : undefined,
         acceptedLayer:ref(accepted),acceptedRelation:relation(accepted),ancestryLimited:limited,
         comparisonLimited:budget.left < 0,
         addedCount:Math.min(255,addedNodes.length),removedCount:Math.min(255,removedNodes.length),

@@ -451,6 +451,18 @@
   function localFragmentValue(value) {
     return /^#[^#/:?\s"'<>\\]+$/.test(String(value || '').trim());
   }
+  // Fixed shape labels for optional diagnostics. Never export the raw value.
+  function referenceShape(value) {
+    const text = String(value || '').trim();
+    if (!text) return 'empty';
+    if (/[\s"'<>\\]/.test(text)) return 'other';
+    if (localFragmentValue(text)) return 'fragment';
+    if (/^(?:https?:)?\/\//i.test(text) || /^https?:/i.test(text)) return 'absolute-http';
+    if (/^blob:/i.test(text)) return 'blob';
+    if (/^data:/i.test(text)) return 'data';
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(text)) return 'other-scheme';
+    return 'relative';
+  }
   // Inside a verified decorative layer the reference only paints. Fragments,
   // paths and ordinary asset URLs cannot change emoji identity or selection.
   function presentationAssetValue(value) {
@@ -507,6 +519,23 @@
     return vectorReferenceNode(node) && fragmentValues(node).some(value =>
       String(value || '').trim() && !presentationAssetValue(value));
   }
+  function vectorReferenceShape(node) {
+    if (!vectorReferenceNode(node)) return;
+    const values = fragmentValues(node);
+    if (!values.length) return 'empty';
+    const shapes = values.map(referenceShape);
+    return shapes.find(shape => shape === 'other-scheme' || shape === 'other') ||
+      shapes.find(shape => shape !== 'empty' && shape !== 'fragment') ||
+      shapes.find(shape => shape !== 'empty') || 'empty';
+  }
+  // Presentation references may paint inside an effects wrapper of an
+  // already-scanned reaction control, even when that wrapper is unmarked.
+  function scannedControlLayer(prior, node) {
+    if (!node) return null;
+    const layer = node.matches?.(layerSelector) ? node : node.closest?.(layerSelector);
+    if (!layer) return null;
+    return prior.chips.some(({control}) => control.contains(layer)) ? layer : null;
+  }
   function treeHasLocalFragment(root) {
     if (!(root instanceof Element) && root?.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) return false;
     if (root instanceof Element && localVectorReference(root)) return true;
@@ -556,7 +585,8 @@
       if (node.matches(resourceSelector) && !allowedReference) {
         return {node,rule:'resource element',
           attribute:(presentation ? unsafeVectorReference(node) : externalVectorReference(node)) ?
-            'external resource' : undefined};
+            'external resource' : undefined,
+          shape:vectorReferenceShape(node)};
       }
       if (node.matches(interactiveSelector)) return {node,rule:'interactive element'};
       // HTML stays limited to wrappers and canvas. Arbitrary SVG presentation
@@ -609,7 +639,10 @@
     for (const {group} of prior.chips) {
       for (const node of group.querySelectorAll(layerSelector)) {
         const hidden = node.getAttribute('aria-hidden') === 'true';
-        if (decorativeFailure(node,hidden,undefined,hidden)) continue;
+        // An unmarked effects wrapper on a scanned control can still hold
+        // presentation vector references. Unsafe contents remain untracked.
+        const presentation = hidden || !!scannedControlLayer(prior, node);
+        if (decorativeFailure(node,hidden,undefined,presentation)) continue;
         trackLayer(prior,node,node.parentElement);
       }
     }
@@ -625,11 +658,17 @@
     const known = prior.layers.get(layer);
     const formatting = !!known?.formatting && known.parent === layer.parentElement &&
       layer.getAttribute('aria-hidden') === 'true';
-    const result = {layer,previous:!!known,formatting};
-    const presentation = !!(layer && known && formatting);
+    const attached = !!(layer && prior.chips.some(({control}) => control.contains(layer)));
+    const unmarked = !!(layer && layer.getAttribute('aria-hidden') !== 'true');
+    const result = {layer,previous:!!known,formatting,unmarked:unmarked || undefined};
+    // aria-hidden still controls the formatting exception. Presentation
+    // references are accepted inside an attached scanned-control wrapper
+    // even when that wrapper is unmarked.
+    const presentation = !!(attached && (!known || known.parent === layer.parentElement));
     if (r.attributeNamespace) {
-      // Namespaced href on <use> or <image> is presentation-only inside a
-      // verified decorative layer. Unverified effects still need a local fragment.
+      // Namespaced href on <use> or <image> is presentation-only inside an
+      // attached effects wrapper. Unverified effects still need a local fragment
+      // unless the inserted wrapper belongs to the scanned control.
       if (presentation && r.target instanceof Element &&
           (r.attributeName === 'href' || r.attributeName === 'xlink:href') &&
           presentationVectorReference(r.target) &&
@@ -637,10 +676,12 @@
         return {...result,category:'verified decorative presentation',
           fragment:localVectorReference(r.target) || undefined,
           asset:presentationAssetReference(r.target) || undefined,
-          pending:pendingVectorReference(r.target) || undefined};
+          pending:pendingVectorReference(r.target) || undefined,
+          shape:vectorReferenceShape(r.target)};
       }
       return {...result,rule:'namespaced write',
-        pending:r.target instanceof Element && pendingVectorReference(r.target) || undefined};
+        pending:r.target instanceof Element && pendingVectorReference(r.target) || undefined,
+        shape:r.target instanceof Element && vectorReferenceShape(r.target) || undefined};
     }
     if (r.attributeName === 'style') return {...result,category:'presentation style'};
     if (r.attributeName === 'class') {
@@ -669,10 +710,12 @@
         return {...result,category:'verified decorative presentation',
           fragment:localVectorReference(r.target) || undefined,
           asset:presentationAssetReference(r.target) || undefined,
-          pending:pendingVectorReference(r.target) || undefined};
+          pending:pendingVectorReference(r.target) || undefined,
+          shape:vectorReferenceShape(r.target)};
       }
       return {...result,rule:r.attributeName ? 'attribute write' : 'text write',
-        attribute:r.attributeName && attributeKind(r.attributeName)};
+        attribute:r.attributeName && attributeKind(r.attributeName),
+        shape:r.target instanceof Element && vectorReferenceShape(r.target) || undefined};
     }
 
     // The observer sees the layer AFTER the edit. Test the delta separately
@@ -681,25 +724,44 @@
     for (const [source,nodes] of [['added',r.addedNodes],['removed',r.removedNodes]]) {
       for (const root of nodes) {
         const cleanup = source === 'removed' && prior.layers.get(root);
+        const inserted = root instanceof Element &&
+          (scannedControlLayer(prior, root) || scannedControlLayer(prior, r.target));
+        // A tracked effects wrapper leaves the control on removal. Its earlier
+        // presentation references must use the same acceptance rule as insertion.
+        const removedPresentation = !!(cleanup && root.matches?.(layerSelector));
         const failure = decorativeFailure(root,formatting ||
           (cleanup?.formatting && cleanup.parent === r.target && root.matches(layerSelector) &&
-           root.getAttribute('aria-hidden') === 'true'),budget,presentation);
+           root.getAttribute('aria-hidden') === 'true'),budget,
+          presentation || !!inserted || removedPresentation);
         if (failure) return {...result,source,root,...failure,
-          pending:pendingVectorReference(failure.node) || treeHasPendingReference(root) || undefined};
+          unmarked:result.unmarked || (root instanceof Element && root.matches?.(layerSelector) &&
+            root.getAttribute('aria-hidden') !== 'true') || undefined,
+          pending:pendingVectorReference(failure.node) || treeHasPendingReference(root) || undefined,
+          shape:failure.shape};
         if (!layer && !root.matches?.(layerSelector)) return {...result,source,root,node:root,rule:'missing layer'};
       }
     }
     if (result.layerFailure) return {...result,source:'enclosing layer',...result.layerFailure,
-      pending:pendingVectorReference(result.layerFailure.node) || undefined};
+      pending:pendingVectorReference(result.layerFailure.node) || undefined,
+      shape:result.layerFailure.shape};
     const fragment = [...r.addedNodes, ...r.removedNodes].some(treeHasLocalFragment) ||
       (r.target instanceof Element && localVectorReference(r.target));
     const asset = [...r.addedNodes, ...r.removedNodes].some(treeHasPresentationAsset) ||
       (r.target instanceof Element && presentationAssetReference(r.target));
     const pending = [...r.addedNodes, ...r.removedNodes].some(treeHasPendingReference) ||
       (r.target instanceof Element && pendingVectorReference(r.target));
-    return {...result,category:layer ? (known ? 'verified decorative presentation' : 'decorative layer contents') :
+    const changedLayer = layer || [...r.addedNodes, ...r.removedNodes].find(node =>
+      node instanceof Element && node.matches?.(layerSelector));
+    const unmarkedChange = !!(changedLayer && changedLayer.getAttribute('aria-hidden') !== 'true');
+    const shapeNode = [...r.addedNodes, ...r.removedNodes].find(node =>
+      node instanceof Element && (vectorReferenceNode(node) || node.querySelector?.('use,image')));
+    const shape = shapeNode instanceof Element ?
+      (vectorReferenceShape(shapeNode) || vectorReferenceShape(shapeNode.querySelector?.('use,image'))) :
+      (r.target instanceof Element && vectorReferenceShape(r.target) || undefined);
+    return {...result,unmarked:unmarkedChange || undefined,
+      category:layer ? (known ? 'verified decorative presentation' : 'decorative layer contents') :
       'decorative layer', fragment:fragment || undefined, asset:asset || undefined,
-      pending:pending || undefined};
+      pending:pending || undefined, shape:shape || undefined};
   }
   const unicodeEmoji = /^\p{RGI_Emoji}$/v;
   const customAsset = /^\/emojis\/([1-9]\d{14,19})\.(?:webp|png|gif|jpe?g)$/;
