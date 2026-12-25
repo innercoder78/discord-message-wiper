@@ -16,7 +16,9 @@ Review can also wait through nested Super Reaction SVG paints that only change d
 
 An established review can keep waiting when a verified decorative effect later inserts arbitrary Super Reaction or custom emoji artwork. Hovering that animation does not reset the review to **Scan again**. Interactive, resource, identity or ownership content inside the same layer still stops review. [Test 33 release notes and diagnostic guide](docs/live-compatibility.md#test-33-structural-decorative-animation)
 
-The same review can also keep waiting when that artwork uses a local `<use>` or `<image>` fragment such as `href="#…"`. External URLs and absolute paths still stop review. [Test 34 release notes and diagnostic guide](docs/live-compatibility.md#test-34-local-fragment-references)
+The same review can also keep waiting when that artwork uses a local `<use>` or `<image>` fragment such as `href="#…"`. [Test 34 release notes and diagnostic guide](docs/live-compatibility.md#test-34-local-fragment-references)
+
+An established review can keep waiting when a verified decorative effect later paints Super Reaction or custom emoji artwork through a presentation `<use>` or `<image>` reference, including a path or asset URL. Hovering that animation does not reset the review to **Scan again**. Interactive, identity, ownership or selection content inside the same layer still stops review. [Test 35 release notes and diagnostic guide](docs/live-compatibility.md#test-35-presentation-vector-references)
 
 ## Install for a controlled test
 
