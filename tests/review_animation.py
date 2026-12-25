@@ -2603,4 +2603,300 @@ def review_animation_checks(browser):
         ev("controls[1].ariaPressed='false'")
         assert ev("sent.at(-1).state==='ended'")
         done("selection change after a held presentation hover still invalidates")
+
+        def live_reading_count():
+            return ev("""()=>{
+                const row=strips[2].closest('li');
+                const host={row, id:row.id.split('-').pop()};
+                const d=DiscordWiperDOM;
+                return d.visible(row,'button,[role="button"]').filter(el=>d.reactionPlacement(host,el)).length;
+            }""")
+
+        def drift_live_count():
+            before = live_reading_count()
+            assert before >= 1
+            ev("""()=>{
+                const target = controls[1] || controls[0];
+                target.style.opacity = '0';
+            }""")
+            assert live_reading_count() == before - 1
+
+        def restore_live_count():
+            before_hidden = live_reading_count()
+            ev("controls.forEach(control => control.style.opacity='')")
+            assert live_reading_count() >= before_hidden
+
+        # Verified main required the live reading to keep the prior control
+        # count. A presentation hover whose live reading then dropped a control
+        # ended review with a control-count conflict.
+        for record in (True, False):
+            start(owner_markup, record, multiple=True)
+            first, before, identities = reaction_snapshot()
+            assert first["counts"]["messages"] == 6 and before["reactions"] == 4
+            hover()
+            unmarked_nested()
+            advance(15)
+            ev("html=>nested.innerHTML=html", unmarked_svg())
+            during, during_counts, _ = reaction_snapshot()
+            assert during["state"] == "review" and during["suspended"]
+            drift_live_count()
+            drifted, drifted_counts, drifted_identities = reaction_snapshot()
+            assert drifted["state"] == "review" and drifted["suspended"]
+            assert drifted_counts["reactions"] == 4 and drifted_counts["recognized"] == 4
+            assert drifted_identities == identities
+            advance(1100)
+            held_review, held_counts, held_identities = assert_stable(
+                before, identities, True, hits=False)
+            assert held_review["revision"] >= 2
+            assert live_reading_count() == 1
+            if record:
+                events = ev(attempt + ".events")
+                held_event = next(e for e in events if e["type"] == "presentation animation held")
+                assert held_event["reactions"] == 4 and held_event["recognized"] == 4
+                assert held_event.get("controlCountChanged") is True
+                comparisons = [e for e in events if e["type"] == "review strip comparison"]
+                assert any(e["category"] == "presentation count drift" and e["disposition"] == "continue checking"
+                           and e["evidence"] == "presentation" for e in comparisons)
+                assert any(e["category"] == "presentation hold count drift" and e["disposition"] == "continue checking"
+                           and e["evidence"] == "presentation" for e in comparisons)
+                assert not any(e.get("disposition") == "exclude strip" for e in comparisons)
+                blob = str(events)
+                assert "/assets/" not in blob and "paint.png" not in blob and "https://" not in blob
+                assert "<use" not in blob and "<image" not in blob and "xlink" not in blob
+            else:
+                assert not ev("discordWiperDiagnostics.latest()")
+            ev("port.scrollTop = Math.max(0, port.scrollTop - 80)")
+            advance(80)
+            assert_stable(before, identities, True, hits=False)
+            hover()
+            advance(1100)
+            assert_stable(before, identities, True, hits=False)
+            restore_live_count()
+            ev("nested.replaceChildren();shell.remove();layer.remove()")
+            page.mouse.move(1, 1)
+            advance(160)
+            recovered, recovered_counts, recovered_identities = assert_stable(
+                before, identities, False, hits=False)
+            assert recovered_identities == identities
+            done(f"owner presentation hover with live control-count drift · recording {record}")
+
+        start(owner_markup, True, multiple=True)
+        first, before, identities = reaction_snapshot()
+        hover()
+        unmarked_nested()
+        advance(15)
+        ev("html=>nested.innerHTML=html", unmarked_svg())
+        drift_live_count()
+        advance(1100)
+        assert_stable(before, identities, True, hits=False)
+        restore_live_count()
+        ev("nested.replaceChildren();shell.remove();layer.remove()")
+        page.mouse.move(1, 1)
+        advance(160)
+        assert_stable(before, identities, False)
+        hover()
+        unmarked_nested()
+        advance(11)
+        ev("html=>nested.innerHTML=html", unmarked_svg())
+        drift_live_count()
+        advance(1100)
+        assert_stable(before, identities, True, hits=False)
+        done("continued presentation hover keeps counts through live control-count drift")
+
+        start()
+        ev("readyReplace(controls[1])")
+        hover()
+        advance(40)
+        ev("art.style.visibility='hidden'")
+        page.mouse.move(1, 1)
+        advance(120)
+        ev("art.style.visibility=''")
+        advance(150)
+        ev("""()=>{
+            window.controls=[...strips[2].querySelectorAll('[aria-pressed]')];
+            window.art=controls[0].querySelector('img');
+        }""")
+        held_first, held_before, held_identities = reaction_snapshot()
+        assert held_before["held"] >= 1
+        hover()
+        unmarked_nested()
+        advance(14)
+        ev("html=>nested.innerHTML=html", unmarked_svg())
+        drift_live_count()
+        advance(1100)
+        assert_stable(held_before, held_identities, True, hits=False)
+        restore_live_count()
+        ev("nested.replaceChildren();shell.remove();layer.remove()")
+        page.mouse.move(1, 1)
+        advance(160)
+        assert_stable(held_before, held_identities, False)
+        done("held reaction counts stay stable through live control-count drift")
+
+        for markup, content, rule, shape in (
+            ('<svg><use href="javascript:SecretUrl"/></svg>', "external resource", "resource element", "other-scheme"),
+            ('<svg><image href="vbscript:SecretUrl"/></svg>', "external resource", "resource element", "other-scheme"),
+            ('<svg><use href="file:///SecretUrl.invalid/paint.svg"/></svg>', "external resource", "resource element", "other-scheme"),
+            ('<svg><image href="about:blank"/></svg>', "external resource", "resource element", "other-scheme"),
+            ('<svg><image href="data:text/html,SecretUrl"/></svg>', "external resource", "resource element", "data"),
+            ("<svg><foreignObject><span></span></foreignObject></svg>", "resource", "resource element", None),
+            ("<button></button>", "interactive", "interactive element", None),
+            ("<span>PrivateMessageBody</span>", "rejected presentation", "non-element", None),
+            ('<svg data-owner-id="SecretAttribute"><use href="#spark"/></svg>', "ownership", "unsupported attribute", None),
+            ('<svg data-name="SecretAttribute"><image href="/assets/paint.png"/></svg>', "identity", "unsupported attribute", None),
+            ('<svg aria-pressed="true"><use href="#spark"/></svg>', "identity", "unsupported attribute", None),
+        ):
+            start(owner_markup, True, multiple=True)
+            hover()
+            unmarked_nested()
+            advance(10)
+            ev("html=>nested.innerHTML=html", unmarked_svg())
+            drift_live_count()
+            advance(1100)
+            assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+            ev("html=>nested.insertAdjacentHTML('beforeend', html)", markup)
+            assert ev("sent.at(-1).state==='ended'"), markup
+            detail = ev(attempt + ".stripFailure.structure")
+            assert detail["content"] == content and detail["rule"] == rule, detail
+            if shape:
+                assert detail.get("referenceShape") == shape, detail
+            blob = str(detail)
+            assert "SecretUrl" not in blob and "SecretAttribute" not in blob
+            assert "PrivateMessageBody" not in blob and "javascript:" not in blob
+            done("live control-count drift still rejects " + content + " · " + rule)
+
+        for markup, label in (
+            (NORMAL_CHIP, "selected normal Unicode"),
+            (unselected(NORMAL_CHIP) + SUPER_CHIP, "unselected normal Unicode"),
+            (SUPER_CHIP, "selected Super Reaction"),
+            (unselected(SUPER_CHIP) + NORMAL_CHIP, "unselected Super Reaction"),
+        ):
+            start(markup)
+            first, before, identities = reaction_snapshot()
+            hover()
+            unmarked_nested()
+            advance(16)
+            ev("html=>nested.innerHTML=html", unmarked_svg())
+            drift_live_count()
+            advance(1100)
+            assert_stable(before, identities, True, hits=False)
+            restore_live_count()
+            ev("nested.replaceChildren();shell.remove();layer.remove()")
+            page.mouse.move(1, 1)
+            advance(160)
+            hover()
+            unmarked_nested()
+            advance(12)
+            ev("html=>nested.innerHTML=html", unmarked_svg('href="paint.png"', 'href="#fade"'))
+            drift_live_count()
+            advance(1100)
+            assert_stable(before, identities, True, hits=False)
+            restore_live_count()
+            ev("nested.replaceChildren();shell.remove();layer.remove()")
+            page.mouse.move(1, 1)
+            advance(160)
+            assert_stable(before, identities, False)
+            done("repeated presentation hover with live control-count drift · " + label)
+
+        start(custom)
+        custom_first, custom_before, custom_identities = reaction_snapshot()
+        assert custom_identities and custom_identities[0][1].startswith("custom/")
+        hover()
+        unmarked_nested()
+        advance(12)
+        ev("html=>nested.innerHTML=html", unmarked_svg())
+        drift_live_count()
+        advance(1100)
+        assert_stable(custom_before, custom_identities, True, hits=False)
+        restore_live_count()
+        ev("nested.replaceChildren();shell.remove();layer.remove()")
+        page.mouse.move(1, 1)
+        advance(160)
+        assert_stable(custom_before, custom_identities, False)
+        done("custom emoji presentation hover with live control-count drift")
+
+        start()
+        first, before, identities = reaction_snapshot()
+        ev("document.hasFocus=()=>false")
+        ev("window.dispatchEvent(new Event('blur'))")
+        hover()
+        unmarked_nested()
+        advance(14)
+        ev("html=>nested.innerHTML=html", unmarked_svg())
+        drift_live_count()
+        advance(1100)
+        assert_stable(before, identities, True, hits=False)
+        ev("document.hasFocus=()=>true")
+        ev("window.dispatchEvent(new Event('focus'))")
+        assert_stable(before, identities, True, hits=False)
+        restore_live_count()
+        ev("nested.replaceChildren();shell.remove();layer.remove()")
+        page.mouse.move(1, 1)
+        advance(160)
+        assert_stable(before, identities, False)
+        done("focus loss and restoration during live control-count drift")
+
+        for record in (True, False):
+            start(six_markup, record, multiple=True)
+            first, before, identities = reaction_snapshot()
+            hover()
+            unmarked_nested()
+            advance(9)
+            ev("html=>nested.innerHTML=html", unmarked_svg())
+            drift_live_count()
+            advance(1100)
+            assert_stable(before, identities, True, hits=False)
+            restore_live_count()
+            ev("nested.replaceChildren();shell.remove();layer.remove()")
+            page.mouse.move(1, 1)
+            advance(160)
+            assert_stable(before, identities, False)
+            ev("scan()")
+            advance(200)
+            second, second_counts, second_identities = reaction_snapshot()
+            assert second["documentScan"] == 2 and second_counts["recognized"] == before["recognized"]
+            hover()
+            unmarked_nested()
+            advance(11)
+            ev("html=>nested.innerHTML=html", unmarked_svg())
+            drift_live_count()
+            advance(1100)
+            assert_stable(second_counts, second_identities, True, hits=False)
+            ev("port.scrollTop = Math.max(0, port.scrollTop - 60)")
+            advance(50)
+            assert_stable(second_counts, second_identities, True, hits=False)
+            restore_live_count()
+            ev("nested.replaceChildren();shell.remove();layer.remove()")
+            page.mouse.move(1, 1)
+            advance(160)
+            hover()
+            advance(1100)
+            assert_stable(second_counts, second_identities, True)
+            page.mouse.move(1, 1)
+            advance(160)
+            final, final_counts, final_identities = assert_stable(second_counts, second_identities, False)
+            assert final_counts["recognized"] == before["recognized"]
+            if record:
+                report = ev("discordWiperDiagnostics.latest()")
+                scans = [a["documentScan"] for a in report["previousAttempts"]] + [
+                    report["executionDiagnostics"]["documentScan"]]
+                assert scans == [1, 2]
+                held_events = [e for e in report["executionDiagnostics"]["events"]
+                               if e["type"] == "presentation animation held"]
+                assert held_events and all(e["recognized"] == e["reactions"] for e in held_events)
+            else:
+                assert not ev("discordWiperDiagnostics.latest()")
+            done(f"first scan, count-drift hover, Scan again and continued hover · recording {record}")
+
+        start(owner_markup, True, multiple=True)
+        first, before, identities = reaction_snapshot()
+        hover()
+        unmarked_nested()
+        advance(15)
+        ev("html=>nested.innerHTML=html", unmarked_svg())
+        drift_live_count()
+        advance(1100)
+        assert_stable(before, identities, True, hits=False)
+        ev("controls[1].ariaPressed='false'")
+        assert ev("sent.at(-1).state==='ended'")
+        done("selection change after a held live control-count drift still invalidates")
     return passed
