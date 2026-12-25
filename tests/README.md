@@ -65,6 +65,12 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 
 ## Recorded validation
 
+### Test 33 structural decorative animation
+
+On this Linux environment, Python 3.12.3, Playwright 1.66.1 and Chrome for Testing 161.0.8219.4, `python -X utf8 tests/run.py` passed **1,524 checks with zero failures**. The headed installed suite passed 13 checks, then stopped at a native focus-event assertion. Verified main failed that same installed assertion in this environment. Signed-in Brave remains unverified.
+
+`review_animation.py` reproduces the owner nested-SVG sequence with an accepted outer effect, a nested marked wrapper and a delayed complex SVG containing elements outside the old closed set. Arbitrary gradients, masks, nested groups and unknown presentation elements inside a verified decorative layer are accepted. Interactive elements, `foreignObject` content, resource references, non-whitespace text, and identity or ownership attributes still invalidate. The cases also cover repeated animation, selected and unselected normal and Super Reaction controls, custom and Unicode emoji, focus loss and restoration, first scan then Scan again, recording parity and zero dispatches. See [Test 33 interpretation](../docs/live-compatibility.md#test-33-structural-decorative-animation).
+
 ### Test 32 decorative SVG presentation
 
 On this Linux environment, Python 3.12.3, Playwright 1.66.1 and Chrome for Testing 161.0.8219.4, `python -X utf8 tests/run.py` passed **1,509 checks with zero failures**. The headed installed suite passed 13 checks, then stopped at a native focus-event assertion. Verified main failed that same installed assertion in this environment. Signed-in Brave remains unverified.
