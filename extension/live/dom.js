@@ -451,6 +451,17 @@
   function localFragmentValue(value) {
     return /^#[^#/:?\s"'<>\\]+$/.test(String(value || '').trim());
   }
+  // Inside a verified decorative layer the reference only paints. Fragments,
+  // paths and ordinary asset URLs cannot change emoji identity or selection.
+  function presentationAssetValue(value) {
+    const text = String(value || '').trim();
+    if (!text || /[\s"'<>\\]/.test(text)) return false;
+    if (localFragmentValue(text)) return true;
+    if (/^(?:javascript|vbscript|file|about|data\s*:\s*text\/html)/i.test(text)) return false;
+    if (/^(?:https?:)?\/\//i.test(text) || /^https?:/i.test(text) || /^blob:/i.test(text) ||
+        /^data:image\//i.test(text)) return true;
+    return !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(text);
+  }
   function vectorReferenceNode(node) {
     return node instanceof SVGElement && (node.localName === 'use' || node.localName === 'image');
   }
@@ -469,15 +480,32 @@
     const values = fragmentValues(node);
     return values.length > 0 && values.every(localFragmentValue);
   }
+  function presentationVectorReference(node) {
+    if (!vectorReferenceNode(node)) return false;
+    const values = fragmentValues(node);
+    return values.length > 0 && values.every(presentationAssetValue);
+  }
+  function presentationAssetReference(node) {
+    return presentationVectorReference(node) && !localVectorReference(node);
+  }
   function externalVectorReference(node) {
     return vectorReferenceNode(node) && fragmentValues(node).some(value => !localFragmentValue(value));
+  }
+  function unsafeVectorReference(node) {
+    return vectorReferenceNode(node) && fragmentValues(node).some(value =>
+      String(value || '').trim() && !presentationAssetValue(value));
   }
   function treeHasLocalFragment(root) {
     if (!(root instanceof Element) && root?.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) return false;
     if (root instanceof Element && localVectorReference(root)) return true;
     return [...(root.querySelectorAll?.('use,image') || [])].some(localVectorReference);
   }
-  function decorativeAttribute(node, name) {
+  function treeHasPresentationAsset(root) {
+    if (!(root instanceof Element) && root?.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) return false;
+    if (root instanceof Element && presentationAssetReference(root)) return true;
+    return [...(root.querySelectorAll?.('use,image') || [])].some(presentationAssetReference);
+  }
+  function decorativeAttribute(node, name, presentation) {
     if (name === 'aria-hidden') return node.getAttribute(name) === 'true';
     if (name === 'xmlns' || name.startsWith('xmlns:')) return true;
     // SVG paint servers need local ids. HTML ids can still collide with identity.
@@ -485,7 +513,7 @@
     if ((name === 'href' || name === 'xlink:href') && vectorReferenceNode(node)) {
       const value = name === 'href' ? node.getAttribute('href') :
         (node.getAttribute('xlink:href') ?? node.getAttributeNS(xlinkNamespace, 'href'));
-      return localFragmentValue(value);
+      return presentation ? presentationAssetValue(value) : localFragmentValue(value);
     }
     const kind = attributeKind(name);
     if (['selection','count','ownership','identity','navigation','interaction','accessibility'].includes(kind)) {
@@ -497,7 +525,7 @@
   const countMarker = markers(['reactionCount']);
   // This is the decision itself. Keep the first failing node in memory only
   // until the optional trace has assigned it a local reference.
-  function decorativeFailure(root,formatting,budget) {
+  function decorativeFailure(root,formatting,budget,presentation) {
     const walker = document.createTreeWalker(root);
     for (let node = root; node; node = walker.nextNode()) {
       if (budget && --budget.left < 0) return {limited:true};
@@ -506,9 +534,11 @@
             (node.nodeType === Node.TEXT_NODE && node.length <= 128 && !/[^\t\n\f\r ]/.test(node.data)))) continue;
         return {node,rule:'non-element'};
       }
-      if (node.matches(resourceSelector) && !localVectorReference(node)) {
+      const allowedReference = presentation ? presentationVectorReference(node) : localVectorReference(node);
+      if (node.matches(resourceSelector) && !allowedReference) {
         return {node,rule:'resource element',
-          attribute:externalVectorReference(node) ? 'external resource' : undefined};
+          attribute:(presentation ? unsafeVectorReference(node) : externalVectorReference(node)) ?
+            'external resource' : undefined};
       }
       if (node.matches(interactiveSelector)) return {node,rule:'interactive element'};
       // HTML stays limited to wrappers and canvas. Arbitrary SVG presentation
@@ -520,7 +550,7 @@
       if (node.matches(countMarker)) return {node,rule:'count marker'};
       if (node.matches(nestedReactionEvidence + ',' + innerSelector)) return {node,rule:'reaction structure'};
       for (const name of node.getAttributeNames()) {
-        if (decorativeAttribute(node, name)) continue;
+        if (decorativeAttribute(node, name, presentation)) continue;
         return {node,rule:'unsupported attribute',attribute:attributeKind(name)};
       }
     }
@@ -560,7 +590,8 @@
     if (!prior?.chips || !prior.layers) return;
     for (const {group} of prior.chips) {
       for (const node of group.querySelectorAll(layerSelector)) {
-        if (decorativeFailure(node,node.getAttribute('aria-hidden') === 'true')) continue;
+        const hidden = node.getAttribute('aria-hidden') === 'true';
+        if (decorativeFailure(node,hidden,undefined,hidden)) continue;
         trackLayer(prior,node,node.parentElement);
       }
     }
@@ -577,14 +608,17 @@
     const formatting = !!known?.formatting && known.parent === layer.parentElement &&
       layer.getAttribute('aria-hidden') === 'true';
     const result = {layer,previous:!!known,formatting};
+    const presentation = !!(layer && known && formatting);
     if (r.attributeNamespace) {
-      // Namespaced href on <use> or <image> is equivalent to a local fragment
-      // only when every reference stays inside the SVG.
-      if (layer && known && formatting && r.target instanceof Element &&
+      // Namespaced href on <use> or <image> is presentation-only inside a
+      // verified decorative layer. Unverified effects still need a local fragment.
+      if (presentation && r.target instanceof Element &&
           (r.attributeName === 'href' || r.attributeName === 'xlink:href') &&
-          localVectorReference(r.target) &&
-          !decorativeFailure(layer, formatting, budget)) {
-        return {...result,category:'verified decorative presentation',fragment:true};
+          presentationVectorReference(r.target) &&
+          !decorativeFailure(layer, formatting, budget, true)) {
+        return {...result,category:'verified decorative presentation',
+          fragment:localVectorReference(r.target) || undefined,
+          asset:presentationAssetReference(r.target) || undefined};
       }
       return {...result,rule:'namespaced write'};
     }
@@ -598,7 +632,7 @@
         const failure = decorativeFailure(r.target,false,budget);
         if (failure) return {...result,source:'enclosing layer',layerFailure:failure,...failure};
       }
-      const transition = layer && !decorativeFailure(layer,formatting,budget);
+      const transition = layer && !decorativeFailure(layer,formatting,budget,presentation);
       const fixed = names => names.filter(name => !animationClass(name) &&
         !(transition && /^(transition|enter|exit)_/.test(name))).sort().join(' ');
       if (fixed(before) === fixed(after)) return {...result,category:transition ? 'decorative class' : 'animation class'};
@@ -608,11 +642,12 @@
     if (r.type !== 'childList') {
       // Presentation writes inside an already verified decorative layer cannot
       // change identity. Dangerous attributes still fail the structural walk.
-      if (layer && known && formatting && r.target instanceof Element &&
-          decorativeAttribute(r.target, r.attributeName) &&
-          !decorativeFailure(layer, formatting, budget)) {
+      if (presentation && r.target instanceof Element &&
+          decorativeAttribute(r.target, r.attributeName, true) &&
+          !decorativeFailure(layer, formatting, budget, true)) {
         return {...result,category:'verified decorative presentation',
-          fragment:localVectorReference(r.target) || undefined};
+          fragment:localVectorReference(r.target) || undefined,
+          asset:presentationAssetReference(r.target) || undefined};
       }
       return {...result,rule:r.attributeName ? 'attribute write' : 'text write',
         attribute:r.attributeName && attributeKind(r.attributeName)};
@@ -620,13 +655,13 @@
 
     // The observer sees the layer AFTER the edit. Test the delta separately
     // so a bad descendant cannot masquerade as a missing layer marker.
-    result.layerFailure = layer && decorativeFailure(layer,formatting,budget);
+    result.layerFailure = layer && decorativeFailure(layer,formatting,budget,presentation);
     for (const [source,nodes] of [['added',r.addedNodes],['removed',r.removedNodes]]) {
       for (const root of nodes) {
         const cleanup = source === 'removed' && prior.layers.get(root);
         const failure = decorativeFailure(root,formatting ||
           (cleanup?.formatting && cleanup.parent === r.target && root.matches(layerSelector) &&
-           root.getAttribute('aria-hidden') === 'true'),budget);
+           root.getAttribute('aria-hidden') === 'true'),budget,presentation);
         if (failure) return {...result,source,root,...failure};
         if (!layer && !root.matches?.(layerSelector)) return {...result,source,root,node:root,rule:'missing layer'};
       }
@@ -634,8 +669,10 @@
     if (result.layerFailure) return {...result,source:'enclosing layer',...result.layerFailure};
     const fragment = [...r.addedNodes, ...r.removedNodes].some(treeHasLocalFragment) ||
       (r.target instanceof Element && localVectorReference(r.target));
+    const asset = [...r.addedNodes, ...r.removedNodes].some(treeHasPresentationAsset) ||
+      (r.target instanceof Element && presentationAssetReference(r.target));
     return {...result,category:layer ? (known ? 'verified decorative presentation' : 'decorative layer contents') :
-      'decorative layer', fragment:fragment || undefined};
+      'decorative layer', fragment:fragment || undefined, asset:asset || undefined};
   }
   const unicodeEmoji = /^\p{RGI_Emoji}$/v;
   const customAsset = /^\/emojis\/([1-9]\d{14,19})\.(?:webp|png|gif|jpe?g)$/;
