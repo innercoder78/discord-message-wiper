@@ -511,6 +511,30 @@ If closure precedes observer delivery or conflicting evidence prevents identific
 
 **Next inspection.** In a refreshed controlled DM, leave the profile sidebar visible. Enable recording, both operations and Everything, supply the exact Display Name and open review once. Let the scan settle without interacting. Compare loaded, eligible and held counts. If it stops, use **Scan again** in that same panel once. Close and export in the same conversation. Check attempt numbers, focus, offsets, comparison category and holds. Separately open, cancel, select and clear both date fields. Never confirm or start an action. Share only sanitized counts and categories. Live compatibility and release remain unverified.
 
+## Review panel text
+
+**Release notes.** With Enable Debug Mode unchecked, the review panel shows only `Messages: N` and `Reactions: N`. N is the count of eligible messages and eligible standalone reactions that Start will act on. Normal mode does not list exclusions, intermediate checks, held or inspected counts, or experimental-gate wording. Start still follows the existing enable and disable rules. The panel does not explain why Start is blocked.
+
+When Enable Debug Mode is checked, the review shows this structured summary:
+
+```
+Messages: N eligible · E excluded
+Reactions: N eligible · H held · E excluded
+Rows: R inspected · X no evidence · Y special type
+Exclusions: category (count), category (count)
+Status: settled · Start blocked: reason
+```
+
+While an animation suspension is active, the status line is `Status: verifying artwork · Start blocked: animation`. The exclusions line lists each exclusion category and its count. The status reason is `single-target gate`, `animation`, or `none`. The experimental single-target gate remains in the code. In Debug Mode it appears only as that status reason. In normal mode it is silent.
+
+After the initial scan produces a complete reading, non-material updates do not rewrite the visible text. Presentation-only animation checks, intermediate verification, and revisions that do not change the eligible counts, held count, or exclusion set leave the settled text unchanged. A material change, including a removed row, a different eligible count, an added or removed exclusion, or a scope change, may update the text. Animation suspension still blocks Start and clears confirmation.
+
+**What Debug Mode does not enable.** Debug Mode does not enable Moderator Mode, bulk execution, or any other unapproved path. Existing confirmation, ownership enforcement, unresolved-action protections, experimental single-target restrictions, pacing, and release holds remain in place.
+
+**Offline validation.** On Linux with Python 3.12.3, Playwright 1.66.1 and Chrome for Testing 161.0.8219.4, `python -X utf8 tests/run.py` passed 1,708 checks with zero failures. The headed installed suite passed 18 checks, then stopped at a native focus-event assertion. Chromium fixture results do not establish signed-in Brave compatibility.
+
+**Next controlled Brave test.** Open a DM with Debug Mode off, scan, and confirm that only Messages and Reactions appear and stay stable after a Super Reaction hover. Then check Debug Mode, scan again, and confirm that the structured summary appears and stays stable after a hover. Leave Start untouched. Share only the observed panel lines. Signed-in Brave compatibility remains unverified.
+
 ## Debug Mode diagnostic controls
 
 **Release notes.** The diagnostic controls at the top of the Discord Message Wiper panel stay hidden unless **Enable Debug Mode** is checked. Those controls are **Record Diagnostics**, the help text “Enable recording before opening review for a scan timeline. Export from this tab before reloading, or collect a read-only snapshot.”, **Collect snapshot** and **Export Diagnostic Report**. The **Enable Debug Mode** checkbox itself remains visible at the bottom of the panel in both states. Toggling the checkbox updates the diagnostic controls immediately. The checked state continues to persist across sessions.
@@ -861,7 +885,7 @@ The JSON includes up to 24 rows in document order. The collector reserves up to 
 
 Use the [unpacked installation and test steps](../README.md#install-for-a-controlled-test). Scan first in a controlled DM. Compare the conversation, selected operations, dates and aggregate counts against the expected matches, including a peer message with the same visible name if available. Repeat separately in an ordinary server text channel. Check unsupported views, navigation during pause, a missing date and a one-day interval. Each destructive test requires fresh consent in the in-page panel for its selected target.
 
-After a recorded run stops, export the retained report from the toolbar. When it opens a review, the evidence counts can explain why only some rows qualified. The review lists reaction exclusions alongside the independently verified message count. If a menu or dialog fails verification, dismiss it in Discord. An Unknown outcome requires manual reconciliation. The panel's diagnostic wording and aggregate counts can be shared directly.
+After a recorded run stops, export the retained report from the toolbar. When it opens a review, normal mode shows only the Messages and Reactions counts. Debug Mode shows the structured diagnostic summary, including exclusions. If a menu or dialog fails verification, dismiss it in Discord. An Unknown outcome requires manual reconciliation. The panel's diagnostic wording and aggregate counts can be shared directly.
 
 Record the browser version, locale, conversation type, selected operation and the wording of any block or outcome. A report can say that a peer row was excluded, a target-specific dialog could not be identified, or the remaining reaction became unselected. Omit actual identifiers and message text. No developer tools are required.
 

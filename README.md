@@ -4,12 +4,14 @@ This unpacked Chrome extension inspects messages loaded in the active Discord We
 
 A small Enable Debug Mode checkbox at the bottom of the panel unlocks other recognized conversation types for inspection and shows the diagnostic controls. The checkbox is unchecked by default and persists across sessions. While it is off, Record Diagnostics, the recording help text, Collect snapshot, and Export Diagnostic Report stay hidden. Debug Mode does not enable Moderator Mode or any other unapproved path. The existing confirmation still gates any deletion.
 
+In normal use the review panel shows only `Messages: N` and `Reactions: N`. Those counts are the eligible messages and eligible standalone reactions that Start will act on. The panel does not list exclusions, held reactions, inspected rows, or the reason Start is blocked. When Enable Debug Mode is checked, the same review shows a short structured summary of eligible, held, and excluded counts, inspected rows, exclusion categories, and whether Start is blocked. After the initial scan settles, a presentation-only animation or another non-material revision does not rewrite that visible text.
+
 ## Install for a controlled test
 
 1. Open Extensions → Manage extensions in desktop Chrome. Turn on Developer mode and choose Load unpacked. Select the extension directory in this checkout, which contains the manifest.
 2. Open a controlled one-on-one DM containing disposable messages. For a reaction test, use an emoji that both you and a peer have selected on a retained message.
 3. Open Discord Message Wiper from Chrome’s toolbar. Direct Messages is the only listed conversation type. Enter the exact Display Name shown on your rows. Choose From and To, or check Everything currently loaded. Select the actions and click Open review in Discord.
-4. In the Discord tab, check the conversation, operations, date range, eligible counts, and exclusions. Acknowledge permanent deletion, type DELETE, and choose Start. Keep the Discord tab in front. Progress shows confirmed deletions and reaction removals, skipped and failed targets, unknown outcomes, and remaining work. Pause holds the current step, Resume rechecks it, Skip advances a paused target, and Stop cancels remaining work.
+4. In the Discord tab, check the conversation, operations, date range, and the Messages and Reactions counts. With Debug Mode on, also check the structured diagnostic summary. Acknowledge permanent deletion, type DELETE, and choose Start. Keep the Discord tab in front. Progress shows confirmed deletions and reaction removals, skipped and failed targets, unknown outcomes, and remaining work. Pause holds the current step, Resume rechecks it, Skip advances a paused target, and Stop cancels remaining work.
 
 ## Notes
 

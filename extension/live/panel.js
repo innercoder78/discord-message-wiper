@@ -18,6 +18,7 @@
         border-radius: 8px; box-shadow: 0 3px 20px #0004; padding: 14px; overflow: auto;
         max-height: min(72vh, 640px); overflow-wrap: anywhere; font: 14px/1.4 system-ui, sans-serif; }
       h2, h3, p, label, progress { margin: 0 0 8px; }
+      p.review-counts { white-space: pre-line; }
       h2 { font-size: 19px; } h3 { font-size: 16px; }
       label, input[type=text], progress { display: block; } input[type=text], progress { width: 100%; }
       input, button { font: inherit; } button { padding: 5px 9px; margin: 2px; }
@@ -62,6 +63,7 @@
     const review = add(panel,'div');
     const scope = add(review,'h3');
     const counts = add(review,'p');
+    counts.className = 'review-counts';
     const warning = add(review,'p');
     add(review,'p','Deleted messages are permanently removed.');
     const ack = checkbox(review,'I understand these actions are irreversible.');
@@ -70,6 +72,8 @@
     typed.autocomplete = 'off';
     typed.spellcheck = false;
     let keys = [], revision, blocked;
+    const debugMode = settings.debugMode === true;
+    let settledReview = null;
     const start = button(review,'Start', () => {
       const msg = {cmd:'start',keys,revision,ack:ack.checked,typed:typed.value};
       resetConsent();
@@ -99,8 +103,41 @@
     const scan = button(panel,'Scan again', () => session.command({cmd:'scan',filter:settings}));
     button(panel,'Close review', () => session.close());
 
-    function quantity(n,noun) {
-      return n + ' ' + noun + (n === 1 ? '' : 's');
+    function exclusionEntries(msg) {
+      const entries = [];
+      for (const [reason,count] of Object.entries(msg.exclusions || {})) entries.push(reason + ' (' + count + ')');
+      if (msg.incompleteReactionRows) entries.push('Incomplete reaction evidence (' + msg.incompleteReactionRows + ')');
+      for (const [reason,count] of Object.entries(msg.reactionExclusions || {})) entries.push(reason + ' (' + count + ')');
+      return entries;
+    }
+    function materialSignature(msg) {
+      const {messages,reactions,held,admittedReactions,excludedReactions} = msg.counts;
+      return JSON.stringify({
+        documentScan:msg.documentScan, kind:msg.kind, title:msg.title, loaded:msg.loaded, excluded:msg.excluded,
+        incompleteReactionRows:msg.incompleteReactionRows, exclusions:msg.exclusions, reactionExclusions:msg.reactionExclusions,
+        messages, reactions, held, admittedReactions, excludedReactions
+      });
+    }
+    function startBlockReason(msg, admitted, needsTest) {
+      if (msg.suspended) return 'animation';
+      if (needsTest && admitted.length !== 1) return 'single-target gate';
+      return 'none';
+    }
+    function reviewCountsText(msg) {
+      const {messages,reactions,held,admittedReactions,excludedReactions} = msg.counts;
+      if (!debugMode) return 'Messages: ' + messages + '\nReactions: ' + admittedReactions;
+      const special = (msg.exclusions && msg.exclusions['Special message type']) || 0;
+      const noEvidence = Math.max(0, (msg.excluded || 0) - special);
+      const exclusions = exclusionEntries(msg);
+      return 'Messages: ' + messages + ' eligible · ' + (msg.excluded || 0) + ' excluded\n' +
+        'Reactions: ' + reactions + ' eligible · ' + held + ' held · ' + excludedReactions + ' excluded\n' +
+        'Rows: ' + msg.loaded + ' inspected · ' + noEvidence + ' no evidence · ' + special + ' special type\n' +
+        'Exclusions: ' + (exclusions.length ? exclusions.join(', ') : 'none');
+    }
+    function reviewStatusText(msg, admitted, needsTest) {
+      if (!debugMode) return '';
+      return 'Status: ' + (msg.suspended ? 'verifying artwork' : 'settled') +
+        ' · Start blocked: ' + startBlockReason(msg, admitted, needsTest);
     }
     function render(msg) {
       const busy = ['scanning','paused','running'].includes(msg.state);
@@ -126,42 +163,29 @@
       if (msg.state === 'review') {
         revision = msg.revision;
         scope.textContent = msg.kind + ' · ' + msg.title;
-        const {messages,reactions,held,admittedReactions,hitTestable,excludedReactions,dynamic} = msg.counts;
-        counts.textContent = 'Scan ' + msg.documentScan + ' · Review ' + revision + ' · ' +
-          quantity(messages,'message') + ' · ' + quantity(reactions,'standalone reaction') + '. ' +
-          quantity(msg.loaded,'loaded row') + ' inspected. ' + quantity(msg.excluded,'row') + ' lacked usable evidence.';
-        for (const [reason,count] of Object.entries(msg.exclusions)) counts.textContent += ' ' + reason + ' (' + count + ').';
-        if (msg.incompleteReactionRows) counts.textContent += ' Incomplete reaction evidence on ' + quantity(msg.incompleteReactionRows,'row') + '.';
-        for (const [reason,count] of Object.entries(msg.reactionExclusions)) {
-          counts.textContent += ' ' + reason + ' (' + count + (count === 1 ? ' row)' : ' rows)');
-        }
-        if (dynamic.initialRows || dynamic.visited) {
-          const {initialRows,visited,rows,selectedNormal,selectedSuper} = dynamic;
-          counts.textContent += ' Initially simplified: ' + quantity(initialRows,'row') +
-            '. Checked in the message viewport: ' + visited + '. Fully verified during observation: ' +
-            quantity(rows,'row') + ', ' + quantity(selectedNormal,'selected normal reaction') + ' and ' +
-            quantity(selectedSuper,'selected Super Reaction') + '.';
-        }
-        if (excludedReactions) counts.textContent += ' Excluded from review: ' + quantity(excludedReactions,'previously recognized reaction') + '.';
         const admitted = msg.targets.filter(t => !t.held);
-        if (reactions) counts.textContent += ' At last check, ' + quantity(hitTestable,'reaction control') + ' passed hit testing. ' +
-          quantity(held,'reaction') + ' held for recognition only.' + (msg.suspended ? '' :
-            ' Start includes ' + quantity(messages,'message') + ' and ' + quantity(admittedReactions,'reaction') + '.');
         keys = admitted.map(t => t.key);
         const needsTest = admitted.some(t => !msg.proven.includes(t.capability));
         ack.disabled = typed.disabled = msg.suspended;
         blocked = msg.suspended || (needsTest && keys.length !== 1);
         ack.nextSibling.textContent = needsTest ? ' I confirm this is a controlled test conversation and understand these actions are irreversible.' :
           ' I confirm this conversation and understand these actions are irreversible.';
-        warning.textContent = msg.suspended ? '' : blocked ? 'Start requires exactly one eligible target for an experimental operation. Use a disposable conversation or a narrower date range.' :
-          needsTest ? 'Experimental single-target test. Confirm only in a controlled conversation with a disposable target.' : '';
-        if (keys.length) counts.textContent += ' Allow at least ' + keys.length +
-          (keys.length === 1 ? ' second' : ' seconds') + ' for pacing, plus Discord response time.';
+        warning.textContent = '';
+        const signature = materialSignature(msg);
+        const nextCounts = reviewCountsText(msg);
+        const nextStatus = reviewStatusText(msg, admitted, needsTest);
+        if (!settledReview || settledReview.signature !== signature) {
+          counts.textContent = nextCounts;
+          status.textContent = nextStatus;
+          settledReview = {signature, counts:nextCounts, status:nextStatus, suspended:!!msg.suspended};
+        } else if (settledReview.suspended !== !!msg.suspended) {
+          // Animation suspension may change only the debug status line.
+          status.textContent = nextStatus;
+          settledReview = {signature, counts:settledReview.counts, status:nextStatus, suspended:!!msg.suspended};
+        }
         resetConsent();
-        status.textContent = msg.suspended ? 'Verifying reaction artwork. Start is unavailable. Confirm again after verification.' :
-          keys.length ? '' : held ? 'Reviewed reactions are held from execution.' :
-          'No matching targets with sufficient evidence.';
       } else {
+        settledReview = null;
         meter.max = msg.total || 1;
         meter.value = msg.results.length;
         done.textContent = msg.results.length + ' of ' + msg.total + ' settled · ' + (msg.total - msg.results.length) +

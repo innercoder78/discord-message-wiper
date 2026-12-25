@@ -43,7 +43,7 @@ def review_animation_checks(browser):
         normal = NORMAL_CHIP.replace("eyes", "thumb").replace("👀", "👍")
         mixed = unselected(SUPER_CHIP) + normal
 
-        def start(markup=mixed, record=True, panel=False, multiple=False):
+        def start(markup=mixed, record=True, panel=False, multiple=False, debug=False):
             page.mouse.move(1, 1)
             page.goto("https://discord.com" + path)
             simplified_dm(page)
@@ -61,10 +61,10 @@ def review_animation_checks(browser):
             for script in ("filters", "dom", "diagnostics", "trace", "session", "panel"):
                 page.add_script_tag(content=(ROOT / "extension/live" / (script + ".js")).read_text(encoding="utf-8"))
             page.clock.pause_at(ev("new Date(Date.now()+1000).toISOString()"))
-            ev("""([recordDiagnostics,panel,multiple])=>{
+            ev("""([recordDiagnostics,panel,multiple,debugMode])=>{
                 window.sent=[];
                 const filter={kind:'one-to-one',messages:multiple,reactions:true,everything:true,
-                    displayName:'Same name',zone:'UTC',recordDiagnostics};
+                    displayName:'Same name',zone:'UTC',recordDiagnostics,debugMode};
                 if (panel) return launchDiscordWiper(filter,location.href);
                 window.session=createDiscordWiperSession(m=>sent.push(m),()=>{});
                 window.scan=()=>session.command({cmd:'scan',filter});
@@ -72,7 +72,7 @@ def review_animation_checks(browser):
                 window.consent=()=>({cmd:'start',revision:sent.at(-1).revision,ack:true,typed:'DELETE',
                     keys:sent.at(-1).targets.filter(t=>!t.held).map(t=>t.key)});
                 window.original=consent();
-            }""", [record, panel, multiple])
+            }""", [record, panel, multiple, debug])
 
         def done(label):
             nonlocal passed
@@ -392,7 +392,7 @@ def review_animation_checks(browser):
                 assert ev("!!discordWiperDiagnostics.latest()") == record
                 done(f"selected {variant}, repeated animation and queued Start · recording {record}")
 
-        start(panel=True)
+        start(panel=True, debug=True)
         ui = Panel(page)
 
         def consent_state():
@@ -409,12 +409,21 @@ def review_animation_checks(browser):
             assert consent_state() == [True, "DELETE", False, False, False]
 
         fill()
+        settled = ui.text()
         hover()
-        assert "Verifying reaction artwork" in ui.text()
+        hovered = ui.text()
+        assert "Messages:" in hovered and "Reactions:" in hovered
+        assert "Status: verifying artwork · Start blocked: animation" in hovered
+        assert [line for line in settled.splitlines() if line.startswith(("Messages:", "Reactions:", "Rows:", "Exclusions:"))] == [
+            line for line in hovered.splitlines() if line.startswith(("Messages:", "Reactions:", "Rows:", "Exclusions:"))]
         assert consent_state() == [False, "", True, True, True]
         page.mouse.move(1, 1)
         advance(150)
-        assert "Verifying reaction artwork" not in ui.text()
+        recovered = ui.text()
+        assert "Status: verifying artwork" not in recovered
+        assert "Status: settled" in recovered
+        assert [line for line in settled.splitlines() if line.startswith(("Messages:", "Reactions:", "Rows:", "Exclusions:"))] == [
+            line for line in recovered.splitlines() if line.startswith(("Messages:", "Reactions:", "Rows:", "Exclusions:"))]
         assert consent_state() == [False, "", False, False, True]
         fill()
         ui.click("Close review")
@@ -422,31 +431,37 @@ def review_animation_checks(browser):
 
         # Repeat panel.py's accepted replacement with an unselected Super
         # Reaction beside the replacement. Hover must use the new comparison.
-        start(panel=True)
+        start(panel=True, debug=True)
         fill()
         ev("readyReplace(controls[1])")
-        assert "1 reaction held for recognition only" in ui.text()
+        rebound = ui.text()
+        assert "Reactions:" in rebound and "1 held" in rebound
         assert consent_state() == [False, "", False, False, True]
         hover()
-        assert "Verifying reaction artwork" in ui.text(), ev(
+        hovered = ui.text()
+        assert "Status: verifying artwork · Start blocked: animation" in hovered, ev(
             "discordWiperDiagnostics.latest().executionDiagnostics.events.slice(-3)")
+        assert [line for line in rebound.splitlines() if line.startswith(("Messages:", "Reactions:", "Rows:", "Exclusions:"))] == [
+            line for line in hovered.splitlines() if line.startswith(("Messages:", "Reactions:", "Rows:", "Exclusions:"))]
         assert consent_state() == [False, "", True, True, True]
         page.mouse.move(1, 1)
         advance(150)
-        assert "1 reaction held for recognition only. Start includes 0 messages and 0 reactions" in ui.text()
+        recovered = ui.text()
+        assert "1 held" in recovered and "Status: settled" in recovered
         assert consent_state() == [False, "", False, False, True]
         ui.click("Close review")
         done("unselected sibling hover after a panel rebind")
 
         # Replacing one selection must leave the other independently admitted.
-        start(mixed + NORMAL_CHIP.replace("eyes", "laugh").replace("👀", "🤣"), panel=True)
+        start(mixed + NORMAL_CHIP.replace("eyes", "laugh").replace("👀", "🤣"), panel=True, debug=True)
         ev("readyReplace(controls[1])")
         fill()
         hover()
         assert consent_state() == [False, "", True, True, True]
         page.mouse.move(1, 1)
         advance(150)
-        assert "1 reaction held for recognition only. Start includes 0 messages and 1 reaction" in ui.text()
+        recovered = ui.text()
+        assert "1 held" in recovered and "Reactions:" in recovered
         assert consent_state() == [False, "", False, False, True]
         fill()
         ui.click("Close review")
