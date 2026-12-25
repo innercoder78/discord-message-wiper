@@ -3092,4 +3092,165 @@ def review_animation_checks(browser):
         }""")
         assert ev("sent.at(-1).state==='ended'")
         done("temporary group SVG still rejects an unsafe scheme")
+
+        def peer_super_markup(kind="class"):
+            chip = unselected(SUPER_CHIP)
+            if kind == "class":
+                marker = '<div class="reactionMe_fixture" aria-hidden="true"></div>'
+            elif kind == "label":
+                marker = '<div aria-label="Peer reacted" aria-hidden="true"></div>'
+            else:
+                marker = '<div class="reactionMe_fixture" aria-label="Peer reacted"></div>'
+            # Place the marker inside the reaction group, beside the inner control.
+            return chip.replace("</div></div></div>", "</div></div>" + marker + "</div>", 1) + normal
+
+        def animate_peer(auto=False):
+            group_node()
+            if auto:
+                ev("art.classList.add('hideEmoji_fixture'); group.classList.add('shakeReaction_fixture')")
+            else:
+                hover()
+
+        def clear_peer_animation():
+            ev("""()=>{
+                window.temp?.remove();
+                group.classList.remove('shakeReaction_fixture');
+                art.classList.remove('hideEmoji_fixture');
+            }""")
+
+        # A peer Super Reaction can carry an inner ownership class or label.
+        # That marker is presentation while the animation runs, including when
+        # the animation starts on its own. The timeout must not exclude it.
+        for record in (True, False):
+            start(peer_super_markup("class"), record, multiple=True)
+            first, before, identities = reaction_snapshot()
+            assert first["counts"]["messages"] == 6 and before["reactions"] == 4
+            animate_peer(auto=True)
+            during, during_counts, during_identities = reaction_snapshot()
+            assert during["state"] == "review" and during["suspended"]
+            assert during_counts["reactions"] == before["reactions"]
+            assert during_identities == identities
+            advance(1100)
+            held_review, held_counts, held_identities = assert_stable(before, identities, True)
+            assert held_review["revision"] >= 2
+            if record:
+                events = ev(attempt + ".events")
+                assert any(e["type"] == "presentation animation held" for e in events)
+                assert not any(e.get("disposition") == "exclude strip" for e in events
+                               if e["type"] == "review strip comparison")
+                assert not any(e["type"] == "review animation timeout" for e in events)
+            else:
+                assert not ev("discordWiperDiagnostics.latest()")
+            clear_peer_animation()
+            page.mouse.move(1, 1)
+            advance(160)
+            recovered, recovered_counts, recovered_identities = assert_stable(
+                before, identities, False)
+            assert recovered_identities == identities
+            done(f"peer Super Reaction ownership class stays held on automatic animation · recording {record}")
+
+        for record in (True, False):
+            start(peer_super_markup("class"), record, multiple=True)
+            first, before, identities = reaction_snapshot()
+            animate_peer(auto=False)
+            during = ev("sent.at(-1)")
+            assert during["state"] == "review" and during["suspended"]
+            advance(1100)
+            assert_stable(before, identities, True)
+            if record:
+                events = ev(attempt + ".events")
+                assert any(e["type"] == "presentation animation held" for e in events)
+                assert not any(e["type"] == "review animation timeout" for e in events)
+            else:
+                assert not ev("discordWiperDiagnostics.latest()")
+            page.mouse.move(1, 1)
+            advance(160)
+            assert_stable(before, identities, False)
+            done(f"peer Super Reaction ownership class stays held on hover · recording {record}")
+
+        start(peer_super_markup("label"), True, multiple=True)
+        first, before, identities = reaction_snapshot()
+        animate_peer(auto=True)
+        advance(1100)
+        assert_stable(before, identities, True)
+        clear_peer_animation()
+        advance(160)
+        assert_stable(before, identities, False)
+        done("peer Super Reaction ownership label stays held on automatic animation")
+
+        start(peer_super_markup("label"), True, multiple=True)
+        first, before, identities = reaction_snapshot()
+        animate_peer(auto=False)
+        advance(1100)
+        assert_stable(before, identities, True)
+        page.mouse.move(1, 1)
+        advance(160)
+        assert_stable(before, identities, False)
+        done("peer Super Reaction ownership label stays held on hover")
+
+        start(peer_super_markup("both"), True, multiple=True)
+        first, before, identities = reaction_snapshot()
+        animate_peer(auto=False)
+        advance(1100)
+        assert_stable(before, identities, True)
+        done("peer Super Reaction ownership class and label stay held together")
+
+        start(owner_markup, True, multiple=True)
+        first, before, identities = reaction_snapshot()
+        group_node()
+        hover()
+        ev("""()=>{
+            window.temp=document.createElement('div');
+            temp.className='reactionMe_fixture';
+            temp.setAttribute('aria-hidden','true');
+            group.append(temp);
+        }""")
+        during = ev("sent.at(-1)")
+        assert during["state"] == "review" and during["suspended"]
+        advance(1100)
+        assert_stable(before, identities, True)
+        ev("temp.remove()")
+        page.mouse.move(1, 1)
+        advance(160)
+        assert_stable(before, identities, False)
+        done("temporary ownership marker inserted during peer Super Reaction animation stays held")
+
+        start(SUPER_CHIP, True)
+        own_first, own_before, own_identities = reaction_snapshot()
+        group_node()
+        hover()
+        insert_hidden_svg()
+        advance(1100)
+        assert_stable(own_before, own_identities, True)
+        restore_group()
+        page.mouse.move(1, 1)
+        advance(160)
+        assert_stable(own_before, own_identities, False)
+        done("own Super Reaction path stays unchanged")
+
+        start(peer_super_markup("class"), True, multiple=True)
+        animate_peer(auto=False)
+        advance(1100)
+        assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+        ev("controls[1].ariaPressed='false'")
+        assert ev("sent.at(-1).state==='ended'")
+        done("selection change during a peer Super Reaction ownership marker still invalidates")
+
+        start(peer_super_markup("class"), True, multiple=True)
+        animate_peer(auto=True)
+        advance(200)
+        ev("""()=>{
+            const img=controls[1].querySelector('img');
+            img.alt='👍';
+            img.dataset.name='👍';
+        }""")
+        assert ev("sent.at(-1).state==='ended'")
+        done("identity change during a peer Super Reaction ownership marker still invalidates")
+
+        start(peer_super_markup("class"), True, multiple=True)
+        animate_peer(auto=False)
+        advance(200)
+        ev("controls[1].closest('.reaction_fixture').classList.remove('reactionMe_fixture')")
+        assert ev("sent.at(-1).state==='ended'")
+        done("group ownership change during a peer Super Reaction marker still invalidates")
     return passed
