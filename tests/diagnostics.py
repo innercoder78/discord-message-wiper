@@ -567,11 +567,18 @@ def diagnostic_checks(browser):
                 const location = {protocol:'chrome-extension:'};
                 const window = {close:() => document.body.dataset.closed='true'};
             """ + popup_js + "}", sources)
-            assert popup.get_by_label("Record Diagnostics", exact=True).count() == 1
-            assert popup.get_by_role("checkbox").count() == 5
-            assert not popup.get_by_label("Enable Debug Mode").is_checked()
-            assert popup.locator("#kind option").evaluate_all("options => options.map(o => o.textContent)") == ["Direct Messages"]
-            assert not popup.get_by_label("Record Diagnostics").is_checked()
+            assert popup.get_by_label("Enable Debug Mode").is_visible()
+            debug_on = popup.get_by_label("Enable Debug Mode").is_checked()
+            assert popup.locator("#record-diagnostics-control").is_hidden() != debug_on
+            assert popup.locator("#diagnostics").is_hidden() != debug_on
+            assert popup.get_by_label("Record Diagnostics", exact=True).is_visible() == debug_on
+            assert popup.get_by_text("Enable recording before opening review for a scan timeline. Export from this tab before reloading, or collect a read-only snapshot.", exact=True).is_visible() == debug_on
+            assert popup.get_by_role("button", name="Collect snapshot").is_visible() == debug_on
+            assert popup.get_by_role("button", name="Export Diagnostic Report").is_visible() == debug_on
+            assert popup.get_by_role("checkbox").count() == (5 if debug_on else 4)
+            if not debug_on:
+                assert popup.locator("#kind option").evaluate_all("options => options.map(o => o.textContent)") == ["Direct Messages"]
+            assert not popup.locator("#record-diagnostics").is_checked()
 
         def download():
             with popup.expect_download() as pending:
@@ -583,8 +590,26 @@ def diagnostic_checks(browser):
             return json.loads(data)
 
         ui = Panel(page)
+        open_popup()
+        assert not popup.get_by_label("Enable Debug Mode").is_checked()
+        assert popup.locator("#record-diagnostics-control").is_hidden()
+        assert popup.locator("#diagnostics").is_hidden()
+        popup.locator("#record-diagnostics").evaluate("el => { el.checked = true; }")
+        popup.get_by_label("Everything currently loaded").check()
+        popup.get_by_label("Exact Display Name for message deletion").fill("Same name")
+        popup.get_by_role("button", name="Open review in Discord").click()
+        popup.locator("body[data-closed=true]").wait_for(timeout=5000)
+        page.bring_to_front()
+        ui.wait("Cannot verify a one-on-one DM")
+        assert "Scan diagnostics recorded for this tab." not in ui.text()
+        ui.click("Close review")
+        assert not page.evaluate("!!discordWiperDiagnostics.latest()")
+        record("hidden diagnostic controls keep recording off even if the checkbox is forced on")
         for recording in (False, True):
             open_popup()
+            if not popup.get_by_label("Enable Debug Mode").is_checked():
+                popup.get_by_label("Enable Debug Mode").check()
+            assert popup.get_by_label("Record Diagnostics").is_visible()
             popup.get_by_label("Everything currently loaded").check()
             popup.get_by_label("Exact Display Name for message deletion").fill("Same name")
             if recording:
@@ -598,6 +623,7 @@ def diagnostic_checks(browser):
             ui.click("Close review")
             assert page.evaluate("!!discordWiperDiagnostics.latest()") == recording
         open_popup()
+        assert popup.get_by_label("Enable Debug Mode").is_checked()
         popup.get_by_label("Record Diagnostics").check()
         failed = download()
         assert failed["inspection"] == "complete" and failed["conversation"]["check"]["result"] == "failed"
@@ -674,6 +700,7 @@ def diagnostic_checks(browser):
                     }};
                 })();""" + sources["session.js"]
             open_popup()
+            assert popup.get_by_label("Enable Debug Mode").is_checked()
             popup.get_by_label("Record Diagnostics").check()
             popup.get_by_label("Everything currently loaded").check()
             popup.get_by_label("Delete my messages").uncheck()
@@ -825,7 +852,7 @@ def debug_mode_checks(browser):
                         const result = func && target.eval('(' + func.toString() + ')')(...(args || []));
                         return [{documentId:globalThis.docId, result}];
                     }},
-                    runtime:{getManifest:() => ({version:'2.0'})}
+                    runtime:{getManifest:() => ({version:'2.0.0'})}
                 };
                 const location = {protocol:'chrome-extension:'};
                 const window = {close:() => document.body.dataset.closed='true'};
@@ -841,32 +868,68 @@ def debug_mode_checks(browser):
                 """select => ![...select.options].some(o => /Planned Feature|unavailable/i.test(o.textContent))
                     && !/Planned Feature|unavailable/i.test(select.textContent)""")
 
+        DIAGNOSTIC_HELP = "Enable recording before opening review for a scan timeline. Export from this tab before reloading, or collect a read-only snapshot."
+
+        def diagnostic_controls_visible(popup):
+            return (
+                popup.get_by_label("Record Diagnostics", exact=True).is_visible()
+                and popup.get_by_text(DIAGNOSTIC_HELP, exact=True).is_visible()
+                and popup.get_by_role("button", name="Collect snapshot").is_visible()
+                and popup.get_by_role("button", name="Export Diagnostic Report").is_visible()
+                and popup.get_by_label("Enable Debug Mode").is_visible()
+            )
+
+        def diagnostic_controls_hidden(popup):
+            return (
+                popup.locator("#record-diagnostics-control").is_hidden()
+                and popup.locator("#diagnostics").is_hidden()
+                and not popup.get_by_label("Record Diagnostics", exact=True).is_visible()
+                and not popup.get_by_text(DIAGNOSTIC_HELP, exact=True).is_visible()
+                and not popup.get_by_role("button", name="Collect snapshot").is_visible()
+                and not popup.get_by_role("button", name="Export Diagnostic Report").is_visible()
+                and popup.get_by_label("Enable Debug Mode").is_visible()
+            )
+
         scene(True)
         popup = open_popup()
         assert not popup.get_by_label("Enable Debug Mode").is_checked()
         assert kinds(popup) == [["one-to-one", False, "Direct Messages"]]
         assert labels_clean(popup)
+        assert diagnostic_controls_hidden(popup)
         box = popup.locator("#debug-mode").bounding_box()
         label_size = popup.locator("label.debug-mode").evaluate("el => parseFloat(getComputedStyle(el).fontSize)")
         assert box and box["width"] <= 14 and box["height"] <= 14 and label_size <= 12
         record("default conversation-type control lists only Direct Messages with Debug Mode unchecked")
+        record("default panel hides diagnostic controls while Enable Debug Mode stays visible")
 
         popup.get_by_label("Enable Debug Mode").check()
         assert popup.get_by_label("Enable Debug Mode").is_checked()
         assert kinds(popup) == [[value, False, label] for value, label in DEBUG_KINDS]
         assert labels_clean(popup)
+        assert diagnostic_controls_visible(popup)
         record("checking Debug Mode lists recognized conversation types without unavailable labels")
+        record("checking Enable Debug Mode shows the diagnostic controls")
 
+        popup.get_by_label("Record Diagnostics").check()
         popup.get_by_label("Enable Debug Mode").uncheck()
         assert kinds(popup) == [["one-to-one", False, "Direct Messages"]]
+        assert diagnostic_controls_hidden(popup)
+        assert not popup.locator("#record-diagnostics").is_checked()
+        popup.locator("#run-diagnostics").evaluate("el => el.click()")
+        popup.locator("#export-diagnostics").evaluate("el => el.click()")
+        assert popup.locator("#diagnostic-status").is_hidden()
+        assert page.evaluate("window.clicks === 0")
         record("unchecking Debug Mode returns the conversation-type control to Direct Messages only")
+        record("unchecking Enable Debug Mode hides the diagnostic controls and turns recording off")
 
         popup.get_by_label("Enable Debug Mode").check()
         popup.close()
         popup = open_popup()
         assert popup.get_by_label("Enable Debug Mode").is_checked()
         assert kinds(popup) == [[value, False, label] for value, label in DEBUG_KINDS]
+        assert diagnostic_controls_visible(popup)
         record("Debug Mode checked state persists after closing and reopening the panel")
+        record("diagnostic controls stay visible after closing and reopening with Debug Mode on")
 
         popup.close()
         restarted = ctx.new_page()
@@ -876,6 +939,7 @@ def debug_mode_checks(browser):
         popup = open_popup()
         assert popup.get_by_label("Enable Debug Mode").is_checked()
         assert kinds(popup) == [[value, False, label] for value, label in DEBUG_KINDS]
+        assert diagnostic_controls_visible(popup)
         record("Debug Mode checked state persists across a simulated session restart")
 
         popup.locator("#kind").select_option("server-text")
@@ -916,11 +980,16 @@ def debug_mode_checks(browser):
         for recording in (False, True):
             scene(True)
             popup = open_popup()
+            if popup.get_by_label("Enable Debug Mode").is_checked():
+                popup.get_by_label("Enable Debug Mode").uncheck()
             assert not popup.get_by_label("Enable Debug Mode").is_checked()
             assert kinds(popup) == [["one-to-one", False, "Direct Messages"]]
             popup.get_by_label("Everything currently loaded").check()
             popup.get_by_label("Exact Display Name for message deletion").fill("Same name")
+            assert diagnostic_controls_hidden(popup)
             if recording:
+                popup.get_by_label("Enable Debug Mode").check()
+                assert diagnostic_controls_visible(popup)
                 popup.get_by_label("Record Diagnostics").check()
             popup.get_by_role("button", name="Open review in Discord").click()
             popup.locator("body[data-closed=true]").wait_for(timeout=5000)
@@ -958,9 +1027,9 @@ def debug_mode_checks(browser):
         record("existing Direct Message confirmation path still gates Start")
 
         manifest = json.loads((ROOT / "extension/manifest.json").read_text())
-        assert manifest["version"] == "2.0"
+        assert manifest["version"] == "2.0.0"
         assert manifest["permissions"] == ["activeTab", "scripting"] and manifest["host_permissions"] == []
-        record("manifest.json version is 2.0 with unchanged permissions")
+        record("manifest.json version is 2.0.0 with unchanged permissions")
 
         assert not errors, errors
         unexpected = [url for url in context_requests if not url.startswith((

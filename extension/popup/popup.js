@@ -3,7 +3,7 @@
   const $ = id => document.getElementById(id);
   if (location.protocol !== 'chrome-extension:') return;
   let pending = false, inspecting = false;
-  const recording = () => $('record-diagnostics').checked;
+  const recording = () => $('debug-mode').checked && $('record-diagnostics').checked;
   const DEBUG_KEY = 'discordWiperDebugMode';
   const KINDS = [
     ['one-to-one', 'Direct Messages'],
@@ -35,6 +35,20 @@
       return option;
     }));
     select.value = kinds.some(([value]) => value === previous) ? previous : 'one-to-one';
+  }
+  function applyDiagnosticControls() {
+    const on = $('debug-mode').checked;
+    $('record-diagnostics-control').hidden = !on;
+    $('diagnostics').hidden = !on;
+    if (!on) {
+      $('record-diagnostics').checked = false;
+      $('diagnostic-status').hidden = true;
+      $('diagnostic-status').textContent = '';
+    }
+  }
+  function applyDebugMode() {
+    applyKinds();
+    applyDiagnosticControls();
   }
   // Chromium also returns an empty value for incomplete native segments.
   // Recheck on blur even when the edit produced no input event.
@@ -143,7 +157,7 @@
     }
   }
   async function inspect(collect) {
-    if (inspecting || pending) return;
+    if (!$('debug-mode').checked || inspecting || pending) return;
     inspecting = true;
     diagnosticStatus(collect ? 'Inspecting the open Discord view…' : 'Retrieving the latest diagnostic report…');
     refresh();
@@ -194,10 +208,10 @@
   $('run-diagnostics').onclick = () => inspect(true);
   $('export-diagnostics').onclick = () => inspect(false);
   $('debug-mode').checked = debugEnabled();
-  applyKinds();
+  applyDebugMode();
   $('debug-mode').addEventListener('change', () => {
     persistDebug($('debug-mode').checked);
-    applyKinds();
+    applyDebugMode();
     refresh();
   });
   refresh();

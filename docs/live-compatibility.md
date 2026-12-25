@@ -511,6 +511,18 @@ If closure precedes observer delivery or conflicting evidence prevents identific
 
 **Next inspection.** In a refreshed controlled DM, leave the profile sidebar visible. Enable recording, both operations and Everything, supply the exact Display Name and open review once. Let the scan settle without interacting. Compare loaded, eligible and held counts. If it stops, use **Scan again** in that same panel once. Close and export in the same conversation. Check attempt numbers, focus, offsets, comparison category and holds. Separately open, cancel, select and clear both date fields. Never confirm or start an action. Share only sanitized counts and categories. Live compatibility and release remain unverified.
 
+## Debug Mode diagnostic controls
+
+**Release notes.** The diagnostic controls at the top of the Discord Message Wiper panel stay hidden unless **Enable Debug Mode** is checked. Those controls are **Record Diagnostics**, the help text “Enable recording before opening review for a scan timeline. Export from this tab before reloading, or collect a read-only snapshot.”, **Collect snapshot** and **Export Diagnostic Report**. The **Enable Debug Mode** checkbox itself remains visible at the bottom of the panel in both states. Toggling the checkbox updates the diagnostic controls immediately. The checked state continues to persist across sessions.
+
+**What Debug Mode unlocks.** Checking the box still lists the other recognized conversation types. It also shows the existing diagnostic controls in their previous positions. While those controls are shown, recording, snapshot collection and export work as they did before.
+
+**What Debug Mode does not enable.** While Debug Mode is off, recording stays off and no diagnostic actions are available. Debug Mode does not enable Moderator Mode, bulk execution, or any other unapproved path. The existing confirmation, ownership enforcement, unresolved-action protections, experimental single-target restrictions and pacing remain in place.
+
+**Offline validation.** On Linux with Python 3.12.3, Playwright 1.66.1 and Chrome for Testing 161.0.8219.4, `python -X utf8 tests/run.py` passed 1,698 checks with zero failures. The headed installed suite passed 18 checks, including hidden default diagnostic controls, Debug Mode reveal, recording and export while Debug Mode is on, and checkbox persistence, then stopped at a native focus-event assertion. Verified main failed the headed installed suite earlier, at a stale `extensionVersion` assertion of `2.0` against the shipped `2.0.0` manifest. Chromium fixture results do not establish signed-in Brave compatibility.
+
+**Next controlled Brave test.** Load the unpacked extension. Confirm that Enable Debug Mode is unchecked and that Record Diagnostics, the recording help text, Collect snapshot and Export Diagnostic Report are hidden. Check Enable Debug Mode and confirm those diagnostic controls appear. Close and reopen the panel. Confirm the checkbox stayed checked and the diagnostic controls are still visible. Leave Start untouched. Share only the observed control labels and checkbox state. Signed-in Brave compatibility remains unverified.
+
 ## Version 2.0.0 conversation types and Debug Mode
 
 **Release notes.** The default conversation-type control lists only Direct Messages. A small checkbox at the bottom of the Discord Message Wiper panel, labeled **Enable Debug Mode**, unlocks the other conversation types the extension already recognizes. The label is 12-pixel text matching the 12-pixel checkbox. The checkbox is unchecked by default. Its state persists in the popup’s local storage as `discordWiperDebugMode`. Turning the checkbox on or off updates the conversation-type control immediately. When Debug Mode is on, the other types appear with no “Planned Feature” or “unavailable” label. The extension version in `manifest.json` is 2.0.0.
@@ -835,7 +847,7 @@ Scope, access, focus, active surfaces and original hosts remain under observatio
 
 ## Diagnostic evidence
 
-**Record Diagnostics** captures a read-only snapshot before the scan and retains its execution timeline in the same report. A failed scope check can coexist with individually verified row evidence. The popup can export the report after the panel closes or collect a standalone snapshot. [Recording and export](../README.md#record-diagnostics)
+**Record Diagnostics** captures a read-only snapshot before the scan and retains its execution timeline in the same report. Those diagnostic controls appear only while **Enable Debug Mode** is checked. A failed scope check can coexist with individually verified row evidence. The popup can export the report after the panel closes or collect a standalone snapshot. [Recording and export](../README.md#record-diagnostics)
 
 Recorded attempts advance across rescans and panel reopens on the same document path. The document scan number also advances for unrecorded scans. The latest timeline remains in `executionDiagnostics`. Up to three earlier timelines appear in chronological order in `previousAttempts`. Retention favors the initial attempt and first failed review. `historyOmitted` counts dropped attempts, their total events including prior omissions, and their omitted surface changes. Each timeline has its own relative clock, element references, scan boundary and terminal events. A replacement document has no report. Retrieval and passive refresh check the conversation path before exposing a recorded timeline.
 
