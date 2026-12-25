@@ -65,11 +65,11 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 
 ## Recorded validation
 
-### Version 2.0 conversation types and Debug Mode
+### Version 2.0.0 conversation types and Debug Mode
 
 On this Linux environment, Python 3.12.3, Playwright 1.66.1 and Chrome for Testing 161.0.8219.4, `python -X utf8 tests/run.py` passed **1,693 checks with zero failures**. The headed installed suite passed 15 checks, including the new default Direct Messages list, Debug Mode reveal and checkbox persistence, then stopped at a native focus-event assertion. Verified main failed that same installed assertion in this environment. Signed-in Brave remains unverified.
 
-The default popup lists only Direct Messages. Checking **Enable Debug Mode** lists the other recognized conversation types without a “Planned Feature” or “unavailable” label. Unchecking it restores Direct Messages only. The checked state persists after the panel closes and reopens, including a simulated session restart in the intercepted fixture. Selecting Server Text Channels in Debug Mode runs the existing scan and review and does not enable Moderator Mode. Existing Direct Message scan, review and confirmation gates remain in place. `manifest.json` reports version 2.0. Recording parity and zero destructive dispatches are required. See [Version 2.0 notes](../docs/live-compatibility.md#version-20-conversation-types-and-debug-mode).
+The default popup lists only Direct Messages. Checking **Enable Debug Mode** lists the other recognized conversation types without a “Planned Feature” or “unavailable” label. Unchecking it restores Direct Messages only. The checked state persists after the panel closes and reopens, including a simulated session restart in the intercepted fixture. Selecting Server Text Channels in Debug Mode runs the existing scan and review and does not enable Moderator Mode. Existing Direct Message scan, review and confirmation gates remain in place. `manifest.json` reports version 2.0.0. Recording parity and zero destructive dispatches are required. See [Version 2.0.0 notes](../docs/live-compatibility.md#version-200-conversation-types-and-debug-mode).
 
 ### Test 39 presentation animation with live control-count drift
 
