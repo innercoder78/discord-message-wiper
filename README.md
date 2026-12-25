@@ -16,6 +16,8 @@ Review can also wait through nested Super Reaction SVG paints that only change d
 
 An established review can keep waiting when a verified decorative effect later inserts arbitrary Super Reaction or custom emoji artwork. Hovering that animation does not reset the review to **Scan again**. Interactive, resource, identity or ownership content inside the same layer still stops review. [Test 33 release notes and diagnostic guide](docs/live-compatibility.md#test-33-structural-decorative-animation)
 
+The same review can also keep waiting when that artwork uses a local `<use>` or `<image>` fragment such as `href="#…"`. External URLs and absolute paths still stop review. [Test 34 release notes and diagnostic guide](docs/live-compatibility.md#test-34-local-fragment-references)
+
 ## Install for a controlled test
 
 1. Open **Extensions → Manage extensions** in desktop Chrome. Turn on **Developer mode** and choose **Load unpacked**. Select the `extension` directory in this checkout, which contains the manifest. To build an identical install directory from the package allowlist, run `python tools/package.py dist/unpacked` from the repository root and load that new directory.
