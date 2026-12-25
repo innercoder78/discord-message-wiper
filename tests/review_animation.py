@@ -11,11 +11,17 @@ def review_animation_checks(browser):
     passed = 0
     with browser.new_context(offline=True, service_workers="block", timezone_id="UTC") as ctx:
         def local(route):
-            if route.request.is_navigation_request() and route.request.url == "https://discord.com" + path:
+            url = route.request.url
+            if route.request.is_navigation_request() and url == "https://discord.com" + path:
                 route.fulfill(body=html, content_type="text/html; charset=utf-8")
             elif route.request.resource_type == "image":
                 route.fulfill(body='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"/>',
                               content_type="image/svg+xml")
+            elif ("SecretUrl.invalid" in url or url.endswith("/sprite.svg") or
+                  "/assets/sprite.svg" in url or url.endswith("/paint.png")):
+                # Test-inserted external <use>/<image> probes. Abort the load;
+                # the review decision is independent of whether the fetch starts.
+                route.abort()
             else:
                 errors.append(route.request.resource_type)
                 route.abort()
@@ -1198,4 +1204,280 @@ def review_animation_checks(browser):
         ev("nested.querySelector('unknownPresentation').setAttribute('opacity','0.5')")
         assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
         done("unknown presentation write inside verified layer stays accepted")
+
+        def fragment_svg(reference='href="#spark"', extra=""):
+            paths = "".join('<path d="M0 0" fill="none" fill-opacity="1"/>' for _ in range(30))
+            return ('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
+                    'width="24" height="24" viewBox="0 0 24 24"' + extra + ">"
+                    '<defs><symbol id="spark"><circle cx="2" cy="2" r="1"/></symbol>'
+                    '<g id="tile"><rect width="4" height="4"/></g></defs>'
+                    "<g><g><g>" + paths + "<use " + reference + "/>"
+                    '<image href="#tile" width="4" height="4"/></g></g></g></svg>')
+
+        # Owner sequence after Test 33: accepted outer effect, nested wrapper,
+        # delayed SVG containing a local <use>, focused hover.
+        for record in (True, False):
+            start(unselected(SUPER_CHIP) + selected, record, multiple=True)
+            first = ev("sent.at(-1)")
+            identities = [(t["id"], t["emoji"], t["variant"], t["held"]) for t in first["targets"]
+                          if t["kind"] == "reaction"]
+            assert first["counts"]["recognized"] == 6 and first["loaded"] == 12 and not first["counts"]["held"]
+            hover()
+            nested_effect()
+            advance(53)
+            ev("html=>nested.innerHTML=html", fragment_svg())
+            assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended"), ev("sent.at(-1)")
+            if record:
+                events = ev(attempt + ".events.filter(e=>e.type==='review strip comparison')")
+                paint = next(e for e in events if e.get("mutation") == "insertion" and
+                             e["structure"]["added"] and e["structure"]["added"][0]["element"] == "vector")
+                detail = paint["structure"]
+                sample = detail["added"][0]
+                assert paint["elapsedMs"] == 53 and paint["documentFocus"]
+                assert paint["area"] == "control contents" and paint["phase"] == "mutation"
+                assert paint["category"] == "verified decorative presentation"
+                assert paint["disposition"] == "continue checking" and paint["evidence"] == "presentation"
+                assert detail["previous"] and detail["verifiedLayer"] and detail["nested"]
+                assert detail["effect"] == "nested" and detail["content"] == "local fragment"
+                assert sample["element"] == "vector" and sample["depth"] == 4
+                assert sample["visited"] == sample["elements"] == 32 and sample["truncated"]
+                blob = str(events)
+                assert "#spark" not in blob and "xlink" not in blob and "https://" not in blob
+                assert "<use" not in blob and "<image" not in blob
+            else:
+                assert not ev("discordWiperDiagnostics.latest()")
+            ev("nested.replaceChildren();shell.remove();layer.remove()")
+            page.mouse.move(1, 1)
+            advance(160)
+            recovered = ev("sent.at(-1)")
+            assert recovered["state"] == "review" and not recovered["suspended"]
+            assert [(t["id"], t["emoji"], t["variant"], t["held"]) for t in recovered["targets"]
+                    if t["kind"] == "reaction"] == identities
+            done(f"owner local fragment hover remains valid · recording {record}")
+
+        for reference, label in (
+            ('href="#spark"', "local href use"),
+            ('xlink:href="#spark"', "local xlink href use"),
+            ('href="#spark" xlink:href="#spark"', "equivalent local href and xlink"),
+        ):
+            start()
+            nested_effect()
+            advance(12)
+            ev("html=>nested.innerHTML=html", fragment_svg(reference))
+            assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended"), label
+            if ev("discordWiperDiagnostics.latest()"):
+                paint = next(e for e in ev(attempt + ".events.filter(e=>e.type==='review strip comparison')")
+                             if e.get("mutation") == "insertion" and e["structure"].get("content") == "local fragment")
+                assert paint["structure"]["verifiedLayer"]
+            ev("nested.replaceChildren();shell.remove();layer.remove()")
+            advance(160)
+            assert ev("sent.at(-1).state==='review' && !sent.at(-1).suspended")
+            done("verified layer accepts " + label)
+
+        start()
+        nested_effect()
+        advance(10)
+        ev("""()=>{
+            nested.innerHTML='<svg xmlns="http://www.w3.org/2000/svg"><defs><g id="tile">' +
+                '<rect width="4" height="4"/></g></defs><image href="#tile" width="4" height="4"/></svg>';
+        }""")
+        assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+        assert ev(attempt + ".events.filter(e=>e.type==='review strip comparison').at(-1).structure.content") == "local fragment"
+        done("local fragment image accepted inside verified decorative layer")
+
+        start()
+        nested_effect()
+        advance(11)
+        ev("html=>nested.innerHTML=html", fragment_svg())
+        ev("nested.querySelector('use').setAttribute('href','#tile')")
+        assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+        assert ev(attempt + ".events.filter(e=>e.type==='review strip comparison').at(-1).structure.content") == "local fragment"
+        ev("""()=>{
+            nested.querySelector('use').setAttributeNS('http://www.w3.org/1999/xlink','href','#spark');
+        }""")
+        assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+        done("local fragment writes inside verified layer stay accepted")
+
+        for markup, content, rule in (
+            ('<svg><use href="https://SecretUrl.invalid/sprite.svg#spark"/></svg>', "external resource", "resource element"),
+            ('<svg><use href="/assets/sprite.svg#spark"/></svg>', "external resource", "resource element"),
+            ('<svg><use href="sprite.svg#spark"/></svg>', "external resource", "resource element"),
+            ('<svg><image href="https://SecretUrl.invalid/paint.png"/></svg>', "external resource", "resource element"),
+            ('<svg xmlns:xlink="http://www.w3.org/1999/xlink"><use xlink:href="https://SecretUrl.invalid/s.svg#x"/></svg>',
+             "external resource", "resource element"),
+            ('<svg><use href="#spark" xlink:href="/assets/sprite.svg#spark"/></svg>',
+             "external resource", "resource element"),
+            ("<svg><use/></svg>", "resource", "resource element"),
+            ("<svg><image/></svg>", "resource", "resource element"),
+            ("<svg><foreignObject><span></span></foreignObject></svg>", "resource", "resource element"),
+            ("<button></button>", "interactive", "interactive element"),
+            ("<span>PrivateMessageBody</span>", "rejected presentation", "non-element"),
+            ('<svg data-owner-id="SecretAttribute"><use href="#spark"/></svg>', "ownership", "unsupported attribute"),
+            ('<svg data-name="SecretAttribute"><image href="#tile"/></svg>', "identity", "unsupported attribute"),
+        ):
+            start()
+            nested_effect()
+            advance(10)
+            ev("html=>nested.innerHTML=html", fragment_svg())
+            assert ev("sent.at(-1).suspended")
+            ev("html=>nested.insertAdjacentHTML('beforeend', html)", markup)
+            assert ev("sent.at(-1).state==='ended'"), markup
+            detail = ev(attempt + ".stripFailure.structure")
+            assert detail["verifiedLayer"] and detail["effect"] == "nested"
+            assert detail["content"] == content and detail["rule"] == rule, detail
+            blob = str(detail)
+            assert "SecretUrl" not in blob and "SecretAttribute" not in blob
+            assert "PrivateMessageBody" not in blob and "https://" not in blob
+            assert "#spark" not in blob and "/assets/" not in blob
+            done("verified layer still rejects " + content + " · " + rule)
+
+        start()
+        nested_effect()
+        advance(10)
+        ev("html=>nested.innerHTML=html", fragment_svg())
+        ev("nested.querySelector('use').setAttribute('href','https://SecretUrl.invalid/sprite.svg#spark')")
+        assert ev("sent.at(-1).state==='ended'")
+        detail = ev(attempt + ".stripFailure.structure")
+        assert detail["verifiedLayer"] and "https://" not in str(detail) and "SecretUrl" not in str(detail)
+        done("external fragment write invalidates a previously local reference")
+
+        for markup, label in (
+            (NORMAL_CHIP, "selected normal Unicode"),
+            (unselected(NORMAL_CHIP) + SUPER_CHIP, "unselected normal Unicode"),
+            (SUPER_CHIP, "selected Super Reaction"),
+            (unselected(SUPER_CHIP) + NORMAL_CHIP, "unselected Super Reaction"),
+        ):
+            start(markup)
+            identities = [(t["id"], t["emoji"], t["variant"], t["held"]) for t in ev("sent.at(-1).targets")
+                          if t["kind"] == "reaction"]
+            nested_effect()
+            advance(16)
+            ev("html=>nested.innerHTML=html", fragment_svg())
+            assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+            ev("nested.replaceChildren();shell.remove();layer.remove()")
+            advance(160)
+            assert ev("sent.at(-1).state==='review' && !sent.at(-1).suspended")
+            nested_effect()
+            advance(12)
+            ev("html=>nested.innerHTML=html", fragment_svg('xlink:href="#spark"'))
+            assert ev("sent.at(-1).suspended")
+            ev("nested.replaceChildren();shell.remove();layer.remove()")
+            advance(160)
+            result = ev("sent.at(-1)")
+            assert result["state"] == "review" and not result["suspended"]
+            assert [(t["id"], t["emoji"], t["variant"], t["held"]) for t in result["targets"]
+                    if t["kind"] == "reaction"] == identities
+            done("repeated local fragment animation · " + label)
+
+        start(custom)
+        custom_targets = [t for t in ev("sent.at(-1).targets") if t["kind"] == "reaction"]
+        assert custom_targets and custom_targets[0]["emoji"].startswith("custom/")
+        nested_effect()
+        advance(12)
+        ev("html=>nested.innerHTML=html", fragment_svg())
+        assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+        ev("nested.replaceChildren();shell.remove();layer.remove()")
+        advance(160)
+        recovered = [t for t in ev("sent.at(-1).targets") if t["kind"] == "reaction"]
+        assert ev("sent.at(-1).state==='review' && !sent.at(-1).suspended")
+        assert [(t["id"], t["emoji"], t["variant"], t["held"]) for t in recovered] == [
+            (t["id"], t["emoji"], t["variant"], t["held"]) for t in custom_targets]
+        done("custom emoji local fragment animation remains valid")
+
+        start()
+        ev("document.hasFocus=()=>false")
+        ev("window.dispatchEvent(new Event('blur'))")
+        nested_effect()
+        advance(14)
+        ev("html=>nested.innerHTML=html", fragment_svg())
+        assert ev("sent.at(-1).suspended")
+        ev("document.hasFocus=()=>true")
+        ev("window.dispatchEvent(new Event('focus'))")
+        ev("nested.replaceChildren();shell.remove();layer.remove()")
+        advance(160)
+        assert ev("sent.at(-1).state==='review' && !sent.at(-1).suspended")
+        done("focus loss and restoration during local fragment animation")
+
+        for record in (True, False):
+            start(selected, record, multiple=True)
+            first = ev("sent.at(-1)")
+            identities = [(t["id"], t["emoji"], t["variant"], t["held"]) for t in first["targets"]
+                          if t["kind"] == "reaction"]
+            hover()
+            nested_effect()
+            advance(9)
+            ev("html=>nested.innerHTML=html", fragment_svg())
+            assert ev("sent.at(-1).suspended")
+            ev("nested.replaceChildren();shell.remove();layer.remove()")
+            page.mouse.move(1, 1)
+            advance(160)
+            recovered = ev("sent.at(-1)")
+            assert recovered["state"] == "review" and not recovered["suspended"]
+            assert [(t["id"], t["emoji"], t["variant"], t["held"]) for t in recovered["targets"]
+                    if t["kind"] == "reaction"] == identities
+            ev("scan()")
+            advance(200)
+            second = ev("sent.at(-1)")
+            assert second["documentScan"] == 2 and second["state"] == "review"
+            assert second["counts"]["recognized"] == 6 and second["counts"]["reactions"] == 6
+            assert [(t["id"], t["emoji"], t["variant"], t["held"]) for t in second["targets"]
+                    if t["kind"] == "reaction"] == identities
+            hover()
+            nested_effect()
+            advance(11)
+            ev("html=>nested.innerHTML=html", fragment_svg())
+            assert ev("sent.at(-1).suspended")
+            ev("nested.replaceChildren();shell.remove();layer.remove()")
+            page.mouse.move(1, 1)
+            advance(160)
+            hover()
+            assert ev("sent.at(-1).suspended")
+            page.mouse.move(1, 1)
+            advance(160)
+            final = ev("sent.at(-1)")
+            assert final["state"] == "review" and final["counts"]["recognized"] == 6
+            assert [(t["id"], t["emoji"], t["variant"], t["held"]) for t in final["targets"]
+                    if t["kind"] == "reaction"] == identities
+            if record:
+                report = ev("discordWiperDiagnostics.latest()")
+                scans = [a["documentScan"] for a in report["previousAttempts"]] + [
+                    report["executionDiagnostics"]["documentScan"]]
+                assert scans == [1, 2]
+            else:
+                assert not ev("discordWiperDiagnostics.latest()")
+            done(f"first scan, local fragment hover, Scan again and continued hover · recording {record}")
+
+        start()
+        ev("""html=>{
+            window.layer=document.createElement('div');
+            layer.className='effectsWrapper_fixture';
+            layer.setAttribute('aria-hidden','true');
+            layer.innerHTML=html;
+            art.parentElement.append(layer);
+        }""", fragment_svg())
+        assert ev("sent.at(-1).state==='review' && sent.at(-1).suspended")
+        if ev("discordWiperDiagnostics.latest()"):
+            paint = next(e for e in ev(attempt + ".events.filter(e=>e.type==='review strip comparison')")
+                         if e.get("mutation") == "insertion")
+            assert paint["structure"]["previous"] is False
+            assert paint["structure"]["content"] == "local fragment"
+            assert paint["category"] == "decorative layer"
+        ev("layer.remove()")
+        advance(160)
+        assert ev("sent.at(-1).state==='review' && !sent.at(-1).suspended")
+        done("unverified effect with a local fragment still requires structural verification")
+
+        start()
+        ev("""()=>{
+            window.layer=document.createElement('div');
+            layer.className='effectsWrapper_fixture';
+            layer.setAttribute('aria-hidden','true');
+            layer.innerHTML='<svg><use href="https://SecretUrl.invalid/sprite.svg#spark"/></svg>';
+            art.parentElement.append(layer);
+        }""")
+        assert ev("sent.at(-1).state==='ended'")
+        detail = ev(attempt + ".stripFailure.structure")
+        assert detail["previous"] is False and detail["content"] == "external resource"
+        assert "https://" not in str(detail) and "SecretUrl" not in str(detail)
+        done("unverified effect still rejects an external fragment reference")
     return passed

@@ -427,6 +427,7 @@
     '[role="menuitem"],[role="tab"],[contenteditable]:not([contenteditable="false"])';
   const resourceSelector = 'img,picture,source,video,audio,track,embed,object,iframe,frame,script,link,' +
     'image,use,feImage,foreignObject';
+  const xlinkNamespace = 'http://www.w3.org/1999/xlink';
   function attributeKind(name) {
     if (['aria-pressed','aria-checked','aria-selected'].includes(name)) return 'selection';
     if (['data-count','data-reaction-count'].includes(name)) return 'count';
@@ -445,11 +446,47 @@
   function localPaintServer(value) {
     return /^(?:none|url\(\s*(['"]?)#[^)'"]+\1\s*\))$/i.test((value || '').trim());
   }
+  // A fragment must stay inside the current SVG. Schemes, paths and empty
+  // references can load or resolve content from outside that document.
+  function localFragmentValue(value) {
+    return /^#[^#/:?\s"'<>\\]+$/.test(String(value || '').trim());
+  }
+  function vectorReferenceNode(node) {
+    return node instanceof SVGElement && (node.localName === 'use' || node.localName === 'image');
+  }
+  function fragmentValues(node) {
+    const values = [];
+    const add = value => {
+      if (value !== null && value !== undefined && !values.includes(value)) values.push(value);
+    };
+    if (node.hasAttribute('href')) add(node.getAttribute('href'));
+    if (node.hasAttribute('xlink:href')) add(node.getAttribute('xlink:href'));
+    if (node.hasAttributeNS(xlinkNamespace, 'href')) add(node.getAttributeNS(xlinkNamespace, 'href'));
+    return values;
+  }
+  function localVectorReference(node) {
+    if (!vectorReferenceNode(node)) return false;
+    const values = fragmentValues(node);
+    return values.length > 0 && values.every(localFragmentValue);
+  }
+  function externalVectorReference(node) {
+    return vectorReferenceNode(node) && fragmentValues(node).some(value => !localFragmentValue(value));
+  }
+  function treeHasLocalFragment(root) {
+    if (!(root instanceof Element) && root?.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) return false;
+    if (root instanceof Element && localVectorReference(root)) return true;
+    return [...(root.querySelectorAll?.('use,image') || [])].some(localVectorReference);
+  }
   function decorativeAttribute(node, name) {
     if (name === 'aria-hidden') return node.getAttribute(name) === 'true';
     if (name === 'xmlns' || name.startsWith('xmlns:')) return true;
     // SVG paint servers need local ids. HTML ids can still collide with identity.
     if (name === 'id') return node instanceof SVGElement;
+    if ((name === 'href' || name === 'xlink:href') && vectorReferenceNode(node)) {
+      const value = name === 'href' ? node.getAttribute('href') :
+        (node.getAttribute('xlink:href') ?? node.getAttributeNS(xlinkNamespace, 'href'));
+      return localFragmentValue(value);
+    }
     const kind = attributeKind(name);
     if (['selection','count','ownership','identity','navigation','interaction','accessibility'].includes(kind)) {
       return false;
@@ -469,7 +506,10 @@
             (node.nodeType === Node.TEXT_NODE && node.length <= 128 && !/[^\t\n\f\r ]/.test(node.data)))) continue;
         return {node,rule:'non-element'};
       }
-      if (node.matches(resourceSelector)) return {node,rule:'resource element'};
+      if (node.matches(resourceSelector) && !localVectorReference(node)) {
+        return {node,rule:'resource element',
+          attribute:externalVectorReference(node) ? 'external resource' : undefined};
+      }
       if (node.matches(interactiveSelector)) return {node,rule:'interactive element'};
       // HTML stays limited to wrappers and canvas. Arbitrary SVG presentation
       // is ignored for identity once the surrounding effect is decorative.
@@ -537,7 +577,17 @@
     const formatting = !!known?.formatting && known.parent === layer.parentElement &&
       layer.getAttribute('aria-hidden') === 'true';
     const result = {layer,previous:!!known,formatting};
-    if (r.attributeNamespace) return {...result,rule:'namespaced write'};
+    if (r.attributeNamespace) {
+      // Namespaced href on <use> or <image> is equivalent to a local fragment
+      // only when every reference stays inside the SVG.
+      if (layer && known && formatting && r.target instanceof Element &&
+          (r.attributeName === 'href' || r.attributeName === 'xlink:href') &&
+          localVectorReference(r.target) &&
+          !decorativeFailure(layer, formatting, budget)) {
+        return {...result,category:'verified decorative presentation',fragment:true};
+      }
+      return {...result,rule:'namespaced write'};
+    }
     if (r.attributeName === 'style') return {...result,category:'presentation style'};
     if (r.attributeName === 'class') {
       const before = (r.oldValue || '').split(/\s+/).filter(Boolean);
@@ -561,7 +611,8 @@
       if (layer && known && formatting && r.target instanceof Element &&
           decorativeAttribute(r.target, r.attributeName) &&
           !decorativeFailure(layer, formatting, budget)) {
-        return {...result,category:'verified decorative presentation'};
+        return {...result,category:'verified decorative presentation',
+          fragment:localVectorReference(r.target) || undefined};
       }
       return {...result,rule:r.attributeName ? 'attribute write' : 'text write',
         attribute:r.attributeName && attributeKind(r.attributeName)};
@@ -581,8 +632,10 @@
       }
     }
     if (result.layerFailure) return {...result,source:'enclosing layer',...result.layerFailure};
+    const fragment = [...r.addedNodes, ...r.removedNodes].some(treeHasLocalFragment) ||
+      (r.target instanceof Element && localVectorReference(r.target));
     return {...result,category:layer ? (known ? 'verified decorative presentation' : 'decorative layer contents') :
-      'decorative layer'};
+      'decorative layer', fragment:fragment || undefined};
   }
   const unicodeEmoji = /^\p{RGI_Emoji}$/v;
   const customAsset = /^\/emojis\/([1-9]\d{14,19})\.(?:webp|png|gif|jpe?g)$/;
