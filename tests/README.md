@@ -65,6 +65,12 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 
 ## Recorded validation
 
+### Debug Mode diagnostic controls
+
+On this Linux environment, Python 3.12.3, Playwright 1.66.1 and Chrome for Testing 161.0.8219.4, `python -X utf8 tests/run.py` passed **1,698 checks with zero failures**. The headed installed suite passed 18 checks, including the default hidden diagnostic controls, Debug Mode reveal, recording and export while Debug Mode is on, unchecking to hide the controls again, and checkbox persistence, then stopped at a native focus-event assertion. Verified main failed the headed installed suite earlier, at a stale `extensionVersion` assertion of `2.0` against the shipped `2.0.0` manifest. Signed-in Brave remains unverified.
+
+The default popup hides **Record Diagnostics**, the recording help text, **Collect snapshot** and **Export Diagnostic Report** while **Enable Debug Mode** is unchecked. The Enable Debug Mode checkbox remains visible at the bottom of the panel. Checking it shows those diagnostic controls in their existing positions. Unchecking it hides them again and turns recording off. The checked state persists after the panel closes and reopens. While the diagnostic controls are shown, recording and export still work. Existing Direct Message scan, review and confirmation gates remain in place. Recording parity and zero destructive dispatches are required. See [Debug Mode diagnostic controls](../docs/live-compatibility.md#debug-mode-diagnostic-controls).
+
 ### Version 2.0.0 conversation types and Debug Mode
 
 On this Linux environment, Python 3.12.3, Playwright 1.66.1 and Chrome for Testing 161.0.8219.4, `python -X utf8 tests/run.py` passed **1,693 checks with zero failures**. The headed installed suite passed 15 checks, including the new default Direct Messages list, Debug Mode reveal and checkbox persistence, then stopped at a native focus-event assertion. Verified main failed that same installed assertion in this environment. Signed-in Brave remains unverified.

@@ -32,7 +32,7 @@ def audit(package):
     assert set(manifest) == {"manifest_version", "name", "version", "description", "permissions",
                              "host_permissions", "icons", "action"}
     assert set(manifest["action"]) == {"default_title", "default_icon", "default_popup"}
-    assert manifest["manifest_version"] == 3 and manifest["version"] == "2.0"
+    assert manifest["manifest_version"] == 3 and manifest["version"] == "2.0.0"
     assert manifest["permissions"] == ["activeTab", "scripting"] and manifest["host_permissions"] == []
     assert manifest["action"]["default_popup"] == "popup/popup.html"
     assert {p.relative_to(package).as_posix() for p in package.rglob("*") if p.is_file()} == set(FILES)

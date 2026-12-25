@@ -227,7 +227,11 @@ def run():
 
             wait_for("document.readyState==='complete'")
             bind_fields()
-            assert evaluate("!field('record-diagnostics').checked && !field('debug-mode').checked && document.querySelectorAll('label:has(input[type=checkbox])').length === 5 && !field('diagnostics').hidden && !field('export-diagnostics').disabled")
+            assert evaluate("!field('record-diagnostics').checked && !field('debug-mode').checked && document.querySelectorAll('label:has(input[type=checkbox])').length === 5 && field('record-diagnostics-control').hidden && field('diagnostics').hidden && field('debug-mode').checkVisibility() && !field('record-diagnostics').checkVisibility() && !field('run-diagnostics').checkVisibility() && !field('export-diagnostics').checkVisibility()")
+            print("PASS  default panel hides diagnostic controls while Enable Debug Mode stays visible")
+            evaluate("field('debug-mode').click()")
+            wait_for("field('debug-mode').checked && !field('record-diagnostics-control').hidden && !field('diagnostics').hidden && field('record-diagnostics').checkVisibility() && field('run-diagnostics').checkVisibility() && field('export-diagnostics').checkVisibility()")
+            print("PASS  checking Enable Debug Mode shows the diagnostic controls")
             page.locator(".container_test").evaluate("""el => {
                 const wrapper = document.createElement('div');
                 el.replaceWith(wrapper);
@@ -268,7 +272,7 @@ def run():
             report_text = read_download()
             assert not any(secret in report_text for secret in SECRETS + ("Same name",)), report_text
             report = json.loads(report_text)
-            assert report["schemaVersion"] == 2 and report["extensionVersion"] == "2.0"
+            assert report["schemaVersion"] == 2 and report["extensionVersion"] == "2.0.0"
             assert "profile control could not be identified" in report["account"]["check"]["reason"]
             assert report["messages"]["selectorMatches"] == 2
             assert report["messages"]["rows"][0]["actions"]["matchedMore"]["count"] == 1
@@ -276,15 +280,18 @@ def run():
             assert page.evaluate("document.body.outerHTML") == before_debug
             assert len(requests) == before_requests
             evaluate("field('record-diagnostics').click()")
-            assert evaluate("!field('diagnostics').hidden && !field('operation').hidden && !field('export-diagnostics').disabled")
+            assert evaluate("field('debug-mode').checked && !field('diagnostics').hidden && !field('operation').hidden && !field('export-diagnostics').disabled")
             page.locator(".container_test").evaluate("el => el.parentElement.replaceWith(el)")
             print("PASS  installed diagnostics and local JSON download after account detection failure, zero fixture actions")
             check_layout("#debug-mode")
+            evaluate("field('debug-mode').click()")
+            wait_for("!field('debug-mode').checked && field('kind').options.length === 1 && field('record-diagnostics-control').hidden && field('diagnostics').hidden")
+            print("PASS  unchecking Enable Debug Mode hides the diagnostic controls")
             assert evaluate("[...field('kind').options].map(o => [o.value, o.disabled, o.textContent])") == [
                 ["one-to-one", False, "Direct Messages"],
             ]
             evaluate("field('debug-mode').click()")
-            wait_for("field('debug-mode').checked && field('kind').options.length === 8")
+            wait_for("field('debug-mode').checked && field('kind').options.length === 8 && !field('diagnostics').hidden")
             assert evaluate("[...field('kind').options].map(o => [o.value, o.disabled, o.textContent])") == [
                 ["one-to-one", False, "Direct Messages"], ["group-dm", False, "Group Direct Messages"],
                 ["server-text", False, "Server Text Channels"], ["server-announcement", False, "Announcement Channels"],
@@ -293,18 +300,18 @@ def run():
             ]
             assert evaluate("![...field('kind').options].some(o => /Planned Feature|unavailable/i.test(o.textContent))")
             evaluate("field('debug-mode').click()")
-            wait_for("!field('debug-mode').checked && field('kind').options.length === 1")
+            wait_for("!field('debug-mode').checked && field('kind').options.length === 1 && field('diagnostics').hidden")
             print("PASS  default Direct Messages only, Debug Mode reveals recognized types without unavailable labels")
             evaluate("field('debug-mode').click()")
-            wait_for("field('debug-mode').checked && field('kind').options.length === 8")
+            wait_for("field('debug-mode').checked && field('kind').options.length === 8 && !field('diagnostics').hidden")
             browser.send("Target.closeTarget", {"targetId": popup})
             wait_closed(popup)
             popup, session = open_popup()
             wait_for("document.readyState==='complete'")
             bind_fields()
-            assert evaluate("field('debug-mode').checked && field('kind').options.length === 8 && field('kind').value === 'one-to-one'")
+            assert evaluate("field('debug-mode').checked && field('kind').options.length === 8 && field('kind').value === 'one-to-one' && !field('record-diagnostics-control').hidden && !field('diagnostics').hidden && field('export-diagnostics').checkVisibility()")
             evaluate("field('debug-mode').click()")
-            wait_for("!field('debug-mode').checked && field('kind').options.length === 1")
+            wait_for("!field('debug-mode').checked && field('kind').options.length === 1 && field('diagnostics').hidden")
             print("PASS  Debug Mode checkbox state persists after closing and reopening the panel")
             assert evaluate("field('scan').disabled && !field('all').checked && field('from').checkVisibility() && field('to').checkVisibility()")
             evaluate("fill('from','2026-11-09'); fill('to','2026-11-11'); field('all').click()")
@@ -362,9 +369,9 @@ def run():
                 click_popup("display-name")
                 wait_for("document.hasFocus() && window.trusted")
                 assert not page.evaluate("document.hasFocus()"), "The Discord fixture retained focus behind the toolbar popup."
-                if kind != "one-to-one":
+                if kind != "one-to-one" or record:
                     evaluate("if (!field('debug-mode').checked) field('debug-mode').click()")
-                    wait_for("field('debug-mode').checked && [...field('kind').options].some(o => o.value === " + json.dumps(kind) + ")")
+                    wait_for("field('debug-mode').checked && [...field('kind').options].some(o => o.value === " + json.dumps(kind) + ") && !field('record-diagnostics-control').hidden")
                 evaluate("fill('kind'," + json.dumps(kind) + "); fill('display-name','Same name')")
                 if dates:
                     evaluate("fill('from','2026-11-10'); fill('to','2026-11-10')")
@@ -441,7 +448,8 @@ def run():
                 assert page.evaluate("actions") == expected_actions
                 ui.click("Close review")
                 reopen()
-                wait_for("!field('export-diagnostics').disabled")
+                evaluate("if (!field('debug-mode').checked) field('debug-mode').click()")
+                wait_for("field('debug-mode').checked && !field('diagnostics').hidden && !field('export-diagnostics').disabled")
                 assert evaluate("!field('record-diagnostics').checked && !field('recover-diagnostics')")
                 report_file.unlink(missing_ok=True)
                 evaluate("field('export-diagnostics').click()")
@@ -541,6 +549,8 @@ def run():
                 assert page.evaluate("list.children.length") == (3 if handoff else 4)
                 ui.click("Close review")
                 reopen()
+                evaluate("if (!field('debug-mode').checked) field('debug-mode').click()")
+                wait_for("field('debug-mode').checked && !field('diagnostics').hidden")
                 assert evaluate("!field('record-diagnostics').checked")
                 report_file.unlink(missing_ok=True)
                 click_popup("export-diagnostics")
@@ -636,7 +646,7 @@ def run():
             assert not unexpected, unexpected
             print("PASS  installed popup focus handoff and direct recorded export after panel closure")
             browser.send("Browser.close")
-            print("22 installed checks, 0 failures")
+            print("25 installed checks, 0 failures")
 
 
 if __name__ == "__main__":

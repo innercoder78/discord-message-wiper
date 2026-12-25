@@ -682,6 +682,8 @@ def run():
         assert page.locator("#start").count() == 0 and page.locator("#scan").is_disabled()
         assert page.locator("#kind option").evaluate_all("options => options.map(o => [o.value, o.textContent])") == [["one-to-one", "Direct Messages"]]
         assert page.locator("#debug-mode").count() == 1 and not page.locator("#debug-mode").is_checked()
+        assert page.locator("#record-diagnostics-control").is_hidden() and page.locator("#diagnostics").is_hidden()
+        assert page.get_by_label("Enable Debug Mode").is_visible()
         print("PASS  popup opens with visible dates and no authorized action")
 
         # Use intercepted production-looking origins, with no real Discord session.
