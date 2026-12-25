@@ -88,7 +88,7 @@
   function filter() {
     const everything = $('all').checked, fromDate = $('from').value, toDate = $('to').value;
     const {from,to} = ReviewFilters.dateBounds({rangeMode:'date', fromDate, toDate});
-    return {recordDiagnostics:recording(), kind:$('kind').value, displayName:$('display-name').value, everything, fromDate, toDate, from:everything ? null : from, to:everything ? null : to,
+    return {recordDiagnostics:recording(), debugMode:$('debug-mode').checked, kind:$('kind').value, displayName:$('display-name').value, everything, fromDate, toDate, from:everything ? null : from, to:everything ? null : to,
       messages:$('messages').checked, reactions:$('reactions').checked, zone:Intl.DateTimeFormat().resolvedOptions().timeZone};
   }
   function refresh() {

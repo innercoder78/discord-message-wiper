@@ -65,6 +65,12 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 
 ## Recorded validation
 
+### Review panel text
+
+On this Linux environment, Python 3.12.3, Playwright 1.66.1 and Chrome for Testing 161.0.8219.4, `python -X utf8 tests/run.py` passed **1,708 checks with zero failures**. The headed installed suite passed 18 checks, including the simplified normal-mode counts and the Debug Mode structured summary on the installed review paths that ran, then stopped at a native focus-event assertion. Signed-in Brave remains unverified.
+
+Normal mode shows only `Messages: N` and `Reactions: N`. Debug Mode shows the structured summary with eligible, held, excluded, rows, exclusions, and status. After the initial scan settles, a non-material revision does not rewrite the visible text. A material change updates the text. Animation suspension blocks Start without rewriting the settled counts. The single-target gate is silent in normal mode and appears as a status reason in Debug Mode. Existing Direct Message scan, review, and confirmation paths remain in place. Recording parity and zero destructive dispatches are required. See [Review panel text](../docs/live-compatibility.md#review-panel-text).
+
 ### Debug Mode diagnostic controls
 
 On this Linux environment, Python 3.12.3, Playwright 1.66.1 and Chrome for Testing 161.0.8219.4, `python -X utf8 tests/run.py` passed **1,698 checks with zero failures**. The headed installed suite passed 18 checks, including the default hidden diagnostic controls, Debug Mode reveal, recording and export while Debug Mode is on, unchecking to hide the controls again, and checkbox persistence, then stopped at a native focus-event assertion. Verified main failed the headed installed suite earlier, at a stale `extensionVersion` assertion of `2.0` against the shipped `2.0.0` manifest. Signed-in Brave remains unverified.

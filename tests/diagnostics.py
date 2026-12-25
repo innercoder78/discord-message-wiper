@@ -638,7 +638,7 @@ def diagnostic_checks(browser):
         popup.get_by_label("Delete my messages").uncheck()
         popup.get_by_role("button", name="Open review in Discord").click()
         page.bring_to_front()
-        ui.wait("1 standalone reaction")
+        ui.wait("Reactions:")
         ui.confirm()
         ui.wait("Confirmed reaction removals: 1")
         ui.click("Close review")
@@ -712,7 +712,7 @@ def diagnostic_checks(browser):
                 ui.wait("Waiting for Discord to regain focus")
                 assert page.evaluate("!pins && !claims && discordWiperActionInProgress()")
                 page.evaluate("delete document.hasFocus")
-            ui.wait("Checking reaction controls" if cancel else "Fully verified during observation: 1")
+            ui.wait("Checking reaction controls" if cancel else "Reactions:")
             panel_text = ui.text()
             ui.click("Close review")
             open_popup()
@@ -724,13 +724,12 @@ def diagnostic_checks(browser):
                 assert "review" not in attempt
             else:
                 review = attempt["review"]
-                assert f"Scan {attempt['documentScan']} · Review {review['revision']}" in panel_text
-                assert f"{review['reactions']} standalone reactions" in panel_text
-                assert f"{review['held']} reaction held for recognition only" in panel_text
-                assert f"Start includes {review['messages']} messages and {review['admittedReactions']} reactions" in panel_text
-                assert f"{review['dynamic']['selectedNormal']} selected normal reaction" in panel_text
-                hits = review["hitTestable"]
-                assert f"{hits} reaction control{'s' if hits!=1 else ''} passed hit testing" in panel_text
+                assert f"Messages: {review['messages']} eligible" in panel_text
+                assert f"Reactions: {review['reactions']} eligible · {review['held']} held · {review['excludedReactions']} excluded" in panel_text
+                assert "Rows:" in panel_text and "Exclusions:" in panel_text
+                assert "Status:" in panel_text
+                assert "standalone reactions" not in panel_text
+                assert "passed hit testing" not in panel_text
                 complete, = [e for e in events if e["type"]=="scan complete"]
                 assert {k:complete[k] for k in review}==review
             if delayed:
@@ -957,7 +956,7 @@ def debug_mode_checks(browser):
         popup.locator("body[data-closed=true]").wait_for(timeout=5000)
         page.bring_to_front()
         ui = Panel(page)
-        ui.wait("standalone reaction")
+        ui.wait("Reactions:")
         panel_text = ui.text()
         assert "Moderator Mode" not in panel_text and "MODERATOR DELETE" not in panel_text
         assert page.evaluate("window.clicks === 0")
@@ -995,7 +994,7 @@ def debug_mode_checks(browser):
             popup.locator("body[data-closed=true]").wait_for(timeout=5000)
             page.bring_to_front()
             ui = Panel(page)
-            ui.wait("standalone reaction")
+            ui.wait("Reactions:")
             text = ui.text()
             assert "Moderator Mode" not in text
             assert page.evaluate("window.clicks === 0")
@@ -1003,8 +1002,31 @@ def debug_mode_checks(browser):
             ui.click("Close review")
             popup.close()
         def counts(text):
-            return [line for line in text.splitlines() if "message" in line or "reaction" in line or "loaded rows" in line]
-        assert counts(reviews[0]) == counts(reviews[1])
+            return [line for line in text.splitlines() if line.startswith(("Messages:", "Reactions:", "Rows:", "Exclusions:", "Status:"))]
+        assert "Messages:" in reviews[0] and "Reactions:" in reviews[0]
+        assert "eligible" not in reviews[0] and "held" not in reviews[0] and "Exclusions:" not in reviews[0]
+        assert "Start requires exactly one eligible target" not in reviews[0]
+        assert "Messages:" in reviews[1] and "eligible" in reviews[1] and "Status:" in reviews[1]
+        recorded = []
+        for recording in (False, True):
+            scene(True)
+            popup = open_popup()
+            if not popup.get_by_label("Enable Debug Mode").is_checked():
+                popup.get_by_label("Enable Debug Mode").check()
+            popup.get_by_label("Everything currently loaded").check()
+            popup.get_by_label("Exact Display Name for message deletion").fill("Same name")
+            if recording:
+                popup.get_by_label("Record Diagnostics").check()
+            popup.get_by_role("button", name="Open review in Discord").click()
+            popup.locator("body[data-closed=true]").wait_for(timeout=5000)
+            page.bring_to_front()
+            ui = Panel(page)
+            ui.wait("Reactions:")
+            recorded.append(counts(ui.text()))
+            assert page.evaluate("window.clicks === 0")
+            ui.click("Close review")
+            popup.close()
+        assert recorded[0] == recorded[1]
         record("existing Direct Message scan and review remain unchanged with recording parity and zero dispatches")
 
         scene(True)
@@ -1015,7 +1037,7 @@ def debug_mode_checks(browser):
         popup.locator("body[data-closed=true]").wait_for(timeout=5000)
         page.bring_to_front()
         ui = Panel(page)
-        ui.wait("standalone reaction")
+        ui.wait("Reactions:")
         assert ui.evaluate("""function(){
             const start=[...this.querySelectorAll('button')].find(el=>el.textContent.trim()==='Start');
             const typed=[...this.querySelectorAll('label')].find(el=>el.textContent.includes('Type DELETE to confirm'));
