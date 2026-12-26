@@ -447,7 +447,7 @@
               d.reject('Reviewed identity or selection evidence changed repeatedly. Scan again.','repeated identity or selection attribute',t.row);
             }
             const detached = old && removed.some(n => n.contains(old.control));
-            if (detached) trace?.record('binding',old,null,true);
+            if (detached) trace?.record('binding',old,null,true,t.scopedKey);
             if (detached) log('reaction control removed', () => ({
               stage:observation?.stage || state,row:trace.ref(t.row),chip:trace.ref(old.control),
               ...trace.removal(removed,t,old)
@@ -911,6 +911,7 @@
         const prior = reviewStrips.get(row);
         const reading = d.reactions(hostFor(group[0]));
         const {boundStrip:strip,verified:chips,reasons} = reading;
+        trace?.record('observe',group[0],reading,'baseline');
         if (group.every(t => held(t) && bindings.get(t) === null)) {
           // A simplified strip supplies no controls. Keep only the logical
           // comparison across the gap, never the detached presentation.
@@ -1123,6 +1124,7 @@
               status.since ??= now;
               if (now-status.since >= 50) {
                 status.verified = true;
+                trace?.record('observe',t,reading,'verified pair');
                 stripEvent(t.row,'complete pair','verified','unchanged');
                 log('review strip verified', () => ({revision,row:trace.ref(t.row),selection:'unchanged'}));
               }
@@ -1363,12 +1365,12 @@
       if (outstanding || unresolved.has(t.rowId)) d.reject('An unsettled action prevents reaction binding.');
       const store = evidenceFor(t);
       const old = store.get(t);
+      if (state === 'review') trace?.record('observe',t,reading,'review');
       if (!detached && old && d.exactChip({...t,...old},reading)?.pressed === 'true' &&
           (!held(t) || (!reading.reasons.size && reading.boundStrip))) return false;
-      trace?.record('observe',t,reading,observation?.stage || 'review');
+      if (state !== 'review') trace?.record('observe',t,reading,observation?.stage || 'review');
       if (!t.messageStrip) {
-        trace?.record('binding',old,null,detached);
-        trace?.record('removed',t.row,'initial control changed');
+        trace?.record('binding',old,null,detached,t.scopedKey,!!observation);
         if (observation) {
           observation.excluded.add(t);
           return false;
@@ -1391,7 +1393,7 @@
         }
       }
       if (!old && !current) return false;
-      trace?.record('binding',old,current,detached);
+      trace?.record('binding',old,current,detached,t.scopedKey);
       heldIdentities.add(t.scopedKey);
       store.set(t,current);
       log('reaction presentation changed', () => ({row:trace.ref(t.row),variant:t.variant,
@@ -1708,6 +1710,7 @@
       // still scheduled on the original snapshot may rediscover this host.
       const retired = new Set();
       function discardSelections(host) {
+        trace?.record('discard',host.row);
         remainingHosts.delete(host);
         samples.delete(host.row);
         for (const t of provisional.keys()) if (t.row === host.row) provisional.delete(t);

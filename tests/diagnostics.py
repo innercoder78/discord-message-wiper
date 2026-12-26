@@ -725,6 +725,7 @@ def diagnostic_checks(browser):
             assert events[-1]["type"] == "review closed" and all(e["type"] != "dispatch" for e in events)
             if cancel:
                 assert "review" not in attempt
+                assert not attempt["summary"]["retry"]["complete"]
             else:
                 review = attempt["review"]
                 assert f"Messages: {review['messages']} eligible" in panel_text
@@ -735,6 +736,13 @@ def diagnostic_checks(browser):
                 assert "passed hit testing" not in panel_text
                 complete, = [e for e in events if e["type"]=="scan complete"]
                 assert {k:complete[k] for k in review}==review
+                assert sum(attempt["summary"]["holds"].values()) == review["held"]
+                for control in attempt["inventory"]:
+                    if control["monitored"]:
+                        assert control["connected"] and control["bound"] and control["verified"]
+                        assert control["baseline"]["identity"] == control["identity"]
+                    if control["admitted"]:
+                        assert control["reviewed"] and not control.get("excluded")
             if delayed:
                 kinds = [e["type"] for e in events]
                 assert kinds.index("focus readiness waiting") < kinds.index("document focus changed") < kinds.index("viewport stabilization began")

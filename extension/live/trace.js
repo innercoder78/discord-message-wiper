@@ -33,52 +33,138 @@
   const sampleLimit = 16;
   // This projection reads only sanitized attempt data. No production decision
   // consults it. Derive retry differences at export, outside verification timers.
+  function coverage(attempt) {
+    const m = attempt.completeness;
+    return attempt.lifecycle.scan === 'complete' && !m.interrupted && !m.rowsOmitted &&
+      !m.controlsOmitted && !m.referenceExhausted && !m.correlationExhausted &&
+      !m.collectionFailures && !m.serializationFailures;
+  }
+  const live = c => c.present && c.connected && !c.recycled;
+  const verified = c => live(c) && c.bound && c.last.verified && !!c.identity;
+  function controlMonitoring(attempt,c) {
+    if (!attempt.review || !c || !c.documentControl) return null;
+    if (!live(c) || c.bound === false) return false;
+    return c.monitored && !verified(c) ? null : c.monitored;
+  }
+  function activityOf(current,row,next,historical,complete,monitored) {
+    if (next?.animationObserved) return 'control';
+    if ((next || historical)?.ambiguousAnimation) return 'ambiguous';
+    if (!next || !complete) return 'unknown';
+    if (!row?.animationObserved) return monitored ? 'none observed' : 'unknown';
+    const sibling = current.inventory.some(c => c.row === row.row && c !== next &&
+      c.identity !== next.identity && c.animationObserved);
+    return sibling ? 'sibling observed' : 'ambiguous';
+  }
+  const unique = items => items.length === 1 ? items[0] : null;
+  function reactionsByIdentity(inventory) {
+    const result = new Map();
+    for (const c of inventory) {
+      // Unidentified observations never collapse into one reaction.
+      const key = c.identity || c;
+      if (!result.has(key)) result.set(key,[]);
+      result.get(key).push(c);
+    }
+    return result;
+  }
+  function changed(before,after) {
+    return before == null || after == null ? null : before !== after;
+  }
+  function anyChange(changes,key,complete) {
+    if (changes.some(c => c[key])) return true;
+    return complete && changes.every(c => c[key] === false) ? false : null;
+  }
+
   function retryComparison(current, previous) {
     if (!previous || current.correlation !== 'adjacent' ||
-        current.documentScan !== previous.documentScan + 1) return {continuity:'unknown'};
+        current.documentScan !== previous.documentScan + 1) return {continuity:'unknown',complete:false};
     const delta = {};
     for (const key of ['loaded','recognized','reactions','held','admittedReactions']) {
       delta[key] = current.review && previous.review ? current.review[key]-previous.review[key] : null;
     }
     const rows = new Map(current.rows.filter(r => r.documentRow).map(r => [r.documentRow,r]));
-    const chips = new Map(current.inventory.filter(c => c.identity).map(c => [c.identity,c]));
+    const chips = reactionsByIdentity(current.inventory);
+    const complete = coverage(current) && coverage(previous);
     const changes = [];
-    for (const old of previous.inventory) {
-      const row = rows.get(old.documentRow);
-      const exact = old.identity && chips.get(old.identity);
-      const sameControl = old.documentRow && old.documentControl && current.inventory.find(c =>
-        c.documentRow === old.documentRow && c.documentControl === old.documentControl);
-      const next = exact || sameControl;
-      const presence = exact ? 'verified identity' : sameControl ? 'same control only' :
-        row?.last?.reasons.length ? 'row unreadable' : row?.last ? 'not rediscovered' :
-        row?.skipped || (old.documentRow && current.loadedComplete && !current.completeness.correlationExhausted ?
-          'outside loaded scope' : 'unknown');
-      changes.push({previous:old.control,current:next?.control ?? null,presence,
-        verifiedBefore:old.verified,verifiedNow:next?.last.verified ?? null,
-        bindingChanged:exact && old.documentControl && exact.documentControl ?
-          old.documentControl !== exact.documentControl || old.documentStrip !== exact.documentStrip : null,
-        reviewedBefore:old.reviewed,reviewedNow:next?.reviewed ?? null,
-        excluded:next?.excluded || row?.exclusion || null,monitoredBefore:old.monitored,
-        monitoredNow:row?.monitored ?? null,effectAtRetry:row?.initial?.effect ?? null,
-        animationAgain:row?.animationObserved ?? null});
+    for (const history of reactionsByIdentity(previous.inventory).values()) {
+      const prior = history.filter(verified);
+      const old = prior.length ? unique(prior) : unique(history.filter(live)) || unique(history);
+      const identity = history[0].identity;
+      const rowId = history[0].documentRow;
+      const before = rowId ? previous.rows.find(r => r.documentRow === rowId) : null;
+      const row = rows.get(rowId);
+      const candidates = (chips.get(identity) || []).filter(c => rowId && c.documentRow === rowId);
+      const matches = candidates.filter(verified);
+      const exact = unique(matches);
+      const original = old?.documentControl && rowId ? current.inventory.filter(c =>
+        c.documentRow === rowId && c.documentControl === old.documentControl) : [];
+      const same = unique(original.filter(live));
+      const recycled = !!(identity && same?.identity && same.identity !== identity);
+      const available = candidates.filter(live);
+      const ambiguous = matches.length > 1 || prior.length > 1 || (!exact && available.length > 1);
+      const next = ambiguous ? null : exact || (!recycled && same) || unique(available);
+      const historyOnly = !next && !ambiguous ? unique(candidates) : null;
+      const missing = complete && rowId && !ambiguous && !next;
+      const absence = missing && row?.last && !row.last.reasons.length && !row.last.simplified;
+      const presence = ambiguous ? 'ambiguous' : exact ? 'verified identity' :
+        next ? (same === next ? 'same control only' : 'historical identity only') : recycled ? 'identity changed' :
+        !missing ? 'unknown' : historyOnly ? 'lost binding' :
+        row?.last?.reasons.length ? 'row unreadable' : absence ? 'not rediscovered' :
+        row?.skipped || (current.loadedComplete && !row ? 'outside loaded scope' : 'unknown');
+      const bindingChanged = exact && !ambiguous && old?.documentControl && exact.documentControl ?
+        old.documentControl !== exact.documentControl || old.documentStrip !== exact.documentStrip : null;
+      const verifiedNow = next && (!next.last.verified || next.identity) ? !!verified(next) : null;
+      const stripExclusion = row?.stripExclusion ?? null;
+      const excluded = next ? (next.admitted ? null : next.excluded ?? null) :
+        missing && !recycled ? historyOnly?.removedReason ?? null : null;
+      const monitoredBefore = controlMonitoring(previous,old);
+      const lost = stripExclusion || absence || presence === 'outside loaded scope' ||
+        (missing && historyOnly && !live(historyOnly));
+      const monitoredNow = next ? controlMonitoring(current,next) : lost ? false : null;
+      const rowBefore = before?.rowMonitored ?? null, rowNow = row?.rowMonitored ?? null;
+      const stripBefore = previous.review ? before?.monitored ?? null : null;
+      const stripNow = current.review ? row?.monitored ?? null : null;
+      const groupEvidence = next || historyOnly;
+      const activity = activityOf(current,row,next,historyOnly,complete,monitoredNow);
+      const wasMonitored = history.some(c => c.wasMonitored);
+      changes.push({previous:old?.control ?? null,current:next?.control ?? null,presence,
+        previousControls:history.length,currentCandidates:matches.length,identityChanged:recycled,
+        verifiedBefore:old ? !!verified(old) : null,previouslyVerified:history.some(c => c.everVerified),verifiedNow,
+        detached:original.length ? original.every(c => !c.connected) : null,bindingChanged,
+        reviewedBefore:old?.reviewed ?? null,reviewedNow:next?.reviewed ?? null,
+        admittedNow:next?.admitted ?? null,heldNow:next?.held ?? null,disposition:next?.disposition ?? historyOnly?.disposition ?? null,
+        excluded,stripExclusion,rowExclusion:row?.exclusion ?? null,
+        rowIncomplete:row?.last ? !!row.last.reasons.length : null,
+        siblingExclusion:row && next ? current.inventory.some(c => c.row === row.row && c.present && c !== next && !!c.excluded) : null,
+        previousExclusion:old?.excluded || before?.stripExclusion || null,
+        monitoredBefore,wasMonitored,monitoredNow,
+        monitoringChanged:monitoredBefore === null && wasMonitored && monitoredNow === false ?
+          true : changed(monitoredBefore,monitoredNow),
+        rowBefore,rowNow,rowMonitoringChanged:changed(rowBefore,rowNow),
+        stripBefore,stripNow,stripMonitoringChanged:changed(stripBefore,stripNow),
+        effectAtRetry:next?.original ? next.initialEffect ?? null : null,rowEffectAtRetry:row?.initial?.effect ?? null,
+        animationBefore:history.some(c => c.animationObserved) ||
+          (monitoredBefore && !before?.animationObserved ? false : null),activity,
+        groupAnimation:groupEvidence?.groupAnimation || (activity === 'none observed' ? false : null),
+        rowAnimationBefore:before?.last ? before.animationObserved : null,
+        rowAnimation:row?.last ? row.animationObserved : null,
+        animationAgain:activity === 'control' ? true : activity === 'none observed' ? false : null});
     }
-    return {continuity:'verified scope',previousScan:previous.lifecycle.scan,
+    return {continuity:'verified scope',complete,previousScan:previous.lifecycle.scan,
       previousReview:previous.lifecycle.review,delta,changes,
-      monitoringChanged:changes.some(c => c.monitoredNow !== null && c.monitoredBefore !== c.monitoredNow),
-      previouslyAffectedExcluded:changes.filter(c => c.monitoredBefore && c.excluded).length,
+      monitoringChanged:anyChange(changes,'monitoringChanged',complete),
+      rowMonitoringChanged:anyChange(changes,'rowMonitoringChanged',complete),
+      stripMonitoringChanged:anyChange(changes,'stripMonitoringChanged',complete),
+      previouslyAffectedExcluded:changes.filter(c => c.wasMonitored &&
+        (c.excluded || (c.stripExclusion && c.current !== null))).length,
       present:changes.filter(c => c.presence === 'verified identity').length,
       becameUnreadable:changes.filter(c => c.verifiedBefore && c.verifiedNow === false).length,
-      becameVerified:changes.filter(c => !c.verifiedBefore && c.verifiedNow).length,
+      becameVerified:changes.filter(c => !c.previouslyVerified && c.verifiedNow).length,
       changedBindings:changes.filter(c => c.bindingChanged).length};
   }
 
   globalThis.summarizeWiperAttempt = (attempt, previous) => {
-    const {lifecycle,review,retained,animation,completeness,inventory} = attempt;
-    const holds = {};
-    for (const c of inventory) if (c.held && c.reviewed && !c.excluded) {
-      const why = c.holdReason || 'unknown';
-      holds[why] = (holds[why] || 0) + 1;
-    }
+    const {lifecycle,review,retained,animation,completeness} = attempt;
+    const holds = lifecycle.holds || {};
     const compact = f => f && ({phase:f.phase,reason:f.reason,row:f.row,ms:f.ms});
     const incomplete = !!(attempt.omitted || attempt.surfaceChangesOmitted ||
       completeness.snapshot !== 'complete' || Object.entries(completeness).some(([key,value]) =>
@@ -89,7 +175,9 @@
       recognized:review?.recognized ?? lifecycle.recognized,reviewed:review?.reactions ?? null,
       held:review?.held ?? null,admitted:review?.admittedReactions ?? null,
       exclusions:review?.reactionExclusions ?? null,holds,animation:{...animation},
-      monitoredRows:attempt.rows.filter(r => r.monitored).length,
+      monitoredRows:attempt.rows.filter(r => r.rowMonitored).length,
+      monitoredStrips:attempt.rows.filter(r => r.monitored).length,
+      monitoredControls:attempt.inventory.filter(c => c.monitored).length,
       lostMonitoring:attempt.rows.filter(r => r.lostMonitoring).length,
       startBlocks:lifecycle.startBlocks,consent:lifecycle.consent,startRequested:lifecycle.startRequested,
       dispatched:lifecycle.dispatched,actionDispatched:lifecycle.actionDispatched,outcomes:lifecycle.outcomes,
@@ -143,6 +231,18 @@
       }
       return byRow.get(row);
     }
+    // Membership in a previous baseline survives a temporary unreadable
+    // reading. Only a current, matching binding proves individual coverage.
+    function monitoring(c) {
+      c.monitored = !c.baseline || !c.present || !c.connected || c.bound === false ? false :
+        !c.last.verified || !c.group || !c.identity || !c.baseline.identity ? null :
+        c.group === c.baseline.group && c.strip === c.baseline.strip && c.identity === c.baseline.identity;
+      if (c.monitored) c.wasMonitored = true;
+    }
+    function unbind(c,connected) {
+      Object.assign(c,{connected,present:false,bound:false,verified:false,monitored:false,reviewed:false,
+        held:false,admitted:false,disposition:connected ? 'lost binding' : 'detached'});
+    }
     function observe(host,reading,stage) {
       const r = rowFor(host.row);
       if (!r) return;
@@ -150,13 +250,8 @@
       const {verified,readings,reasons,boundStrip,simplified} = reading;
       for (const [id,weak] of rControls.get(r.row) || []) {
         const original = weak.deref();
-        if (!original || !readings.has(original)) {
-          const c = byControl.get(id);
-          c.connected = !!original?.isConnected;
-          c.bound = false;
-          c.monitored = false;
-          if (!c.connected) c.disposition = 'detached';
-        }
+        const c = byControl.get(id);
+        if (c.row === r.row && (!original || !readings.has(original))) unbind(c,!!original?.isConnected);
       }
       const animating = reasons.has(d.reactionReason.animation);
       const sample = {stage,ms:elapsed(),strip:ref(boundStrip),bound:!!boundStrip,controls:readings.size,
@@ -174,6 +269,12 @@
       r.last = sample;
       if (!sample.controls && !sample.groups && !sample.reasons.length) r.discovery = 'no reactions discovered';
       else r.discovery = sample.controls ? 'controls observed' : 'no readable controls';
+      // Use already-read group membership. A temporary extra control makes
+      // group artwork ambiguous, even when one original still exists.
+      const groups = new Map();
+      if (readings.size <= limits.controls) {
+        for (const {group} of readings.values()) if (group) groups.set(group,(groups.get(group) || 0)+1);
+      }
       let visited = 0;
       for (const [node,chip] of readings) {
         if (visited++ >= limits.controls) {
@@ -181,21 +282,28 @@
           break;
         }
         const control = ref(node);
-        if (!control || (!byControl.has(control) && inventory.length >= limits.controls)) {
+        const known = !chip.reason && !chip.blockedReason && verified.includes(chip);
+        const identity = known && host.reactionScope ?
+          correlate?.(host.reactionScope + '/' + chip.emoji + '/' + chip.variant) : null;
+        let item = byControl.get(control);
+        if (item && (item.row !== r.row || (identity && item.identity && identity !== item.identity))) {
+          unbind(item,node.isConnected);
+          item.recycled = true;
+          item = null;
+        }
+        if (!control || (!item && inventory.length >= limits.controls)) {
           missing.controlsOmitted++;
           continue;
         }
-        let item = byControl.get(control);
         if (!item) {
-          item = {row:r.row,control,group:ref(chip.group),strip:ref(chip.strip || boundStrip),
-            documentRow:r.documentRow,documentControl:correlate?.(node),documentStrip:correlate?.(chip.strip),
-            first:stage,original:stage === 'initial',connected:node.isConnected,bound:!!chip.group,recognized:false,reviewed:false,held:false,admitted:false,monitored:false};
+          item = {row:r.row,control,documentRow:r.documentRow,documentControl:correlate?.(node),
+            first:stage,original:stage === 'initial',recognized:false,reviewed:false,held:false,admitted:false,
+            monitored:false,wasMonitored:false,verified:false,identityChanged:byControl.has(control)};
           inventory.push(item);
           byControl.set(control,item);
           if (!rControls.has(r.row)) rControls.set(r.row,new Map());
           rControls.get(r.row).set(control,new WeakRef(node));
         }
-        const known = !chip.reason && !chip.blockedReason && verified.includes(chip);
         const why = chip.reason || chip.blockedReason;
         const status = {stage,ms:sample.ms,verified:known,identityEstablished:!!chip.emoji,
           variant:chip.variant || 'unknown',kind:chip.identityClass || 'unknown',
@@ -204,19 +312,39 @@
             [d.reactionReason.conflict,d.reactionReason.ownership].includes(why) ? 'ambiguous' : 'unknown',
           enabled:chip.enabled,counted:chip.countedLabel === true,reason:why,rule:chip.rule};
         item.connected = node.isConnected;
-        item.bound = chip.group ? ref(chip.group) === item.group && ref(chip.strip || boundStrip) === item.strip : null;
+        item.present = true;
+        item.group = ref(chip.group);
+        item.strip = ref(chip.strip || boundStrip);
+        item.documentStrip = correlate?.(chip.strip);
+        item.bound = chip.group ? !!item.group : null;
+        const unique = groups.get(chip.group) === 1;
+        if (!item.initial && visited <= 8 && unique) {
+          item.initialEffect = chip.group.matches(d.layerSelector) || !!chip.group.querySelector(d.layerSelector);
+        }
+        if (chip.animating || (r.pendingActivity && r.pendingActivity.group === item.group)) {
+          item.groupAnimation = true;
+          if (unique && (chip.animating || (r.pendingActivity?.indicator === 'animation marker' &&
+              r.pendingActivity.control === control))) {
+            item.animationObserved = true;
+          } else item.ambiguousAnimation = true;
+        }
         item.initial ??= status;
         item.last = status;
-        if (known) item.established = status;
-        item.verified ||= known;
-        if (known && host.reactionScope) {
-          const id = correlate?.(host.reactionScope + '/' + chip.emoji + '/' + chip.variant);
-          if (item.identity && id !== item.identity) item.identityChanged = true;
-          item.identity = id;
+        item.verified = known;
+        if (known) {
+          item.established = status;
+          item.identity = identity;
+          item.everVerified = true;
+          if (item.excluded && !item.removedReason) {
+            item.previousExclusion = item.excluded;
+            item.excluded = null;
+          }
         }
-        if (!item.recognized) item.disposition = why || (!chip.enabled ? 'disabled' :
+        monitoring(item);
+        if (!item.recognized && !r.stripExclusion) item.disposition = why || (!chip.enabled ? 'disabled' :
           chip.pressed !== 'true' ? 'unselected' : 'verified candidate');
       }
+      delete r.pendingActivity;
       if (sample.reasons.length && !r.firstIncomplete) {
         r.firstIncomplete = sample;
         finding(stage,sample.reasons[0],r.row,{sample},false);
@@ -226,14 +354,13 @@
       const r = byRow.get(row);
       if (r) {
         if (r.monitored) r.lostMonitoring = reason;
-        r.exclusion = reason;
+        r.stripExclusion = reason;
         r.monitored = false;
       }
-      for (const c of inventory) if (c.row === row) {
-        c.monitored = false;
-        c.excluded = reason;
-        c.admitted = false;
-        c.disposition = c.recognized ? 'recognized then excluded' : 'excluded';
+      for (const c of inventory) if (c.row === row && c.present) {
+        c.baseline = null;
+        c.monitored = c.admitted = c.reviewed = c.held = false;
+        c.disposition = 'strip excluded';
       }
     }
     function comparison(row,detail) {
@@ -273,7 +400,6 @@
         usable:h?.usable ?? 0,scheduled:r.scheduled,scheduledRan:r.scheduledRan ?? false});
       retained.firstStabilization ??= failure;
       r.stabilizationFailure = cause;
-      disposition(r.row,cause);
     }
     function duration(outcome) {
       if (!windowState) return;
@@ -299,22 +425,51 @@
       if (!counts.admitted) blocks.push('zero admitted');
       if (counts.admitted !== 1 && targets.some(t => !t.held && !proven.has(t.capability))) blocks.push('single-target gate');
       life.startBlocks = blocks;
-      const indexed = new Map();
+      const holds = life.holds = {};
+      for (const r of rows) {
+        r.rowMonitored = false;
+        r.monitored = false;
+      }
       for (const c of inventory) {
-        if (c.identity) indexed.set(c.identity,c);
-        c.monitored = !!byRow.get(c.row)?.monitored && c.connected !== false && c.bound !== false;
-        if (c.reviewed) c.admitted = false;
+        c.admitted = c.reviewed = c.held = false;
+        c.baseline = null;
+        c.monitored = false;
+      }
+      for (const [row,prior] of strips) {
+        if (!prior.strip) continue;
+        const r = byRow.get(ref(row));
+        if (!r) continue;
+        r.monitored = true;
+        for (const chip of prior.chips.slice(0,limits.controls)) {
+          const c = byControl.get(ref(chip.control));
+          if (!c || c.row !== r.row) continue;
+          c.baseline = {group:ref(chip.group),strip:ref(prior.strip),identity:c.monitorIdentity};
+          monitoring(c);
+        }
       }
       for (const [i,t] of plan.entries()) {
         if (t.kind !== 'reaction') continue;
+        const r = byRow.get(ref(t.row));
+        if (r) r.rowMonitored = true;
         const binding = bindings.get(t);
-        const c = byControl.get(ref(binding?.control)) || indexed.get(correlate?.(t.scopedKey));
-        if (!c) continue;
+        const c = byControl.get(ref(binding?.control));
         const target = targets[i];
-        Object.assign(c,{reviewed:true,held:target.held,admitted:!target.held,
-          monitored:!!strips.get(t.row)?.strip,hit:target.controlState,requiresProof:!proven.has(t.capability),
+        if (target.held) {
+          const why = !binding ? 'simplified' : c?.holdReason || 'binding changed';
+          holds[why] = (holds[why] || 0) + 1;
+        }
+        // A logical hold can exist without any bound control.
+        if (!c?.present || !c.connected || c.row !== r?.row || !c.identity ||
+            c.identity !== correlate?.(t.scopedKey)) continue;
+        if (c.excluded) {
+          c.previousExclusion = c.excluded;
+          c.removedReason = c.excluded = null;
+        }
+        Object.assign(c,{reviewed:true,wasReviewed:true,held:target.held,admitted:!target.held,
+          hit:target.controlState,requiresProof:!proven.has(t.capability),
           disposition:target.held ? 'recognition only' : 'admitted'});
-        if (c.held) c.holdReason ??= 'binding changed';
+        if (!c.held) c.wasAdmitted = true;
+        else c.holdReason ??= 'binding changed';
       }
     }
     function event(e) {
@@ -354,8 +509,9 @@
           if (!r?.stabilizationFailure && !r?.heading?.retired) finding(life.phase,e.reason,e.row);
           if (r) {
             r.exclusion ??= e.reason;
-            for (const c of inventory) if (c.row === e.row && !c.recognized) {
-              c.excluded ??= c.last.reason || e.reason;
+            for (const c of inventory) if (c.row === e.row && c.present && !c.recognized &&
+                !c.last.verified && c.last.reason && !r.stripExclusion) {
+              c.excluded = c.last.reason;
               c.disposition = c.last.reason === 'Reaction uniqueness could not be verified.' ?
                 'unreadable sibling' : 'unverified';
             }
@@ -401,6 +557,15 @@
         case 'review recovered': animation.recoveries++; break;
         case 'review invalidated':
           duration('invalidated');
+          for (const row of rows) {
+            if (row.rowMonitored) row.rowMonitored = null;
+            if (row.monitored) row.monitored = null;
+          }
+          for (const c of inventory) {
+            const node = rControls.get(c.row)?.get(c.control)?.deref();
+            if (!node?.isConnected) unbind(c,false);
+            else if (c.monitored) c.monitored = null;
+          }
           if (life.scan !== 'complete') life.scan = 'failed';
           else life.review = 'invalidated';
           retained.invalidation = e;
@@ -456,6 +621,10 @@
             innerLabel:!!c.group.querySelector('[aria-label]:not([aria-pressed])')});
         }
         if (chips.length > 8) missing.structuralTruncations++;
+        for (const chip of chips.slice(0,limits.controls)) {
+          const c = byControl.get(ref(chip.control));
+          if (c) c.monitorIdentity = c.identity;
+        }
         r.markersAtBinding ??= markers;
         r.monitored = true;
         r.monitorStrip = ref(strip);
@@ -523,20 +692,36 @@
             'persistent hold' : pending ? 'pending handoff' : 'binding changed',
           disposition:'recognized'});
       },
-      binding(old,current,detached) {
-        const c = byControl.get(ref(old?.control));
-        if (c) Object.assign(c,{connected:old.control.isConnected,bound:!detached && old.control === current?.control,
-          disposition:detached || !old.control.isConnected ? 'detached' : 'replaced',monitored:false});
+      binding(old,current,detached,scopedKey,excluded) {
+        const control = ref(old?.control);
+        const identity = correlate?.(scopedKey);
+        const latest = byControl.get(control);
+        const c = !identity ? null : latest?.identity === identity ? latest :
+          unique(inventory.filter(item => item.control === control && item.identity === identity));
+        if (c && old.control !== current?.control) {
+          unbind(c,old.control.isConnected);
+          if (current) c.replaced = true;
+          if (detached) c.wasDetached = true;
+          if (excluded) c.excluded = c.removedReason = 'initial control changed';
+        }
         const next = byControl.get(ref(current?.control));
         if (next) Object.assign(next,{recognized:true,held:true,holdReason:'binding changed',rebound:true});
       },
-      removed(row,reason) { disposition(ref(row),reason); },
+      discard(row) {
+        const r = byRow.get(ref(row));
+        if (r) disposition(r.row,r.stabilizationFailure || 'selections discarded');
+      },
       activity(row,c,indicator) {
         const r = rowFor(row);
         if (!r) return;
         const item = byControl.get(ref(c.control));
-        if (item) item.animationObserved = true;
-        const state = {...context(),control:ref(c.control),indicator,variant:c.variant,
+        const group = ref(c.group);
+        if (group) r.pendingActivity = {group,indicator,control:ref(c.control)};
+        if (item && item.group === group) {
+          item.groupAnimation = true;
+          if (indicator !== 'animation marker') item.ambiguousAnimation = true;
+        }
+        const state = {...context(),control:ref(c.control),group,indicator,variant:c.variant,
           ownership:item?.established?.ownership || 'unknown',selected:c.pressed === 'true',
           hovered:c.control.matches(':hover')};
         if (!r.animationObserved) animation.observations++;
