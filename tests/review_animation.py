@@ -417,8 +417,12 @@ def review_animation_checks(browser):
         assert [line for line in settled.splitlines() if line.startswith(("Messages:", "Reactions:", "Rows:", "Exclusions:"))] == [
             line for line in hovered.splitlines() if line.startswith(("Messages:", "Reactions:", "Rows:", "Exclusions:"))]
         assert consent_state() == [False, "", True, True, True]
+        advance(960)
         page.mouse.move(1, 1)
-        advance(150)
+        advance(40)
+        assert consent_state() == [False, "", True, True, True]
+        assert ev(attempt + ".rows.some(r=>r.recovery?.outcome==='pending')")
+        advance(110)
         recovered = ui.text()
         assert "Status: verifying artwork" not in recovered
         assert "Status: settled" in recovered
@@ -766,6 +770,18 @@ def review_animation_checks(browser):
             advance(1100)
             assert ev("sent.at(-1).state==='ended'"), label
             done("conflict during suspension · " + label)
+
+            start()
+            hover()
+            advance(960)
+            page.mouse.move(1, 1)
+            advance(40)
+            assert ev(attempt + ".rows.some(r=>r.recovery?.outcome==='pending')")
+            ev("()=>{" + change + "}")
+            advance(200)
+            assert ev("sent.at(-1).state==='ended'"), label
+            assert ev(attempt + ".rows.some(r=>r.recovery?.outcome==='invalidated' && !r.recovery.matched)")
+            done("conflict between settled readings · " + label)
 
         start()
         hover()
@@ -3123,6 +3139,26 @@ def review_animation_checks(browser):
                 group.classList.remove('shakeReaction_fixture');
                 art.classList.remove('hideEmoji_fixture');
             }""")
+
+        start(peer_super_markup(), multiple=True)
+        _, before, identities = reaction_snapshot()
+        group_node()
+        for cycle in range(2):
+            hover()
+            insert_hidden_svg()
+            insert_extra_control()
+            advance(960)
+            assert_stable(before, identities, True, hits=False)
+            restore_group()
+            page.mouse.move(1, 1)
+            advance(40)
+            assert_stable(before, identities, True, hits=False)
+            if cycle == 0:
+                ev("window.dispatchEvent(new Event('blur'));window.dispatchEvent(new Event('focus'))")
+            advance(50)
+            assert_stable(before, identities, False)
+            assert ev(attempt + ".animation.recoveries") == cycle + 1
+        done("repeated late hover with inner ownership, SVG, temporary control and focus changes")
 
         # A peer Super Reaction can carry an inner ownership class or label.
         # That marker is presentation while the animation runs, including when
