@@ -23,6 +23,10 @@
     let state = 'settings', phase, timer, deadline, remaining, opener, menu, dialog, outstanding;
     let observation, reviewSummary;
     const reviewStrips = new Map();
+    const presentationMs = 1000, sampleMs = 50;
+    // One shortened turn at a presentation deadline, one full turn and
+    // one turn of scheduling slack. Mutations can reset the pair only.
+    const recoveryMs = 3 * sampleMs;
     let suspension, animationBudget;
     const bindings = new Map();
     const held = t => t.kind === 'reaction' && heldIdentities.has(t.scopedKey);
@@ -1089,7 +1093,7 @@
         reject(category,'unavailable',undefined,controls.find(control => readings.get(control).reason === issue));
       }
       for (const r of changed) if (r.type === 'childList') d.rememberLayers(r,prior);
-      return changed.length > 0;
+      return {changed:changed.length > 0,shapeHold};
     }
     function verifyReviewEvidence(records,activeRows,sample) {
       const {affected,until} = suspension;
@@ -1109,31 +1113,11 @@
         const binding = bindings.get(t);
         if (!readings.has(t.row)) {
           const reading = d.reactions(host);
-          readings.set(t.row,reading);
           if (trace && records.length) trace.record('observe',t,reading,'verification');
-          const changed = compareStrip(t.row,prior,reading,records,activeRows);
-          if (activeRows.has(t.row)) {
-            if (!affected.has(t.row)) log('reaction verification suspended', () => ({
-              row:trace.ref(t.row),reason:d.reactionReason.animation,selection:'unavailable'}));
-            affected.set(t.row,{});
-          } else if (affected.has(t.row)) {
-            if (changed) affected.set(t.row,{});
-            const status = affected.get(t.row);
-            const now = performance.now();
-            if (sample && now < until && !status.verified) {
-              status.since ??= now;
-              if (now-status.since >= 50) {
-                status.verified = true;
-                trace?.record('observe',t,reading,'verified pair');
-                stripEvent(t.row,'complete pair','verified','unchanged');
-                log('review strip verified', () => ({revision,row:trace.ref(t.row),selection:'unchanged'}));
-              }
-            }
-          }
-          trace?.record('verification',t.row,activeRows.has(t.row),reading,affected.get(t.row),
-            performance.now(),until,sample);
+          const comparison = compareStrip(t.row,prior,reading,records,activeRows);
+          readings.set(t.row,{t,reading,...comparison});
         }
-        const reading = readings.get(t.row);
+        const {reading} = readings.get(t.row);
         const fresh = binding && d.exactChip({...t,...binding},reading);
         if (!binding || !prior.chips.some(c => c.control === binding.control && c.emoji === t.emoji &&
             c.variant === t.variant && c.pressed === 'true') ||
@@ -1141,6 +1125,50 @@
           d.reject('Reviewed reaction binding changed. Scan again.','reaction identity or ownership mismatch',t.row);
         }
         if (sample && !activeRows.has(t.row)) bindings.set(t,fresh);
+      }
+
+      // Only advance the pair after checking every host and target binding.
+      // Both timed readings must independently match the frozen strip.
+      const now = performance.now();
+      for (const [row,{t,reading,changed,shapeHold}] of readings) {
+        const active = activeRows.has(row);
+        let status = affected.get(row);
+        if (active && !status) {
+          log('reaction verification suspended', () => ({
+            row:trace.ref(row),reason:d.reactionReason.animation,selection:'unavailable'}));
+          status = {};
+          affected.set(row,status);
+        }
+        if (status && (active || changed)) {
+          if (status.recoveryUntil != null) trace?.record('resetPair',row,shapeHold,sample);
+          status.since = undefined;
+          status.verified = false;
+          // A removal record can still signal activity. Only a live, safe
+          // shape arms recovery. Only a timed check of renewed presentation
+          // can interrupt an existing interval and arm another one.
+          if (shapeHold && (sample || status.recoveryUntil == null)) {
+            status.presentation = true;
+            status.recoveryUntil = undefined;
+          }
+        }
+        if (sample && status && !active && !status.verified) {
+          if (status.presentation) {
+            status.presentation = false;
+            status.recoveryUntil = now + recoveryMs;
+            trace?.record('stabilizing',row,until-now,recoveryMs);
+          }
+          if (now < (status.recoveryUntil ?? until)) {
+            status.since ??= now;
+            if (now-status.since >= sampleMs) {
+              status.verified = true;
+              trace?.record('observe',t,reading,'verified pair');
+              stripEvent(row,'complete pair','verified','unchanged');
+              log('review strip verified', () => ({revision,row:trace.ref(row),selection:'unchanged'}));
+            }
+          }
+        }
+        trace?.record('verification',row,active,reading,status,now,until,sample);
+        if (status?.verified) status.recoveryUntil = undefined;
       }
     }
     function excludeUnstableRows(pending) {
@@ -1256,10 +1284,19 @@
       if (onset) publishReview();
       if (!sample && !onset) return true;
       const pending = new Set([...affected].filter(([,status]) => !status.verified).map(([row]) => row));
-      const remaining = until-performance.now();
-      if (remaining <= 0) {
-        const heldPresentation = new Set([...pending].filter(row => presentationAnimationHold(row)));
-        const unstable = new Set([...pending].filter(row => !heldPresentation.has(row)));
+      const now = performance.now();
+      const heldPresentation = new Set(), unstable = new Set();
+      for (const row of pending) {
+        const {recoveryUntil} = affected.get(row);
+        if (recoveryUntil != null) {
+          if (now >= recoveryUntil) unstable.add(row);
+        } else if (now >= until) {
+          if (presentationAnimationHold(row)) heldPresentation.add(row);
+          else unstable.add(row);
+        }
+      }
+      if (now >= until && (!suspension.presentationExpired || heldPresentation.size)) {
+        suspension.presentationExpired = true;
         trace?.record('deadline',pending.size,heldPresentation.size);
         if (heldPresentation.size) {
           const reactions = plan.filter(t => t.kind === 'reaction').length;
@@ -1277,38 +1314,39 @@
             const driftedRow = target && presentationCountDrift(reviewStrips.get(row), d.reactions(hostFor(target)));
             stripEvent(row, driftedRow ? 'presentation hold count drift' : 'presentation hold',
               'continue checking','presentation');
-            affected.set(row,{});
+            affected.get(row).presentation = true;
           }
+          suspension.until = performance.now() + presentationMs;
+          suspension.presentationExpired = false;
         }
-        if (unstable.size) {
-          animationBudget = 0;
-          // Never let a slow final pass grant a late recovery.
-          log('review animation timeout', () => ({revision,rows:unstable.size}));
-          for (const row of unstable) stripEvent(row,'deadline','exclude strip','unavailable');
-          excludeUnstableRows(unstable);
-        } else if (!pending.size) {
-          animationBudget = 0;
-          d.reject('Reaction verification exceeded its deadline. Scan again.');
-        }
-        if (heldPresentation.size) {
-          // Stay suspended with the prior counts. Recovery still needs two
-          // fresh complete readings after the presentation animation clears.
-          if (unstable.size) publishReview();
-          if (!animationBudget) animationBudget = 1000;
-          suspension.until = performance.now() + animationBudget;
-          timer = setTimeout(verifyAnimation,50);
-          return true;
-        }
-      } else if (pending.size) {
-        timer = setTimeout(verifyAnimation,Math.min(50,remaining));
-        return true;
-      } else {
-        animationBudget = remaining;
       }
-      trace?.record('duration',remaining > 0 ? 'verified' : 'excluded');
+      if (unstable.size) {
+        suspension.excluded = true;
+        log('review animation timeout', () => ({revision,rows:unstable.size}));
+        for (const row of unstable) {
+          const reason = affected.get(row).recoveryUntil ? 'stabilization deadline' : 'deadline';
+          stripEvent(row,reason,'exclude strip','unavailable');
+          affected.delete(row);
+          pending.delete(row);
+        }
+        excludeUnstableRows(unstable);
+      }
+      if (pending.size) {
+        if (unstable.size) publishReview();
+        // An expired presentation timer must not spin while a row is
+        // stabilizing. Keep the one timer and wake for the earliest boundary.
+        let next = suspension.presentationExpired ? Infinity : suspension.until;
+        for (const row of pending) next = Math.min(next,affected.get(row).recoveryUntil ?? Infinity);
+        timer = setTimeout(verifyAnimation,Math.max(1,Math.min(sampleMs,next-performance.now())));
+        return true;
+      }
+      const recovered = !suspension.excluded;
+      const remaining = suspension.until - performance.now();
+      animationBudget = remaining > 0 ? remaining : presentationMs;
+      trace?.record('duration',recovered ? 'verified' : 'excluded');
       suspension = null;
       publishReview();
-      if (remaining > 0) log('review recovered', () => ({revision,rows:affected.size}));
+      if (recovered) log('review recovered', () => ({revision,rows:affected.size}));
       return true;
     }
     function verifyAnimation() {
@@ -1323,7 +1361,7 @@
     }
     function publishReview(initial = false) {
       if (initial) {
-        animationBudget = 1000;
+        animationBudget = presentationMs;
         rememberStrips();
       }
       revision++;
