@@ -65,6 +65,14 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 
 ## Recorded validation
 
+### Reaction lifecycle diagnostics
+
+The [coverage matrix](../docs/reaction-diagnostics.md) maps the new fields to the production paths. `tests/lifecycle.py` runs in the main suite. It also runs independently with `CHROMIUM` set to Playwright's Chromium executable. The timing fixture alternates recording on and off across 12 scans each on preloaded intercepted history. Wall time includes the Playwright call, the existing passive snapshot when enabled and the synchronous scan. This small sample does not bound observer cost, real timer jitter or live-site performance.
+
+On Windows with Python 3.13.17 and Playwright 1.66.0, the unmodified baseline at `5bb8a7e` passed 1,730 offline checks. Its headed suite stopped after 20 passes at the simplified-count assertion on line 596. The preceding export persisted Debug Mode into a Normal Mode case. The fixture now explicitly selects Normal Mode for that case. The same baseline extension then passed 25 installed checks. An initial candidate run stopped after 17 passes at the native blur/focus sequence assertion on line 540. The assertion now includes the observed event sequence on failure. Paired runs of the baseline extension and candidate passed all 25 checks without changing the required events. The initial failure remains unexplained. No native events were synthesized to satisfy it.
+
+A separate focused run measured median synchronous scans at 2.58 ms with recording off and 6.69 ms with recording on. A second experiment timed a peer Super Reaction beside a selected normal control, with 2,100 ms of virtual animation and 180 ms of virtual recovery. Across eight repetitions per setting, baseline median wall time was 28.82 ms off and 28.47 ms on. Candidate medians were 28.44 ms off and 28.56 ms on. Compact JSON for that single attempt grew from 66,393 to 85,523 bytes. The animation measurement excludes initial scan and serialization. Virtual time, browser automation overhead, concurrent tests and host load limit precision. Small differences do not establish zero overhead. Signed-in Brave and live operations remain unverified.
+
 ### Peer Super Reaction ownership markers
 
 On this Linux environment, Python 3.12.3, Playwright 1.66.1 and Chrome for Testing 161.0.8219.4, `python -X utf8 tests/run.py` passed **1,730 checks with zero failures**. The headed installed suite passed 18 checks, then stopped at a native focus-event assertion. Windows validation was not available in this environment. Signed-in Brave remains unverified.

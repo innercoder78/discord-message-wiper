@@ -33,6 +33,8 @@ End-to-end deletion in a signed-in client remains unverified. Platform authoriza
 
 Check Enable Debug Mode first. The diagnostic controls appear only while that checkbox is on. Then check Record Diagnostics before opening a review. Close the panel, reopen the toolbar in the same tab, and click Export Diagnostic Report. The report is a local JSON file. It omits names, message text, Discord IDs, and private URLs.
 
+For a read-only Super Reaction check, keep the one-on-one DM and its profile sidebar open. Choose Everything currently loaded and reaction removal only. Record the scan, observe the review, and use Scan again once if the counts or Start state look wrong. Leave the confirmation blank and close the review without starting. Export once from the same tab before reloading. Begin with `summary`, then follow its row number into the matching attempt. See the [report guide and coverage matrix](docs/reaction-diagnostics.md).
+
 ## Scope and privacy
 
 The extension requests activeTab and scripting for an explicit toolbar invocation. It has no persistent host permissions, background process, or telemetry. The popup stores only the Debug Mode checkbox in local storage. The adapter reads rendered page elements and uses Discord’s normal controls. It does not access the Discord API, credentials, or private client state.

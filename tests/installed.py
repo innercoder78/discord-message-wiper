@@ -537,7 +537,7 @@ def run():
                     });""")
                 reopen()
                 launch("one-to-one", both=True, record=True)
-                assert page.evaluate("focusEvents") == [["blur",False],["focus",True]]
+                assert page.evaluate("focusEvents") == [["blur",False],["focus",True]], page.evaluate("focusEvents")
                 if fail:
                     ui.wait("A reviewed row or reaction was replaced")
                     if handoff:
@@ -559,6 +559,9 @@ def run():
                 report = json.loads(execution)
                 current = report["executionDiagnostics"]
                 assert current["attempt"] == (2 if fail else 1)
+                assert current["lifecycleVersion"] == 1 and report["reportType"] == "recorded scan"
+                assert report["summary"]["review"] == "closed" and not report["summary"]["dispatched"]
+                assert any(c["held"] and c["reviewed"] for c in current["inventory"])
                 assert current["events"][-1]["type"] == "review closed"
                 assert any(e["type"]=="reaction preparation checked" and e["ready"] and e["executionHeld"]
                            for e in current["events"])
@@ -590,6 +593,10 @@ def run():
             moving_history(page, native=True)
             reopen()
             assert page.evaluate("!requests.length && list.children.length===10 && Math.abs(port.scrollTop-1903)<1")
+            # The preceding recorded retry persists Debug Mode across popup opens.
+            # Establish Normal Mode for the existing simplified-count assertions.
+            evaluate("if (field('debug-mode').checked) field('debug-mode').click()")
+            wait_for("!field('debug-mode').checked && field('diagnostics').hidden")
             launch("one-to-one", both=True)
             ui.wait("Messages: 6")
             text = ui.text()
@@ -613,7 +620,7 @@ def run():
                 launch("one-to-one", both=True, record=True)
                 ui.wait("Reactions: 6 eligible" if preloaded else "Peer heading changed during discovery")
                 text = ui.text()
-                assert page.evaluate("focusEvents") == [["blur",False],["focus",True]]
+                assert page.evaluate("focusEvents") == [["blur",False],["focus",True]], page.evaluate("focusEvents")
                 assert page.evaluate("!actions.length && document.querySelector('header button').ariaLabel==='Hide User Profile'")
                 if preloaded:
                     assert "Messages: 6 eligible" in text and "Reactions: 6 eligible" in text

@@ -652,6 +652,9 @@ def diagnostic_checks(browser):
         popup.get_by_label("Record Diagnostics").check()
         record("direct export retrieves the retained timeline with recording off and no fresh inspection")
         assert completed["conversation"]["check"]["result"] == "matched"
+        assert completed["summary"]["actionDispatched"] and completed["summary"]["outcomes"]["Confirmed"] == 1
+        assert completed["executionDiagnostics"]["lifecycleVersion"] == 1
+        assert completed["executionDiagnostics"]["retained"]["close"]["state"] == "ended"
         assert any(e.get("outcome") == "Confirmed" for e in completed["executionDiagnostics"]["events"])
         popup.get_by_role("button", name="Collect snapshot").click()
         refreshed = download()

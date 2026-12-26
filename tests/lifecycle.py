@@ -1,0 +1,380 @@
+"""Decision evidence in disposable intercepted DMs. No action is authorized here."""
+import json
+import os
+from statistics import median
+from time import perf_counter
+
+from playwright.sync_api import sync_playwright
+
+from diagnostics import SECRETS
+from first_scan import simplified_dm, span_history
+from live import NORMAL_CHIP, SUPER_CHIP, ROOT, scene_markup, unselected
+
+
+def lifecycle_checks(browser):
+    path, html = scene_markup(True)
+    errors = []
+    count = 0
+    with browser.new_context(offline=True, service_workers="block", timezone_id="UTC") as ctx:
+        def local(route):
+            if route.request.is_navigation_request() and route.request.url == "https://discord.com" + path:
+                route.fulfill(body=html, content_type="text/html; charset=utf-8")
+            elif route.request.resource_type == "image":
+                route.fulfill(body='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"/>',
+                              content_type="image/svg+xml")
+            else:
+                errors.append(route.request.resource_type)
+                route.abort()
+
+        ctx.route("**/*", local)
+        page = ctx.new_page()
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        page.clock.install()
+        ev = page.evaluate
+        advance = page.clock.run_for
+        normal = NORMAL_CHIP.replace("eyes", "thumb").replace("👀", "👍")
+        mixed = unselected(SUPER_CHIP) + normal
+        custom = (NORMAL_CHIP.replace('data-name="👀"', 'data-id="100000000000000017"')
+                  .replace("eyes", "PrivateEmoji").replace("👀", "PrivateEmoji")
+                  .replace("/assets/emoji.svg", "https://cdn.discordapp.com/emojis/100000000000000017.png"))
+
+        def start(chips=mixed, recording=True, setup=""):
+            page.mouse.move(1, 1)
+            page.goto("https://discord.com" + path)
+            simplified_dm(page)
+            span_history(page, change="", preloaded=True, offset=1650)
+            ev("""async markup => {
+                window.strips=peers.map(el=>el.querySelector('[role=group]'));
+                strips.slice(0,2).forEach(el=>el.replaceChildren());
+                window.strip=strips[2];
+                strip.innerHTML=markup;
+                await Promise.all([...document.images].map(i=>i.decode()));
+                window.controls=[...strip.querySelectorAll('[aria-pressed]')];
+                window.art=controls[0]?.querySelector('img');
+                window.group=controls[0]?.parentElement;
+                window.paint=()=>art.classList.add('hideEmoji_privateValue');
+                window.clearPaint=()=>art.classList.remove('hideEmoji_privateValue');
+            }""", chips)
+            for script in ("filters", "dom", "diagnostics", "trace", "session"):
+                page.add_script_tag(content=(ROOT / "extension/live" / (script + ".js")).read_text(encoding="utf8"))
+            page.clock.pause_at(ev("new Date(Date.now()+1000).toISOString()"))
+            ev("""recordDiagnostics => {
+                window.sent=[];
+                window.filter={kind:'one-to-one',messages:false,reactions:true,everything:true,
+                    displayName:'privateValue',zone:'UTC',recordDiagnostics};
+                window.session=createDiscordWiperSession(m=>sent.push(m),()=>{});
+                window.scan=()=>session.command({cmd:'scan',filter});
+                window.report=()=>discordWiperDiagnostics.latest();
+                window.attempt=()=>report().executionDiagnostics;
+            }""", recording)
+            if setup:
+                ev("()=>{" + setup + "}")
+            ev("scan()")
+
+        def finish(label):
+            nonlocal count
+            ev("session.close()")
+            advance(200)
+            assert not errors, errors
+            assert ev("!actions.length && !discordWiperActionInProgress() && !sent.some(m=>m.state==='running')")
+            data = ev("report()")
+            if data:
+                encoded = json.dumps(data, ensure_ascii=False)
+                assert not any(s in encoded for s in SECRETS + (
+                    "Same name", "PrivateEmoji", "👀", "👍", "privateValue", "privatevalue",
+                    "100000000000000017", "https://", "PrivateDiagnosticException"))
+                assert not data["summary"]["dispatched"]
+            page.clock.resume()
+            print("PASS  lifecycle · " + label)
+            count += 1
+
+        # No selected provisional target on this row. This isolates the actual
+        # pair comparator from earlier target-binding rejection paths.
+        for mutation, failure in [
+            ("controls[0].replaceWith(controls[0].cloneNode(true))", "original control replaced"),
+            ("const next=group.cloneNode(false);group.after(next);group.className='';next.append(controls[0])", "control placement"),
+            ("const wrap=document.createElement('div');group.parentElement.replaceWith(wrap);wrap.append(group)",
+             "group parent"),
+        ]:
+            start(unselected(SUPER_CHIP), setup="paint()")
+            advance(200)
+            ev("clearPaint()")
+            advance(10)
+            ev("()=>{" + mutation + "}")
+            advance(1300)
+            observed = ev("attempt().rows.find(r=>r.stability).stability")
+            assert observed["firstMismatch"]["failure"] == failure, observed["firstMismatch"]
+            checks = observed["firstMismatch"]["checks"]
+            assert "emoji" not in checks and "pressed" not in checks
+            assert observed["last"]["matched"] and observed["last"]["separationMs"] >= 50
+            finish("short-circuit mismatch then a new pair · " + failure)
+
+        start(setup="paint()")
+        advance(400)
+        ev("clearPaint()")
+        advance(10)
+        ev("group.setAttribute('data-privateValue','privateValue')")
+        advance(1700)
+        pair = ev("attempt().rows.find(r=>r.stability).stability")
+        assert pair["shortPair"]["separationMs"] == 10 and pair["shortPair"]["requiredMs"] == 50
+        assert all(pair["last"]["checks"].values()) and pair["last"]["matched"]
+        assert ev("attempt().inventory.some(c=>c.held && c.holdReason==='dynamic discovery')")
+        ev("scan()")
+        advance(1800)
+        assert ev("attempt().inventory.some(c=>c.held && c.persistent && c.holdReason==='persistent hold')")
+        finish("short interval, matching pair and persistent dynamic hold")
+
+        start(setup="paint()")
+        advance(1200)
+        failed = ev("attempt().retained.firstStabilization")
+        assert failed["usable"] == 0 and "animating" in failed["reason"] and failed["scheduledRan"]
+        assert not failed["last"]["comparisonRan"] and not ev("attempt().stripFailure")
+        finish("no complete sample or rejected node")
+
+        start()
+        ev("paint();scan()")
+        advance(1100)
+        assert ev("report().summary.retry.previouslyAffectedExcluded>0 && report().summary.retry.monitoringChanged")
+        assert ev("report().summary.retry.changes.some(c=>c.animationAgain && !c.monitoredNow)")
+        finish("previously monitored strip excluded on rescan")
+
+        start(setup="paint();setTimeout(clearPaint,1000)")
+        advance(1500)
+        late = ev("attempt().retained.firstStabilization")
+        assert late["reason"] == "late first sample" and not late["last"]["priorUsable"]
+        assert not late["last"]["reserveEligible"] and not ev("attempt().inventory.some(c=>c.admitted)")
+        finish("first usable reading at the cutoff")
+
+        start(setup="paint()")
+        advance(350)
+        ev("clearPaint()")
+        advance(10)
+        ev("session.close()")
+        cancelled = ev("attempt()")
+        assert cancelled["lifecycle"]["scan"] == "cancelled" and cancelled["completeness"]["interrupted"]
+        row, = [r for r in cancelled["rows"] if r.get("scheduled")]
+        assert not row["scheduledRan"] and row["stability"]["usable"] == 1
+        advance(3000)
+        assert cancelled == ev("attempt()")
+        finish("cancel before scheduled second sample and ignore stale callbacks")
+
+        start()
+        ev("document.querySelector('aside a').href='/users/100000000000097';scan()")
+        advance(1500)
+        assert ev("attempt().correlation==='unavailable' && report().summary.retry.continuity==='unknown'")
+        finish("account change starts a new correlation namespace")
+
+        # Same controls and scope, then a replacement and an unreadable retry.
+        start()
+        assert ev("report().summary.admitted===1 && !report().summary.startRequested")
+        peer, own = ev("attempt().inventory")
+        assert peer["initial"]["ownership"] == "peer" and peer["initial"]["variant"] == "super"
+        assert own["initial"]["kind"] == "Unicode sequence" and own["admitted"] and own["monitored"]
+        ev("scan()")
+        retry = ev("report().summary.retry")
+        assert retry["continuity"] == "verified scope" and not any(retry["delta"].values())
+        assert all(c["presence"] == "verified identity" and not c["bindingChanged"] for c in retry["changes"])
+        ev("""async ()=>{const copy=strip.cloneNode(true);
+            await Promise.all([...copy.querySelectorAll('img')].map(i=>i.decode()));
+            strip.replaceWith(copy);window.strip=copy;scan()}""")
+        advance(2000)
+        assert ev("report().summary.retry.changes.some(c=>c.bindingChanged)")
+        ev("strip.querySelector('img').alt='privateValue';scan()")
+        advance(2000)
+        retry = ev("report().summary.retry")
+        assert retry["delta"]["reactions"] == -1 and retry["monitoringChanged"]
+        assert any(c["verifiedBefore"] and not c["verifiedNow"] for c in retry["changes"])
+        assert ev("report().previousAttempts.length===3")
+        finish("adjacent inventory, replaced binding, unreadable sibling and lost monitoring")
+
+        start(mixed, setup="controls[0].onpointerenter=paint;controls[0].onpointerleave=clearPaint")
+        x, y = ev("()=>{const r=art.getBoundingClientRect();return [r.x+5,r.y+5]}")
+        page.mouse.move(x, y)
+        assert ev("art.classList.contains('hideEmoji_privateValue')")
+        # Pointer entry and Chromium's observable CSS state can differ.
+        assert ev("attempt().rows.some(r=>r.activity && r.activity.hovered===controls[0].matches(':hover'))")
+        page.mouse.move(1, 1)
+        advance(180)
+        ev("paint()")
+        advance(60)
+        assert ev("attempt().animation.onsets===2")
+        ev("window.dispatchEvent(new Event('blur'));window.dispatchEvent(new Event('focus'))")
+        assert ev("attempt().lifecycle.focusChanges===2")
+        finish("hover observation and repeated animation")
+
+        start(custom)
+        assert ev("attempt().inventory[0].initial.kind==='custom asset'")
+        ev("window.dispatchEvent(new PopStateEvent('popstate'));scan()")
+        assert ev("report().summary.retry.continuity==='unknown'")
+        finish("custom identity and navigation invalidate continuity")
+
+        for chips, block in [(NORMAL_CHIP + SUPER_CHIP, "ownership"), (normal + normal, "duplicate")]:
+            start(chips)
+            assert ev("report().summary.startBlocks.includes('zero admitted')")
+            assert block in ev("attempt().inventory[0].initial.reason")
+            finish(block + " conflict has no admission")
+
+        start(normal + SUPER_CHIP)
+        assert ev("report().summary.startBlocks.includes('single-target gate')")
+        ev("session.command({cmd:'start',revision:0,typed:'privateValue'})")
+        assert ev("report().summary.startRequested && report().summary.startBlocks[0]==='stale revision'")
+        finish("single-target gate and stale revision")
+
+        for args, reason in [("{ack:false,typed:'privateValue'}", "confirmation incomplete"),
+                             ("{ack:true,typed:'DELETE',keys:[]}", "reviewed set changed")]:
+            start()
+            ev("session.command({cmd:'start',revision:sent.at(-1).revision,..." + args + "})")
+            assert ev("report().summary.startBlocks[0]") == reason
+            finish(reason)
+
+        # Real deadlines on a virtual clock. Compare production messages with
+        # recording off and on, including repeated window renewal and recovery.
+        outcomes = []
+        for enabled in (False, True):
+            start(recording=enabled)
+            ev("paint()")
+            advance(3150)
+            ev("session.command({cmd:'start',revision:sent.at(-1).revision})")
+            if enabled:
+                info = ev("attempt()")
+                assert info["animation"]["renewals"] == 3 and info["animation"]["longestMs"] >= 3100
+                assert info["lifecycle"]["startBlocks"] == ["animation"]
+                row, = [r for r in info["rows"] if "activity" in r]
+                assert row["activity"]["ownership"] == "peer" and row["hold"]["accepted"]
+                assert not row["activity"]["hovered"] and not row["verification"]["matched"]
+            ev("clearPaint()")
+            advance(200)
+            outcomes.append(ev("sent.map(m=>[m.state,m.revision,m.suspended,m.counts,m.targets])"))
+            if enabled:
+                assert ev("attempt().animation.outcome==='verified' && attempt().animation.recoveries===1")
+                assert ev("attempt().rows.some(r=>r.verification?.matched)")
+            finish("three renewals then complete pair · recording " + str(enabled))
+        assert outcomes[0] == outcomes[1]
+
+        start(SUPER_CHIP)
+        ev("paint()")
+        advance(2500)
+        ev("session.close()")
+        before = ev("JSON.stringify(report())")
+        advance(5000)
+        assert ev("JSON.stringify(report())") == before
+        assert ev("attempt().retained.close.suspended && report().summary.review==='closed suspended'")
+        assert ev("attempt().rows.some(r=>r.activity?.ownership==='own')")
+        finish("close suspended preserves final state against stale callbacks")
+
+        start()
+        ev("paint()")
+        advance(960)
+        ev("clearPaint()")
+        advance(100)
+        assert ev("report().summary.animation.outcome==='excluded' && report().summary.reviewed===0")
+        assert ev("attempt().retained.animationTimeout.rows===1 && !attempt().animation.recoveries")
+        finish("deadline without a fresh pair excludes the strip")
+
+        start()
+        ev("""()=>{
+            const layer=document.createElement('div');
+            layer.className='effectsWrapper_privateValue';
+            layer.ariaHidden='true';
+            controls[0].append(layer);
+            window.layer=layer;
+        }""")
+        ev("""()=>{
+            const root=document.createElement('div');
+            root.innerHTML='<span>'.repeat(50)+'<canvas tabindex="0" privateValue="privateValue"></canvas>'+'</span>'.repeat(50);
+            const bad=root.querySelector('canvas');
+            bad.setAttributeNS('urn:privateValue','privateValue:secret','privateValue');
+            layer.append(root);
+        }""")
+        failure = ev("attempt().stripFailure.structure")
+        assert failure["attributeName"] == "tabindex" and failure["attribute"] == "interaction"
+        assert failure["failed"]["parents"] == ["span"] * 6 and failure["failed"]["other"] == 2
+        assert failure["added"][0]["truncated"] and ev("attempt().completeness.structuralTruncations>0")
+        ev("scan()")
+        advance(1300)
+        assert ev("report().previousAttempts[0].retained.invalidation.comparison==='reaction strip conflict'")
+        finish("first failure beyond sample, unknown attributes and namespace redaction across retry")
+
+        start()
+        ev("""()=>{
+            const el=document.createElement('privatevalue-widget');
+            el.setAttribute('privatevalue','privateValue');
+            el.id='privateValue'; el.textContent='privateValue'; el.ariaLabel='privateValue';
+            el.setAttribute('href','https://privateValue.invalid/');
+            art.classList.add('hideEmoji_privateValue');
+            controls[0].append(el);
+        }""")
+        assert ev("attempt().stripFailure.structure.failed.tag==='other'")
+        finish("unknown custom element and sensitive markup stay local")
+
+        start()
+        ev("""()=>{
+            const native=window.structuredClone;
+            window.structuredClone=()=>{throw Error('PrivateDiagnosticException')};
+            scan();
+            window.structuredClone=native;
+        }""")
+        assert ev("sent.at(-1).counts.admittedReactions===1 && attempt().completeness.serializationFailures>0")
+        assert ev("report().summary.incomplete")
+        finish("serialization failure is isolated")
+
+        start()
+        sizes = ev("""()=>{
+            const t=createDiscordWiperTrace();
+            const host={row:{}};
+            for(let i=0;i<150;i++) {
+                t.record('row',{}, {});
+                t.record('failedVisit',host.row,'interruption');
+                t.record('comparison',host.row,{result:'insufficient separation'});
+                t.event('review animation detected');
+            }
+            return t.report;
+        }""")
+        assert len(sizes["rows"]) == 128 and sizes["completeness"]["rowsOmitted"]
+        assert len(sizes["rows"][1]["stability"]["samples"]) == 8 and sizes["completeness"]["comparisonsOmitted"]
+        assert len(sizes["retained"]["suspensions"]) == 12 and sizes["completeness"]["windowsOmitted"] == 138
+        assert len(sizes["retained"]["findings"]) == 1 and sizes["retained"]["firstDecisive"]["occurrences"] == 150
+        limits = ev("""()=>{
+            const t=createDiscordWiperTrace();
+            const host={row:{}};
+            const readings=new Map(Array.from({length:150},()=>[{}, {reason:'unavailable'}]));
+            t.record('observe',host,{readings,verified:[],groups:[],reasons:new Set(),simplified:[]},'initial');
+            for(let i=0;i<50;i++) t.record('failedVisit',{},'no history scroller');
+            return t.report;
+        }""")
+        assert len(limits["inventory"]) == 128 and limits["completeness"]["controlsOmitted"] == 22
+        assert len(limits["retained"]["findings"]) == 32 and limits["completeness"]["findingsOmitted"] == 18
+        bounded = ev("""()=>{
+            const t=createDiscordWiperTrace();
+            t.event('sample',()=>{throw Error('PrivateDiagnosticException')});
+            for(let i=0;i<2200;i++) t.ref({});
+            t.event('review strip comparison',()=>({category:'ownership',disposition:'invalidate'}));
+            for(let i=0;i<600;i++) t.event('sample',()=>({i}));
+            return t.report;
+        }""")
+        assert bounded["completeness"]["referenceExhausted"] and bounded["completeness"]["collectionFailures"] == 1
+        assert bounded["retained"]["firstDecisive"]["reason"] == "ownership"
+        assert bounded["omitted"] == 218 and len(bounded["events"]) == 384
+        assert "PrivateDiagnosticException" not in json.dumps(bounded)
+        finish("reference and event overflow retain decisive evidence")
+
+        # Wall clock around the same synchronous, preloaded fixture. No
+        # threshold on shared test hosts. Include the existing passive scan.
+        start(recording=False)
+        timings = {True: [], False: []}
+        for index in range(12):
+            for enabled in (bool(index % 2), not bool(index % 2)):
+                begin = perf_counter()
+                admitted = ev("enabled=>{filter.recordDiagnostics=enabled;scan();return sent.at(-1).counts.admitted}", enabled)
+                elapsed = (perf_counter() - begin) * 1000
+                assert admitted == 1
+                timings[enabled].append(elapsed)
+        print("Lifecycle median scan ms (12 each)", {k: round(median(v), 2) for k, v in timings.items()})
+        finish("preloaded scan overhead and admission parity")
+    return count
+
+
+if __name__ == "__main__":
+    with sync_playwright() as pw:
+        with pw.chromium.launch(chromium_sandbox=True, executable_path=os.environ["CHROMIUM"]) as browser:
+            print(lifecycle_checks(browser), "lifecycle checks passed")
