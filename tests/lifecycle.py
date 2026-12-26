@@ -38,14 +38,14 @@ def lifecycle_checks(browser):
                   .replace("eyes", "PrivateEmoji").replace("👀", "PrivateEmoji")
                   .replace("/assets/emoji.svg", "https://cdn.discordapp.com/emojis/100000000000000017.png"))
 
-        def start(chips=mixed, recording=True, setup=""):
+        def start(chips=mixed, recording=True, setup="", multiple=False):
             page.mouse.move(1, 1)
             page.goto("https://discord.com" + path)
             simplified_dm(page)
             span_history(page, change="", preloaded=True, offset=1650)
-            ev("""async markup => {
+            ev("""async ([markup,multiple]) => {
                 window.strips=peers.map(el=>el.querySelector('[role=group]'));
-                strips.slice(0,2).forEach(el=>el.replaceChildren());
+                if (!multiple) strips.slice(0,2).forEach(el=>el.replaceChildren());
                 window.strip=strips[2];
                 strip.innerHTML=markup;
                 await Promise.all([...document.images].map(i=>i.decode()));
@@ -54,7 +54,7 @@ def lifecycle_checks(browser):
                 window.group=controls[0]?.parentElement;
                 window.paint=()=>art.classList.add('hideEmoji_privateValue');
                 window.clearPaint=()=>art.classList.remove('hideEmoji_privateValue');
-            }""", chips)
+            }""", [chips,multiple])
             for script in ("filters", "dom", "diagnostics", "trace", "session"):
                 page.add_script_tag(content=(ROOT / "extension/live" / (script + ".js")).read_text(encoding="utf8"))
             page.clock.pause_at(ev("new Date(Date.now()+1000).toISOString()"))
@@ -268,17 +268,27 @@ def lifecycle_checks(browser):
         ev("scan();paint()")
         advance(960)
         ev("clearPaint()")
-        advance(100)
+        advance(40)
+        # The first settled reading cannot survive a subsequent strip write.
+        # Repeated style writes must never move the stabilization deadline.
+        for i in range(3):
+            advance(40)
+            ev(f"art.style.marginLeft='{i+1}px'")
+            assert ev("sent.at(-1).suspended")
+        advance(30)
+        assert ev("report().summary.animation.outcome==='excluded' && report().summary.reviewed===0")
+        assert ev("attempt().retained.animationTimeout.rows===1 && !attempt().animation.recoveries")
+        assert ev("attempt().rows.some(r=>r.recovery?.changed && r.recovery.outcome==='expired')")
         changes = compare(2, 2, 0, True, True, True)
         assert len(changes) == 2
         for c in changes:
-            check(c, stripExclusion="animation deadline", excluded=None, admittedNow=False, reviewedNow=False,
+            check(c, stripExclusion="stabilization deadline", excluded=None, admittedNow=False, reviewedNow=False,
                   monitoredNow=False, disposition="strip excluded", rowNow=False, stripNow=False)
         ev("scan()")
         peer, own = compare(2, 0, 0, True, True, True)
-        check(own, previousExclusion="animation deadline", excluded=None, stripExclusion=None, admittedNow=True,
+        check(own, previousExclusion="stabilization deadline", excluded=None, stripExclusion=None, admittedNow=True,
               reviewedNow=True, monitoredNow=True, disposition="admitted")
-        check(peer, monitoredNow=True, excluded=None, previousExclusion="animation deadline")
+        check(peer, monitoredNow=True, excluded=None, previousExclusion="stabilization deadline")
         finish("deadline discards the whole strip then a fresh review admits the selected reaction")
 
         start()
@@ -492,14 +502,201 @@ def lifecycle_checks(browser):
         assert ev("attempt().rows.some(r=>r.activity?.ownership==='own')")
         finish("close suspended preserves final state against stale callbacks")
 
+        # Timer coalescing gives the first fresh reading 19 or 21 ms before
+        # the fourth deadline. Deliver its shortened timer 10 or 12 ms late.
+        other_super = SUPER_CHIP.replace("eyes", "star").replace("👀", "⭐")
+        third = normal.replace("thumb", "laugh").replace("👍", "🤣")
+        five = unselected(SUPER_CHIP + other_super) + normal + third + custom
+        for gap, late in ((29, 10), (33, 12)):
+            outcomes = []
+            for enabled in (True, False):
+                start(five, enabled, multiple=True)
+                before = ev("sent.at(-1)")
+                assert before["counts"]["reactions"] == before["counts"]["recognized"] == 6
+                assert ev("controls.length===5 && controls.filter(c=>c.ariaPressed==='true').length===3")
+                if enabled:
+                    baseline = ev("attempt().inventory.map(c=>[c.control,c.identity,c.baseline,c.reviewed,c.admitted])")
+                    assert len(baseline) == 8 and ev("report().summary.monitoredControls===8")
+                ev("window.consent=()=>({cmd:'start',revision:sent.at(-1).revision,typed:'DELETE',ack:true,"
+                   "keys:sent.at(-1).targets.map(t=>t.key)});window.original=consent();paint()")
+                advance(3900)
+                assert ev("sent.at(-1).suspended && sent.at(-1).counts.reactions===6")
+                if enabled:
+                    assert ev("attempt().animation.renewals===3 && attempt().rows.some(r=>r.lastAcceptedHold?.accepted)")
+                ev("clearPaint()")
+                page.clock.fast_forward(100 + late - gap)
+                page.clock.fast_forward(gap)
+                short = ev("sent.at(-1)")
+                assert short["suspended"] and short["counts"]["reactions"] == 6
+                assert short["targets"] == before["targets"]
+                ev("window.queued=consent();session.command(queued);session.command(original)")
+                if enabled:
+                    row, = ev("attempt().rows.filter(r=>r.recovery)")
+                    assert row["activity"]["ownership"] == "peer" and row["activity"]["variant"] == "super"
+                    assert row["verification"]["verified"] == row["verification"]["controls"] == 5
+                    assert row["verification"]["complete"] and not row["verification"]["matched"]
+                    assert row["recovery"]["outcome"] == "pending" and row["recovery"]["extended"]
+                    assert row["recovery"]["originalRemainingMs"] == gap - late
+                    assert row["recovery"]["shortPair"]["separationMs"] == gap
+                    assert row["recovery"]["shortPair"]["originalRemainingMs"] == -late
+                    assert ev("attempt().animation.timeouts===4 && !attempt().animation.recoveries")
+                advance(50)
+                ev("session.command(queued);session.command(original)")
+                after = ev("sent.at(-1)")
+                assert after["state"] == "review" and not after["suspended"]
+                assert after["revision"] == before["revision"] + 2 and after["targets"] == before["targets"]
+                assert after["counts"]["reactions"] == after["counts"]["recognized"] == 6
+                assert not after["counts"]["excludedReactions"]
+                outcomes.append(ev("sent.map(m=>[m.state,m.revision,m.suspended,m.counts,m.targets])"))
+                if enabled:
+                    assert baseline == ev("attempt().inventory.map(c=>[c.control,c.identity,c.baseline,c.reviewed,c.admitted])")
+                    assert ev("attempt().inventory.every(c=>c.monitored && c.verified && c.connected)")
+                    # Force timeline eviction after the decision.
+                    ev("()=>{for(let i=0;i<240;i++)session.command(original)}")
+                    assert ev("attempt().omitted>0 && !attempt().events.some(e=>e.type==='review recovered')")
+                    result, = ev("attempt().rows.filter(r=>r.recovery).map(r=>r.recovery)")
+                    assert result["matched"] and not result["changed"] and result["outcome"] == "verified"
+                    assert result["secondMs"] - result["firstMs"] == result["separationMs"] == gap + 50
+                    assert ev("attempt().animation.renewals===3 && attempt().animation.recoveries===1")
+                    ev("scan()")
+                    assert ev("report().summary.retry.changes.every(c=>c.monitoredNow && !c.bindingChanged"
+                              " && !c.identityChanged && c.verifiedNow && c.verifiedBefore)")
+                finish(f"five controls, six targets, {gap} ms at presentation expiry · recording {enabled}")
+            assert outcomes[0] == outcomes[1]
+
+        # One row completes a pair while a second holds across the deadline,
+        # then starts its own pair. Changes on the second row cannot erase the first.
+        for unstable in (False, True):
+            start(five, multiple=True)
+            before = ev("sent.at(-1).targets")
+            ev("window.other=strips[0].querySelector('img');other.classList.add('hideEmoji_fixture');paint()")
+            advance(960)
+            ev("clearPaint()")
+            advance(40)
+            assert ev("attempt().rows.filter(r=>r.recovery?.outcome==='pending').length===1")
+            advance(50)
+            assert ev("sent.at(-1).suspended && sent.at(-1).targets.length===6")
+            assert ev("attempt().rows.some(r=>r.recovery?.matched && r.verification.controls===5)")
+            ev("other.classList.remove('hideEmoji_fixture')")
+            advance(50)
+            if unstable:
+                for i in range(3):
+                    advance(40)
+                    ev(f"other.style.marginTop='{i+1}px'")
+                advance(30)
+            else:
+                advance(50)
+            rows = ev("attempt().rows.filter(r=>r.recovery)")
+            assert len(rows) == 2 and sum(r["recovery"]["matched"] for r in rows) == 2 - unstable
+            assert ev("!sent.at(-1).suspended && attempt().animation.renewals===1")
+            if unstable:
+                assert ev("attempt().animation.outcome==='excluded' && !attempt().animation.recoveries")
+                assert ev("sent.at(-1).targets") == [t for t in before if t["id"] != before[0]["id"]]
+            else:
+                assert ev("sent.at(-1).targets") == before
+            assert ev("attempt().inventory.filter(c=>c.row===attempt().rows.find(r=>r.verification?.controls===5).row)"
+                      ".every(c=>c.monitored && c.verified)")
+            finish(f"independent stabilization across a sibling renewal · second row unstable {unstable}")
+
+        for index in (0, 1, 4):
+            start(five)
+            ev("paint()")
+            advance(960)
+            ev("clearPaint()")
+            advance(40)
+            ev(f"window.secondArt=controls[{index}].querySelector('img');secondArt.classList.add('hideEmoji_fixture')")
+            advance(200)
+            assert ev("sent.at(-1).suspended && !attempt().animation.recoveries")
+            ev("secondArt.classList.remove('hideEmoji_fixture')")
+            advance(50)
+            assert ev("sent.at(-1).suspended && attempt().rows.some(r=>r.lastInterruption && !r.recovery.matched)")
+            advance(50)
+            assert ev("!sent.at(-1).suspended && attempt().inventory.filter(c=>c.monitored).length===5")
+            assert ev("attempt().rows.some(r=>r.recovery?.separationMs===50 && r.recovery.matched)")
+            finish(f"second animation interrupts the first pair · control {index}")
+
+        start(five)
+        ev("paint();controls[1].querySelector('img').classList.add('hideEmoji_fixture')")
+        advance(960)
+        ev("clearPaint()")
+        advance(100)
+        assert ev("sent.at(-1).suspended && !attempt().rows.some(r=>r.recovery)")
+        ev("controls[1].querySelector('img').classList.remove('hideEmoji_fixture')")
+        advance(100)
+        assert ev("attempt().animation.recoveries===1 && sent.at(-1).counts.reactions===3")
+        finish("simultaneous Super Reactions require both controls to settle")
+
+        start()
+        ev("paint()")
+        advance(960)
+        ev("clearPaint()")
+        advance(40)
+        ev("session.close()")
+        before = ev("JSON.stringify(report())")
+        advance(2000)
+        assert ev("JSON.stringify(report())") == before
+        assert ev("attempt().rows.some(r=>r.recovery?.outcome==='closed suspended' && !r.recovery.matched)")
+        finish("close cancels the pending second reading")
+
+        start()
+        ev("paint()")
+        advance(960)
+        ev("clearPaint()")
+        advance(40)
+        ev("scan()")
+        advance(2000)
+        assert ev("sent.at(-1).documentScan===2 && sent.length===3 && !sent.at(-1).suspended")
+        assert ev("report().previousAttempts[0].rows.some(r=>r.recovery?.outcome==='closed suspended')")
+        finish("retry cancels the pending second reading")
+
+        for remaining in (100, 51, 50, 49, 25, 10, 1, 0, -1):
+            start()
+            ev("paint()")
+            advance(1000 - remaining)
+            ev("clearPaint()")
+            advance(49)
+            assert ev("sent.at(-1).suspended && sent.at(-1).counts.reactions===1")
+            advance(101)
+            assert ev("!sent.at(-1).suspended && sent.at(-1).counts.reactions===1")
+            assert ev("attempt().rows.some(r=>r.recovery?.matched && r.recovery.separationMs>=50)")
+            finish(f"animation clears with {remaining} ms left")
+
+        for delay in (51, 99, 100, 149, 150, 190):
+            start(SUPER_CHIP)
+            ev("paint()")
+            advance(960)
+            ev("clearPaint()")
+            advance(40)
+            assert ev("sent.at(-1).suspended && attempt().rows.some(r=>r.recovery?.originalRemainingMs===0)")
+            page.clock.fast_forward(delay)
+            result, = ev("attempt().rows.filter(r=>r.recovery).map(r=>r.recovery)")
+            assert not ev("sent.at(-1).suspended")
+            assert result["budgetMs"] == 150 and result["matched"] == (delay < 150)
+            if delay < 150:
+                assert result["separationMs"] == delay and ev("sent.at(-1).counts.reactions===1")
+            else:
+                assert result["outcome"] == "expired" and result["reason"] == "stabilization deadline"
+                assert ev("report().summary.reviewed===0 && !attempt().animation.recoveries")
+            finish(f"post-animation callback delayed to {delay} ms")
+
         start()
         ev("paint()")
         advance(960)
         ev("clearPaint()")
         advance(100)
-        assert ev("report().summary.animation.outcome==='excluded' && report().summary.reviewed===0")
-        assert ev("attempt().retained.animationTimeout.rows===1 && !attempt().animation.recoveries")
-        finish("deadline without a fresh pair excludes the strip")
+        assert ev("report().summary.animation.outcome==='verified' && report().summary.reviewed===1")
+        assert ev("attempt().rows.some(r=>r.recovery?.separationMs===50 && r.recovery.matched)")
+        finish("late animation receives a fresh pair across the old deadline")
+
+        start()
+        ev("paint()")
+        advance(960)
+        ev("clearPaint()")
+        page.clock.fast_forward(52)
+        assert ev("attempt().rows.some(r=>r.recovery?.originalRemainingMs===-12 && !r.recovery.matched)")
+        advance(50)
+        assert ev("report().summary.reviewed===1 && attempt().animation.recoveries===1")
+        finish("first complete timer already beyond the presentation deadline")
 
         start()
         ev("""()=>{

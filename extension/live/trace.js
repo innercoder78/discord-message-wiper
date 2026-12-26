@@ -411,6 +411,11 @@
         retained.longestSuspension = windowState;
       }
       if (outcome) {
+        for (const r of rows) {
+          if (r.recovery?.outcome === 'pending') {
+            Object.assign(r.recovery,{outcome:outcome === 'verified' ? 'incomplete' : outcome,endMs:elapsed()});
+          }
+        }
         animation.outcome = windowState.outcome = outcome;
         windowState = null;
       }
@@ -539,8 +544,12 @@
             if (r) r.invalidated = e.category;
           }
           if (e.disposition === 'exclude strip') {
-            disposition(e.row,'animation deadline');
-            finding('verification','animation deadline',e.row,{hold:r?.hold});
+            const reason = e.category === 'stabilization deadline' ? e.category : 'animation deadline';
+            if (r?.recovery?.outcome === 'pending') {
+              Object.assign(r.recovery,{outcome:'expired',endMs:e.ms,reason});
+            }
+            disposition(e.row,reason);
+            finding('verification',reason,e.row,{hold:r?.hold});
           }
           if (r && e.structure) {
             r.firstMutation ??= e;
@@ -733,6 +742,25 @@
         const r = rows.find(r => r.monitorStrip === ref(strip));
         if (r) r.countDrift = changed;
       },
+      stabilizing(row,remaining,budgetMs) {
+        const r = rowFor(row);
+        if (!r) return;
+        const ms = elapsed();
+        r.recovery = {ms,originalRemainingMs:Math.round(remaining),budgetMs,extended:remaining < budgetMs,
+          firstMs:ms,matched:false,changed:false,outcome:'pending'};
+      },
+      resetPair(row,presentation,sample) {
+        const r = rowFor(row);
+        const recovery = r?.recovery;
+        if (recovery?.outcome !== 'pending') return;
+        recovery.changed = true;
+        recovery.resetMs = elapsed();
+        if (presentation) {
+          recovery.interruptedMs ??= recovery.resetMs;
+          if (sample) Object.assign(recovery,{outcome:'interrupted',endMs:recovery.resetMs});
+          r.lastInterruption = {...recovery,outcome:'interrupted'};
+        }
+      },
       verification(row,active,reading,status,now,until,sample) {
         const r = rowFor(row);
         if (!r) return;
@@ -740,13 +768,26 @@
           controls:reading.readings.size,verified:reading.verified.length,matched:!!status?.verified,
           separationMs:status?.since == null ? null : Math.round(now-status.since),
           remainingMs:Math.round(until-now),requiredMs:50};
+        const recovery = r.recovery;
+        if (status?.recoveryUntil != null && recovery?.outcome === 'pending') {
+          recovery.remainingMs = Math.round(status.recoveryUntil-now);
+          if (sample && !active && status.since != null) {
+            const ms = elapsed(), separationMs = r.verification.separationMs;
+            if (now === status.since) recovery.firstMs = ms;
+            else if (status.verified) {
+              Object.assign(recovery,{secondMs:ms,separationMs,matched:true,outcome:'verified',endMs:ms});
+            } else if (now < status.recoveryUntil) {
+              recovery.shortPair = {ms,separationMs,originalRemainingMs:r.verification.remainingMs};
+            }
+          }
+        }
         duration();
       },
       hold(row,reason,detail,prior) {
         const r = rowFor(row);
         if (!r) return;
         const {failure,...checks} = detail;
-        const result = {accepted:!reason,reason,...checks,rule:failure?.rule,
+        const result = {ms:elapsed(),accepted:!reason,reason,...checks,rule:failure?.rule,
           attribute:failure?.attribute,attributeName:safeName(failure?.name),
           failed:failure && describeFailure(failure.node,prior)};
         if (!reason) {

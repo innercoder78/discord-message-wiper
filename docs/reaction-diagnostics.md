@@ -41,6 +41,20 @@ For a suspended review, read `rows[].activity`, `comparison`, `hold`, `lastAccep
 
 Mutation structure records a fixed rule, source, location, relationships to original anchors, prior layer membership and safe node classifications. `evaluated: false` marks the existing limited descriptive follow-up after an earlier rejection. Production can reject before artwork validation. `referenceKinds` records fragment, asset, pending and unsupported evidence. `reference` gives a sampled shape such as relative, absolute-http or empty. Mixed trees can contain more than one shape. Unknown attributes and element names remain redacted. Focus, visibility and CSS hover are observations at the reporting point. CSS hover can disagree with a pointer-entry event. No input history, trigger attribution or screenshot inference is available.
 
+### Established review recovery
+
+Follow the row from `activity` and `lastAcceptedHold.ms` to `recovery`. These fields are additive within lifecycle version 1. The latest recovery and last interruption are fixed-size records per retained row, independent of the event ring. All times are attempt-relative milliseconds or durations. Rounding can obscure a boundary.
+
+| Observation | Interpretation |
+| --- | --- |
+| `animation.timeouts`, `renewals`, `retained.lastDeadline` | Presentation window boundaries and renewed holds. A boundary can pass while a valid pair is still pending. |
+| `recovery.ms`, `originalRemainingMs`, `budgetMs`, `extended` | The first complete timed reading after activity stopped. A negative original remainder means the old timer ran late. Extended means the 150 ms deadline falls beyond that presentation boundary. |
+| `firstMs`, `shortPair`, `remainingMs` | First reading of the current pair, latest early comparison and remaining stabilization time. The short comparison retains its separation and original remaining time. The separate `verification.remainingMs` refers to the shared presentation window. |
+| `changed`, `resetMs`, `interruptedMs`, `lastInterruption` | A change or renewed activity broke the pair. A later first reading can replace `firstMs`. A live animation observed on a timer interrupts the interval. A write alone cannot renew it. |
+| `secondMs`, `separationMs`, `matched`, `endMs`, `outcome` | Only `verified` with a match establishes a completed pair. Check each affected row. Pending, interrupted, invalidated, closed or expired rows supply no such proof. |
+
+An `animation deadline` exclusion lacks a live hold or an authorized recovery interval. A `stabilization deadline` exclusion means the row received its interval and failed to complete the pair in time. Check `stripExclusion`, the retained finding and the next retry's `previousExclusion`. A material conflict can invalidate review earlier. Follow `stripFailure` or `retained.invalidation` for the reason. Counts and elapsed time alone never prove recovery.
+
 ## Coverage matrix
 
 Before this addition the passive graph sampled visible structure, the timeline logged scan, positioning, preparation and execution, `review` retained counts, and `stripFailure` retained an invalidating comparison. The earlier report did not retain the full sample decision, control progression, continuous suspension or adjacent inventory differences.
@@ -54,7 +68,7 @@ Before this addition the passive graph sampled visible structure, the timeline l
 | Preparation, holds, hit testing | `refreshBinding`, `prepareVisit`, `prepareReaction`, `publishReview` | Per-control hold, preparation result, hit and review counters | live, first_scan, lifecycle | Preparation never upgrades a dynamic target |
 | Vector paint and temporary structure | `artworkChange`, `decorativeFailure`, `temporaryPresentationFailure`, `innerOwnershipPresentation` | Strip events, first and last mutation, marker change, stripFailure | review_animation, lifecycle | Decisive node survives display sampling when evaluated |
 | Original controls and presentation holds | `temporaryGroupShape`, `verifiedGroupsSafe`, `originalChipUnchanged`, `presentationCountDrift`, `presentationAnimationHold`, `compareStrip` | Baseline markers, original checks, hold predicate, drift and ownership | review_animation, lifecycle | Earlier rejection may preempt the hold |
-| Suspension and recovery | `checkAnimation`, `verifyAnimation`, `verifyReviewEvidence`, `excludeUnstableRows` | Windows, deadline counts, last verification, exclusion and close | lifecycle, review_animation | No extra polling between production checks |
+| Suspension and recovery | `checkAnimation`, `verifyAnimation`, `verifyReviewEvidence`, `excludeUnstableRows` | Presentation windows, per-row recovery, interruption, last verification, exclusion and close | lifecycle, review_animation | No extra polling between production checks |
 | Start and execution | Panel consent, `command`, `tick`, `click`, `settle`, `markUnknown` | Gate categories, consent booleans, surface events, dispatch and outcomes | panel, live, diagnostics, installed, lifecycle | A disabled button cannot submit a request |
 | Individual and strip exclusions | `recognize`, `finish`, `discardSelections`, `excludeUnstableRows` | Control reason, row explanation, strip decision and latest admission | lifecycle, diagnostics | Row reasons can overlap |
 | Monitoring and replacement | `rememberStrips`, `refreshBinding`, `publishReview` | Review row, strip baseline, current and historical control membership | lifecycle, diagnostics | Unreadable binding can leave coverage unknown |
