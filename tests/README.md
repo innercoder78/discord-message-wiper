@@ -65,6 +65,14 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 
 ## Recorded validation
 
+### Overlapping revalidation
+
+On PR #71 head `0a0f090`, an intercepted Chromium fixture using the shipped observer reproduced the [overlapping deadline defect](../docs/live-compatibility.md#revalidation-while-another-strip-is-suspended). Both strips animated through 880 ms. A cleared at 915 ms and verified at 930 and 980 ms. The control case retained all six targets. With an accepted style change at 990 ms and B clearing at 995 ms, the 1,000 ms check dropped A's three targets while retaining a stale diagnostic success.
+
+The 26 additional lifecycle checks use Playwright's clock and actual mutation delivery. They exercise writes at 990, 999 and 1,001 ms, repeated and continuous writes, expired authorization during three sibling renewals, a new verified animation, three settlement orders, material conflicts, navigation, closure and rescan. The corrected 990 ms case completes both pairs at 1,050 ms. Assertions compare exact targets, bindings, monitoring, persistent holds, admission, exclusions, recorded and unrecorded decisions, previous and current pairs after event eviction, stale commands and zero dispatch. Earlier timing and failure cases remain in the suite.
+
+**Windows validation.** Python 3.13.17, Playwright 1.66.0, Chromium 160.0.8195.19 and Node 26.15.0. The 26 focused cases passed, followed by all 96 lifecycle checks with the additional history and parity assertions. The full `python -X utf8 tests/run.py` run passed 1,841 checks. The headed `python -X utf8 tests/installed.py` run passed 25 checks with native focus assertions intact. Both used the full Playwright Chromium executable path, sandboxed Chromium and offline disposable fixtures. All 17 JavaScript and 10 Python files passed syntax checks. Manifest JSON, version, permissions, package privacy audit, all 16 packaged files, license bytes and Git whitespace checks passed. No repository workflows were present. Signed-in Brave and live actions remain untested.
+
 ### Post-animation stabilization
 
 The Windows baseline at `f6784156f620a8480cf9812b8c33d588d3fa57dc` passed 1,772 offline checks, including 42 lifecycle checks, and 25 headed installed checks. Two passing lifecycle cases demonstrated the defect. After 960 ms of paint and 100 ms of additional time, the original code had removed the strip. An additional intercepted reproduction with five controls on the affected row and six reviewed reactions overall lost three targets for both 29 and 33 ms gaps, with recording on and off. See the [timing analysis and release notes](../docs/live-compatibility.md#post-animation-stabilization-in-established-reviews).

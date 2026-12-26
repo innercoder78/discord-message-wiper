@@ -564,6 +564,191 @@ def lifecycle_checks(browser):
                 finish(f"five controls, six targets, {gap} ms at presentation expiry · recording {enabled}")
             assert outcomes[0] == outcomes[1]
 
+        # Two active strips share the presentation timer. A has five controls,
+        # including three targets. B has two targets. A third strip has one.
+        def overlap(record=True, held=False):
+            start(five, record, multiple=True)
+            if held:
+                ev("""async ()=>{const copy=controls[4].cloneNode(true);
+                    await copy.querySelector('img').decode();controls[4].replaceWith(copy);controls[4]=copy}""")
+            initial = ev("sent.at(-1)")
+            assert initial["counts"]["recognized"] == initial["counts"]["reactions"] == 6
+            assert initial["counts"]["held"] == int(held)
+            ev("""window.inventory=()=>attempt().inventory.filter(c=>c.present).map(c=>[
+                    c.row,c.control,c.identity,c.baseline,c.monitored,c.reviewed,c.held,c.admitted]);
+                window.rowA=()=>attempt().rows.find(r=>r.verification?.controls===5);
+                window.rowB=()=>attempt().rows.find(r=>r.verification?.controls===2);
+                window.other=strips[0].querySelector('img');
+                window.endB=()=>other.classList.remove('hideEmoji_fixture');
+                window.write=()=>art.style.marginLeft=(parseInt(art.style.marginLeft||0)+1)+'px';
+                window.consent=()=>({cmd:'start',revision:sent.at(-1).revision,typed:'DELETE',ack:true,
+                    keys:sent.at(-1).targets.filter(t=>!t.held).map(t=>t.key)});
+                window.original=consent()""")
+            baseline = ev("inventory()") if record else None
+            ev("other.classList.add('hideEmoji_fixture');paint()")
+            advance(800)
+            page.clock.fast_forward(80)
+            advance(35)
+            ev("clearPaint()")  # 915
+            advance(15)
+            if record:
+                assert ev("rowA().recovery.firstMs===930 && rowB().verification.active")
+            advance(50)
+            if record:
+                assert ev("rowA().recovery.secondMs===980 && rowA().recovery.matched && rowB().verification.active")
+            ev("window.queued=consent();session.command(queued)")
+            assert ev("sent.at(-1).suspended && sent.at(-1).counts.reactions===6")
+            return initial["targets"], baseline
+
+        def check_overlap(initial, baseline, excluded=False):
+            ev("session.command(original);session.command(queued)")
+            result = ev("sent.at(-1)")
+            assert result["state"] == "review" and not result["suspended"]
+            assert result["targets"] == (initial[:3] if excluded else initial)
+            counts = result["counts"]
+            assert counts["recognized"] == 6 and counts["reactions"] == (3 if excluded else 6)
+            assert counts["excludedReactions"] == (3 if excluded else 0)
+            assert counts["held"] == sum(t["held"] for t in result["targets"])
+            assert counts["admittedReactions"] == counts["reactions"] - counts["held"]
+            if baseline is None:
+                assert not ev("report()")
+                return
+            assert len(baseline) == 8
+            assert ev("rowB().recovery.matched && rowB().monitored && rowB().rowMonitored")
+            assert ev("attempt().animation.excludedRows") == int(excluded)
+            assert ev("attempt().animation.recoveries") == int(not excluded)
+            if excluded:
+                row = ev("rowA()")
+                assert not row["monitored"] and not row["rowMonitored"]
+                assert row["stripExclusion"] == "stabilization deadline"
+                assert row["recovery"]["outcome"] == "expired" and not row["recovery"]["matched"]
+                assert row["previousRecovery"]["secondMs"] == 980
+                assert ev("attempt().inventory.filter(c=>c.row===rowA().row && c.present).every(c=>"
+                          "!c.monitored && !c.admitted && !c.reviewed && c.disposition==='strip excluded')")
+                assert ev("inventory().filter(c=>c[0]!==rowA().row)") == [c for c in baseline if c[0] != row["row"]]
+            else:
+                assert ev("inventory()") == baseline
+                assert ev("rowA().recovery.matched && rowA().monitored && !rowA().stripExclusion")
+                assert ev("attempt().inventory.filter(c=>c.present).every(c=>c.monitored && c.verified)")
+
+        for writes in ((), (990,), (999,), (1001,), (985, 990, 999)):
+            parity = []
+            for record in (True, False):
+                initial, baseline = overlap(record, held=len(writes)>1)
+                now = 980
+                for at in sorted((*writes, 995, 1000)):
+                    advance(at-now)
+                    now = at
+                    if at == 995:
+                        ev("endB()")
+                    elif at == 1000:
+                        assert ev("sent.at(-1).suspended && sent.at(-1).counts.reactions===6")
+                        if record:
+                            assert ev("rowB().recovery.firstMs===1000 && !rowB().recovery.matched")
+                    else:
+                        ev("write()")
+                        if record:
+                            row = ev("rowA()")
+                            assert row["previousRecovery"]["matched"] and row["previousRecovery"]["secondMs"] == 980
+                            assert row["previousRecovery"]["revokedMs"] == writes[0]
+                            current = row["recovery"]
+                            assert current["outcome"] == "pending" and not current["matched"] and current["firstMs"] is None
+                            assert current["ms"] == 930 and current["resetRemainingMs"] == 1080-at
+                            assert current["windowOpenAtReset"] and not row["verification"]["matched"]
+                advance((1052 if now > 1000 else 1050)-now)
+                check_overlap(initial, baseline)
+                if record:
+                    pair = ev("rowA().recovery")
+                    expected_first = 1002 if now > 1000 else 1000
+                    assert pair["firstMs"] == (expected_first if writes else 930)
+                    assert pair["separationMs"] == 50 and pair["outcome"] == "verified"
+                    assert pair["changed"] == bool(writes) and pair["secondMs"] < 1080
+                parity.append(ev("sent.map(m=>[m.state,m.revision,m.suspended,m.counts,m.targets])"))
+                finish(f"overlap · style writes {writes} · recording {record}")
+            assert parity[0] == parity[1]
+
+        for writes in ((990, 1010, 1030, 1050, 1070), (1031,), (3010,)):
+            parity = []
+            for record in (False, True):
+                initial, baseline = overlap(record)
+                now = 980
+                for at in writes:
+                    advance(at-now)
+                    now = at
+                    ev("write()")
+                if record:
+                    assert ev("rowA().recovery.windowOpenAtReset") == (now < 1080)
+                advance(max(1080, now+50)-now)
+                assert ev("sent.at(-1).suspended && sent.at(-1).counts.reactions===3")
+                advance(3100-max(1080, now+50))
+                if record:
+                    assert ev("attempt().animation.renewals===3 && !rowA().verification.matched")
+                ev("endB()")
+                advance(150)
+                check_overlap(initial, baseline, excluded=True)
+                parity.append(ev("sent.map(m=>[m.state,m.revision,m.suspended,m.counts,m.targets])"))
+                if record:
+                    ev("()=>{for(let i=0;i<240;i++)session.command(original)}")
+                    assert ev("attempt().omitted>0 && rowA().previousRecovery.matched && rowB().recovery.matched")
+                    assert ev("rowA().recovery.outcome==='expired' && rowA().recovery.endMs") == (3050 if now > 1080 else 1080)
+                finish(f"overlap · sibling renewals cannot extend A · writes {writes} · recording {record}")
+            assert parity[0] == parity[1]
+
+        initial, baseline = overlap()
+        advance(10)
+        ev("paint()")
+        advance(120)
+        assert ev("rowA().lastInterruption.outcome==='interrupted' && rowA().previousRecovery.secondMs===980")
+        ev("clearPaint();endB()")
+        advance(100)
+        check_overlap(initial, baseline)
+        assert ev("rowA().recovery.ms===1150 && rowA().recovery.secondMs===1200")
+        finish("overlap · timed renewed animation on A earns a distinct interval")
+
+        for order in ((0, 1, 2), (2, 0, 1), (1, 2, 0)):
+            start(five, multiple=True)
+            initial = ev("sent.at(-1).targets")
+            before = ev("attempt().inventory.map(c=>[c.control,c.identity,c.baseline])")
+            ev("""window.arts=strips.map(s=>s.querySelector('img'));
+                arts.forEach(i=>i.classList.add('hideEmoji_fixture'))""")
+            advance(910)
+            for index in order:
+                ev("i=>arts[i].classList.remove('hideEmoji_fixture')", index)
+                advance(50)
+                assert ev("sent.at(-1).suspended && sent.at(-1).counts.reactions===6")
+            advance(50)
+            assert ev("!sent.at(-1).suspended && sent.at(-1).targets") == initial
+            assert ev("attempt().inventory.filter(c=>c.monitored && c.verified).map(c=>[c.control,c.identity,c.baseline])") == before
+            assert ev("attempt().rows.filter(r=>r.recovery?.matched).length===3")
+            finish(f"three independent strips · settlement order {order}")
+
+        for label, change in (
+            ("ownership", "controls[2].parentElement.classList.remove('reactionMe_fixture')"),
+            ("identity", "art.alt='👍'"),
+            ("selection", "controls[2].ariaPressed='false'"),
+            ("navigation", "window.dispatchEvent(new PopStateEvent('popstate'))"),
+            ("close", "session.close()"),
+            ("retry", "endB();scan()"),
+        ):
+            initial, _ = overlap()
+            advance(10)
+            cancelled = label in ("close", "retry")
+            if cancelled:
+                ev("write()")
+            ev(change)
+            old = "report().previousAttempts[0]" if label == "retry" else "attempt()"
+            row = ev(old + ".rows.find(r=>r.previousRecovery)")
+            assert row["previousRecovery"]["secondMs"] == 980 and not row["recovery"]["matched"]
+            assert row["recovery"]["outcome"] == ("closed suspended" if cancelled else "invalidated")
+            observed = ev("JSON.stringify(sent)")
+            advance(2000)
+            assert ev("JSON.stringify(sent)") == observed
+            if label == "retry":
+                assert ev("sent.at(-1).documentScan===2 && !sent.at(-1).suspended && sent.at(-1).targets") == initial
+            elif not cancelled:
+                assert ev("sent.at(-1).state==='ended' && !attempt().animation.recoveries")
+            finish("overlap · " + label + " after successful pair")
+
         # One row completes a pair while a second holds across the deadline,
         # then starts its own pair. Changes on the second row cannot erase the first.
         for unstable in (False, True):

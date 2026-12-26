@@ -401,6 +401,17 @@
       retained.firstStabilization ??= failure;
       r.stabilizationFailure = cause;
     }
+    // Keep one previous success outside the current record. Never copy a
+    // history chain into a later interval.
+    function revokePair(r) {
+      const previous = r.recovery;
+      if (previous?.outcome !== 'verified') return;
+      r.previousRecovery = {...previous,revokedMs:elapsed()};
+      const {ms,originalRemainingMs,budgetMs,extended,suspension} = previous;
+      r.recovery = {ms,originalRemainingMs,budgetMs,extended,suspension,
+        firstMs:null,matched:false,outcome:'pending',changed:true};
+      if (r.verification) r.verification.matched = false;
+    }
     function duration(outcome) {
       if (!windowState) return;
       const ms = Math.min(86400000,Math.max(0,elapsed()-windowState.ms));
@@ -412,6 +423,7 @@
       }
       if (outcome) {
         for (const r of rows) {
+          if (outcome === 'invalidated' && r.recovery?.suspension === animation.onsets) revokePair(r);
           if (r.recovery?.outcome === 'pending') {
             Object.assign(r.recovery,{outcome:outcome === 'verified' ? 'incomplete' : outcome,endMs:elapsed()});
           }
@@ -746,14 +758,20 @@
         const r = rowFor(row);
         if (!r) return;
         const ms = elapsed();
-        r.recovery = {ms,originalRemainingMs:Math.round(remaining),budgetMs,extended:remaining < budgetMs,
+        r.recovery = {ms,suspension:animation.onsets,originalRemainingMs:Math.round(remaining),
+          budgetMs,extended:remaining < budgetMs,
           firstMs:ms,matched:false,changed:false,outcome:'pending'};
       },
-      resetPair(row,presentation,sample) {
+      resetPair(row,presentation,sample,remaining) {
         const r = rowFor(row);
-        const recovery = r?.recovery;
+        if (!r) return;
+        revokePair(r);
+        const recovery = r.recovery;
         if (recovery?.outcome !== 'pending') return;
         recovery.changed = true;
+        recovery.firstMs = null;
+        recovery.resetRemainingMs = Math.round(remaining);
+        recovery.windowOpenAtReset = remaining > 0;
         recovery.resetMs = elapsed();
         if (presentation) {
           recovery.interruptedMs ??= recovery.resetMs;

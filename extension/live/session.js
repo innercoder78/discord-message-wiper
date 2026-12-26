@@ -1140,7 +1140,19 @@
           affected.set(row,status);
         }
         if (status && (active || changed)) {
-          if (status.recoveryUntil != null) trace?.record('resetPair',row,shapeHold,sample);
+          // A completed pair can go stale while a sibling is still pending.
+          // Keep the original cutoff, even after expiry. A sibling's renewed
+          // presentation window must never become this row's fallback.
+          if (status.recoveryUntil != null) {
+            trace?.record('resetPair',row,shapeHold,sample,status.recoveryUntil-now);
+            // Bring the first timed reading forward only if waiting for the
+            // scheduled turn would leave no room for a second one.
+            if (status.verified && !active && now+sampleMs < status.recoveryUntil &&
+                suspension.nextSample != null && suspension.nextSample+sampleMs >= status.recoveryUntil) {
+              clearTimeout(timer);
+              scheduleVerification(1);
+            }
+          }
           status.since = undefined;
           status.verified = false;
           // A removal record can still signal activity. Only a live, safe
@@ -1168,7 +1180,6 @@
           }
         }
         trace?.record('verification',row,active,reading,status,now,until,sample);
-        if (status?.verified) status.recoveryUntil = undefined;
       }
     }
     function excludeUnstableRows(pending) {
@@ -1336,8 +1347,15 @@
         // An expired presentation timer must not spin while a row is
         // stabilizing. Keep the one timer and wake for the earliest boundary.
         let next = suspension.presentationExpired ? Infinity : suspension.until;
-        for (const row of pending) next = Math.min(next,affected.get(row).recoveryUntil ?? Infinity);
-        timer = setTimeout(verifyAnimation,Math.max(1,Math.min(sampleMs,next-performance.now())));
+        for (const row of pending) {
+          const {since,recoveryUntil} = affected.get(row);
+          if (recoveryUntil == null) continue;
+          next = Math.min(next,recoveryUntil);
+          // An early turn for one row must not delay a sibling's last
+          // possible comparison past its own cutoff.
+          if (since != null && now+sampleMs >= recoveryUntil) next = Math.min(next,since+sampleMs);
+        }
+        scheduleVerification(Math.max(1,Math.min(sampleMs,next-performance.now())));
         return true;
       }
       const recovered = !suspension.excluded;
@@ -1349,8 +1367,13 @@
       if (recovered) log('review recovered', () => ({revision,rows:affected.size}));
       return true;
     }
+    function scheduleVerification(delay) {
+      suspension.nextSample = performance.now() + delay;
+      timer = setTimeout(verifyAnimation,delay);
+    }
     function verifyAnimation() {
       if (!suspension || state !== 'review') return;
+      suspension.nextSample = null;
       try {
         const records = observer.takeRecords();
         if (records.length) mutations(records);

@@ -43,7 +43,7 @@ Mutation structure records a fixed rule, source, location, relationships to orig
 
 ### Established review recovery
 
-Follow the row from `activity` and `lastAcceptedHold.ms` to `recovery`. These fields are additive within lifecycle version 1. The latest recovery and last interruption are fixed-size records per retained row, independent of the event ring. All times are attempt-relative milliseconds or durations. Rounding can obscure a boundary.
+Follow the row from `activity` and `lastAcceptedHold.ms` to `recovery`. These fields are additive within lifecycle version 1. The latest recovery, previous revoked pair and last interruption are fixed-size records per retained row, independent of the event ring. All times are attempt-relative milliseconds or durations. Rounding can obscure a boundary.
 
 | Observation | Interpretation |
 | --- | --- |
@@ -52,6 +52,10 @@ Follow the row from `activity` and `lastAcceptedHold.ms` to `recovery`. These fi
 | `firstMs`, `shortPair`, `remainingMs` | First reading of the current pair, latest early comparison and remaining stabilization time. The short comparison retains its separation and original remaining time. The separate `verification.remainingMs` refers to the shared presentation window. |
 | `changed`, `resetMs`, `interruptedMs`, `lastInterruption` | A change or renewed activity broke the pair. A later first reading can replace `firstMs`. A live animation observed on a timer interrupts the interval. A write alone cannot renew it. |
 | `secondMs`, `separationMs`, `matched`, `endMs`, `outcome` | Only `verified` with a match establishes a completed pair. Check each affected row. Pending, interrupted, invalidated, closed or expired rows supply no such proof. |
+
+During overlapping suspension, read `recovery` as the current pair for its numbered `suspension`. If an accepted write breaks a completed pair, the latest revoked success moves to `previousRecovery` with its original sample times and `revokedMs`. The current outcome returns to `pending`, `matched` becomes false and `firstMs` clears until another complete timed reading. The original `ms` and `budgetMs` stay fixed. `resetRemainingMs` and `windowOpenAtReset` describe the time available at the latest reset. Even a positive remainder can be too short for a new pair.
+
+For example, a historical pair at 930 and 980 ms can coexist with a current pair at 1,000 and 1,050 ms. Both use the same cutoff of 1,080 ms. If the new pair fails, expect `expired` and `stripExclusion` on that row. A material conflict during suspension can instead leave the prior pair in history and the current outcome `invalidated`. Check each sibling's own outcome, `rowMonitored`, `monitored` and the inventory's binding, review, hold and admission fields. A successful sibling can remain monitored even when the overall suspension records an exclusion. Only the most recent revoked success and interruption per row are retained outside the event ring.
 
 An `animation deadline` exclusion lacks a live hold or an authorized recovery interval. A `stabilization deadline` exclusion means the row received its interval and failed to complete the pair in time. Check `stripExclusion`, the retained finding and the next retry's `previousExclusion`. A material conflict can invalidate review earlier. Follow `stripFailure` or `retained.invalidation` for the reason. Counts and elapsed time alone never prove recovery.
 
