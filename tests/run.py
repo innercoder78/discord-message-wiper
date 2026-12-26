@@ -17,6 +17,7 @@ from panel import panel_checks, review_text_checks
 from diagnostics import diagnostic_checks, debug_mode_checks
 from first_scan import first_scan_checks
 from review_animation import review_animation_checks
+from lifecycle import lifecycle_checks
 
 ORIGIN = "https://dm-fixture.invalid"
 FILES = {
@@ -737,7 +738,7 @@ def run():
         preview_count = preview_checks(browser, ORIGIN, page_host, ROOT)
         live_count = live_checks(browser) + panel_checks(browser) + review_text_checks(browser) + first_scan_checks(browser)
         live_count += review_animation_checks(browser)
-        diagnostic_count = diagnostic_checks(browser) + debug_mode_checks(browser)
+        diagnostic_count = diagnostic_checks(browser) + debug_mode_checks(browser) + lifecycle_checks(browser)
         browser.close()
     for error in errors:
         print("FAIL ", error)

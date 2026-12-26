@@ -506,6 +506,14 @@ def first_scan_checks(browser):
             else:
                 assert not any(e["type"] == "interactive reactions observed" for e in events)
             assert not any(e["type"] == "recognition positioning requested" for e in events)
+            sample = page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics.rows.find(r=>r.stability)")
+            stability = sample["stability"]
+            if stable:
+                assert stability["last"]["matched"] and stability["last"]["separationMs"] >= 50
+                if delay >= 950:
+                    assert stability["last"]["late"] and stability["last"]["reserveEligible"]
+            else:
+                assert sample["stabilizationFailure"] and not stability["matched"]
             done(f"clean at {delay} ms · rescan {retry}")
 
         # Eight animated hosts. After one full timeout the second has
@@ -755,6 +763,9 @@ def first_scan_checks(browser):
         assert counts["recognized"]==6 and counts["held"]==3 and counts["excludedReactions"]==3
         assert counts["reactions"] == 3 and not counts["admittedReactions"]
         assert any("stabilize" in reason for reason in counts["reactionExclusions"])
+        failure = page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics.retained.firstStabilization")
+        assert failure["reason"] == "late second sample" and failure["scheduledRan"]
+        assert failure["last"]["remainingMs"] <= 0 and not failure["last"]["reserveEligible"]
         done("one complete sample just before timeout stays outside review")
 
         events = launch_span(change="",setup="const paint=promote;window.promote=()=>setTimeout(paint,505)")
@@ -826,6 +837,7 @@ def first_scan_checks(browser):
                 assert all(e["executionHeld"] and e["source"]=="viewport" for e in eligible)
                 assert sum(e["identity"]=="custom asset" for e in eligible)==1
                 loss, = [e for e in events if e["type"]=="peer reactions excluded"]
+                assert loss["retired"] and not loss["monitored"] and not loss["headingConnected"]
                 assert loss["rowConnected"] and not loss["headerConnected"] and loss["removedTag"]=="h3"
                 assert loss["relationship"]=="ancestor" and loss["anchorKind"]=="header"
                 assert not any(e["type"]=="reaction preparation checked" and e["row"]==loss["row"] for e in events)
@@ -976,6 +988,8 @@ def first_scan_checks(browser):
             if record:
                 assert sum(e["type"]=="scan" for e in events)==1
                 checked, = [e for e in events if e["type"]=="preliminary heading checked"]
+                assert checked["structureMatched"] and checked["avatarMatched"] and checked["timestampMatched"]
+                assert checked["authorMatched"] and checked["groupingMatched"] and not checked["headingConnected"]
                 assert checked["verified"] and checked["rowConnected"] and not checked["headerConnected"]
                 assert checked["stage"]=="settling" and checked["relationship"]=="ancestor"
                 first = next(e for e in events if e["type"]=="recognition positioning requested")
@@ -1423,6 +1437,8 @@ def first_scan_checks(browser):
         page.evaluate("session.close()")
         report = page.evaluate("discordWiperDiagnostics.latest()")
         first, = report["previousAttempts"]
+        assert first["summary"]["scan"] == "failed" and first["retained"]["interruption"]
+        assert report["summary"]["review"] == "closed" and report["summary"]["scan"] == "complete"
         assert first["attempt"] == 1 and first["failed"] and first["events"][-1]["type"] == "ended"
         assert report["executionDiagnostics"]["attempt"] == 2
         assert report["executionDiagnostics"]["events"][-1]["type"] == "review closed"

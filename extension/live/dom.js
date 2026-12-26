@@ -599,7 +599,7 @@
       if (node.matches(nestedReactionEvidence + ',' + innerSelector)) return {node,rule:'reaction structure'};
       for (const name of node.getAttributeNames()) {
         if (decorativeAttribute(node, name, presentation)) continue;
-        return {node,rule:'unsupported attribute',attribute:attributeKind(name)};
+        return {node,rule:'unsupported attribute',name,attribute:attributeKind(name)};
       }
     }
   }
@@ -655,14 +655,18 @@
   }
   // A continued hover can keep presentation artwork on screen after the
   // original verification budget. Identity still comes from the prior scan.
-  function presentationLayersSafe(prior) {
+  function presentationLayersSafe(prior,detail) {
     if (!prior?.chips) return false;
     for (const {control} of prior.chips) {
       if (!control?.isConnected) return false;
       for (const node of control.querySelectorAll(layerSelector)) {
         const hidden = node.getAttribute('aria-hidden') === 'true';
         const presentation = hidden || !!scannedControlLayer(prior, node);
-        if (decorativeFailure(node, hidden, undefined, presentation)) return false;
+        const failure = decorativeFailure(node, hidden, undefined, presentation);
+        if (failure) {
+          if (detail) detail.failure = failure;
+          return false;
+        }
       }
     }
     return true;
@@ -706,19 +710,23 @@
     return root instanceof SVGElement && root.localName === 'svg' || extraGroupControl(prior, root) ||
       innerOwnershipPresentation(prior, root);
   }
-  function temporaryGroupShape(group, records = []) {
+  function temporaryGroupShape(group, records = [], detail) {
     if (!group) return false;
     if (animationObserved(group, records)) return true;
-    if (group.querySelector('svg')) return true;
+    if (group.querySelector('svg')) {
+      if (detail) detail.indicator = 'svg';
+      return true;
+    }
     const controls = [...group.querySelectorAll('button,[role="button"],[aria-pressed]')]
       .filter(el => !el.closest(addReaction));
+    if (detail) detail.indicator = controls.length > 1 ? 'temporary controls' : 'none';
     return controls.length > 1;
   }
   // Temporary animation trees inside an already-verified group can rewrite
   // into SVG, vector references or extra controls. Unsafe schemes, interactive
   // nodes that are not extra reaction controls, foreignObject content, text
   // and identity attributes still fail.
-  function temporaryPresentationFailure(root, prior, budget) {
+  function temporaryPresentationFailure(root, prior, budget, detail) {
     if (!(root instanceof Element) && root?.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) {
       if (root?.nodeType === Node.COMMENT_NODE ||
           (root?.nodeType === Node.TEXT_NODE && root.length <= 128 && !/[^\t\n\f\r ]/.test(root.data))) {
@@ -751,6 +759,10 @@
         return {node,rule:'unsupported element'};
       }
       const innerOwner = innerOwnershipPresentation(prior, node);
+      if (detail) {
+        if (extra) detail.temporaryControl = true;
+        if (innerOwner) detail.innerPresentation = true;
+      }
       if (reactionOwner(node) && !extra && !innerOwner) return {node,rule:'ownership marker'};
       if (node.matches(countMarker)) return {node,rule:'count marker'};
       for (const name of node.getAttributeNames()) {
@@ -758,15 +770,20 @@
               'aria-hidden','aria-label'].includes(name)) continue;
         if (innerOwner && name === 'aria-label') continue;
         if (decorativeAttribute(node, name, true)) continue;
-        return {node,rule:'unsupported attribute',attribute:attributeKind(name)};
+        return {node,rule:'unsupported attribute',name,attribute:attributeKind(name)};
       }
     }
   }
-  function verifiedGroupsSafe(prior) {
-    if (!prior?.chips || !presentationLayersSafe(prior)) return false;
+  function verifiedGroupsSafe(prior,detail) {
+    if (!prior?.chips || !presentationLayersSafe(prior,detail)) return false;
+    if (detail) detail.layersSafe = true;
     for (const {control, group} of prior.chips) {
       if (!control?.isConnected || !group?.isConnected) return false;
-      if (temporaryPresentationFailure(group, prior)) return false;
+      const failure = temporaryPresentationFailure(group, prior,undefined,detail);
+      if (failure) {
+        if (detail) detail.failure = failure;
+        return false;
+      }
     }
     return true;
   }
@@ -794,7 +811,18 @@
     // an already-verified reaction group use the same presentation rule.
     const presentation = !!(groupAttributePresentation ||
       (attached && (!known || known.parent === layer.parentElement)));
-    const groupSafe = () => !temporaryPresentationFailure(groupChip.group, prior, budget);
+    const groupSafe = () => {
+      const failure = temporaryPresentationFailure(groupChip.group, prior, budget);
+      result.groupFailure = failure;
+      result.groupSafe = !failure;
+      return !failure;
+    };
+    const layerSafe = () => {
+      const failure = decorativeFailure(layer, formatting, budget, true);
+      result.layerFailure = failure;
+      result.layerSafe = !failure;
+      return !failure;
+    };
     if (r.attributeNamespace) {
       // Namespaced href on <use> or <image> is presentation-only inside an
       // attached effects wrapper. Unverified effects still need a local fragment
@@ -802,7 +830,7 @@
       if (presentation && r.target instanceof Element &&
           (r.attributeName === 'href' || r.attributeName === 'xlink:href') &&
           presentationVectorReference(r.target) &&
-          (groupAttributePresentation ? groupSafe() : !decorativeFailure(layer, formatting, budget, true))) {
+          (groupAttributePresentation ? groupSafe() : layerSafe())) {
         return {...result,category:'verified decorative presentation',
           fragment:localVectorReference(r.target) || undefined,
           asset:presentationAssetReference(r.target) || undefined,
@@ -833,6 +861,7 @@
         r.target !== groupChip.control && owner(before) !== owner(after) &&
         fixed(before.filter(name => !name.startsWith('reactionMe_'))) ===
           fixed(after.filter(name => !name.startsWith('reactionMe_')));
+      result.innerOwner = !!innerOwnerClass;
       if (innerOwnerClass && groupSafe()) {
         return {...result,category:'verified decorative presentation'};
       }
@@ -844,8 +873,8 @@
       if (presentation && r.target instanceof Element &&
           (decorativeAttribute(r.target, r.attributeName, true) ||
             (groupAttributePresentation && r.attributeName === 'aria-label' &&
-              innerOwnershipPresentation(prior, r.target))) &&
-          (groupAttributePresentation ? groupSafe() : !decorativeFailure(layer, formatting, budget, true))) {
+              (result.innerOwner = innerOwnershipPresentation(prior, r.target)))) &&
+          (groupAttributePresentation ? groupSafe() : layerSafe())) {
         return {...result,category:'verified decorative presentation',
           fragment:localVectorReference(r.target) || undefined,
           asset:presentationAssetReference(r.target) || undefined,
@@ -869,6 +898,7 @@
         // presentation references must use the same acceptance rule as insertion.
         const removedPresentation = !!(cleanup && root.matches?.(layerSelector));
         const temporaryRoot = groupPresentation && temporaryGroupRoot(prior, root);
+        if (temporaryRoot) result.temporaryRoot = true;
         const failure = temporaryRoot ? temporaryPresentationFailure(root, prior, budget) :
           decorativeFailure(root,formatting ||
           (cleanup?.formatting && cleanup.parent === r.target && root.matches(layerSelector) &&
@@ -946,21 +976,21 @@
     const img = single(all(control, 'img'));
     if (!shown(img) || control.hasAttribute('aria-labelledby') || img.closest('button,[role="button"]') !== control ||
         control.querySelector('svg,canvas,video,picture,object,[role="img"]:not(img)') || img.hasAttribute('srcset')) {
-      return {reason:reactionReason.identity};
+      return {reason:reactionReason.identity,rule:'artwork visibility or competing representation'};
     }
     const name = img.alt;
     const emoji = artworkKey(img.getAttribute('src'), name, counted);
     if (!name || !emoji || (img.currentSrc && artworkKey(img.currentSrc, name, counted) !== emoji)) {
-      return {reason:reactionReason.identity};
+      return {reason:reactionReason.identity,rule:'asset or glyph mismatch'};
     }
     const custom = emoji.startsWith('custom/');
     // A rendered asset ID must agree byte-for-byte with both URL identities.
     if (img.hasAttribute('data-emoji-id') ||
         (custom ? !img.currentSrc || emoji !== 'custom/' + img.dataset.id : img.hasAttribute('data-id'))) {
-      return {reason:reactionReason.identity};
+      return {reason:reactionReason.identity,rule:'asset identifier mismatch'};
     }
     const identityClass = custom ? 'custom asset' : 'Unicode sequence';
-    if (!custom && img.hasAttribute('data-name') && img.dataset.name !== name) return {reason:reactionReason.identity};
+    if (!custom && img.hasAttribute('data-name') && img.dataset.name !== name) return {reason:reactionReason.identity,rule:'Unicode name mismatch'};
     if (!counted) {
       // A counted control with a damaged instruction must never be admitted
       // by the older explicit-variant fixture shape.
@@ -972,7 +1002,7 @@
         const variant = /^(normal|super) reaction$/i.exec(label.slice(prefix.length))?.[1].toLowerCase();
         return variant ? {emoji, identityClass, variant} : {emoji, reason:reactionReason.variant};
       }
-      return label === name ? {emoji, reason:reactionReason.variant} : {reason:reactionReason.identity};
+      return label === name ? {emoji, reason:reactionReason.variant} : {reason:reactionReason.identity,rule:'uncounted label mismatch'};
     }
 
     const [, description, numeral, superCount, noun, action] = counted;
@@ -981,15 +1011,15 @@
         !group.matches('div:not([role],[tabindex]):is(' + chipSelector + ')') ||
         !control.matches('div[role="button"][tabindex="0"][aria-expanded="false"]:is([class^="reactionInner_"],[class*=" reactionInner_"])') ||
         single(all(group, 'button,[role="button"]')) !== control || control.querySelector(nestedReactionEvidence + ',a,[tabindex]')) {
-      return {reason:reactionReason.structure};
+      return {reason:reactionReason.structure,rule:'counted control placement'};
     }
     // The control describes the reaction. Its single ordinary image supplies the
     // identity. Optional descriptions may corroborate it but cannot override it.
-    if (!countedArtworkMatches(img, control, description, custom)) return {reason:reactionReason.identity};
+    if (!countedArtworkMatches(img, control, description, custom)) return {reason:reactionReason.identity,rule:'counted artwork mismatch'};
     const selected = action.startsWith('remove your ');
     if (selected !== (pressed === 'true') ||
-        selected !== group.matches('[class^="reactionMe_"],[class*=" reactionMe_"]')) return {reason:reactionReason.conflict};
-    if (control.getAttribute('aria-disabled') !== 'false' || !enabled(control)) return {reason:reactionReason.state};
+        selected !== group.matches('[class^="reactionMe_"],[class*=" reactionMe_"]')) return {reason:reactionReason.conflict,rule:'counted instruction, pressed or group owner'};
+    if (control.getAttribute('aria-disabled') !== 'false' || !enabled(control)) return {reason:reactionReason.state,rule:'counted control disabled'};
     const count = single(all(control, '[class^="reactionCount_"],[class*=" reactionCount_"]'));
     if (!shown(count) || count.parentElement !== control || count.contains(img) || count.closest('[aria-hidden="true"]') ||
         count.innerText.trim() !== numeral || (numeral === '1') !== (noun === 'reaction')) return {reason:reactionReason.count};
@@ -1045,11 +1075,11 @@
   function readReaction(control) {
     const group = control.closest(reactionSelector);
     const pressed = control.getAttribute('aria-pressed');
-    if (!['true','false'].includes(pressed)) return {reason:reactionReason.state};
+    if (!['true','false'].includes(pressed)) return {reason:reactionReason.state,rule:'pressed unavailable'};
     const mine = reactionOwner(group);
     if ((mine && pressed !== 'true') || ['aria-pressed','aria-selected','aria-checked'].some(attr =>
       group.hasAttribute(attr) && group.getAttribute(attr) !== pressed) || ['aria-selected','aria-checked'].some(attr =>
-      control.hasAttribute(attr) && control.getAttribute(attr) !== pressed)) return {reason:reactionReason.conflict};
+      control.hasAttribute(attr) && control.getAttribute(attr) !== pressed)) return {reason:reactionReason.conflict,rule:'selection attributes or group owner'};
     return {...reactionIdentity(control,group,pressed), control, group, mine, strip:control.closest(stripIdSelector),
       accessories:control.closest(accessorySelector), enabled:enabled(control), pressed};
   }
@@ -1132,7 +1162,9 @@
       for (const chip of verified) chip.blockedReason = reactionReason.structure;
       verified.length = 0;
     }
-    return {verified, groups, readings, reasons, simplified, ambiguousSelectedIdentity, boundStrip};
+    return {verified, groups, readings, reasons, simplified, ambiguousSelectedIdentity, boundStrip,
+      rule:groups.length !== localGroups.length ? 'row region' : missing ? 'unreadable group' :
+        !boundStrip && groups.length ? 'strip unbound' : undefined};
   }
   // Rebinding requires the complete, uniquely message-bound strip. Older
   // row-local controls remain eligible only under the original exact binding.
@@ -1409,5 +1441,5 @@
     accountSources, rowSelectors,
     headerSelector, toolbarSelector, headerRegions, dmHeaderEvidence, channelIconNames, reactionPlacement, controls,
     rowId, nested, historySelector, panelSelector, stripSelector, profileSelector, settingsSelector, wrapperSelector,
-    composerSelector, reactionSelector, messageWrapper, addReaction, animationObserved, artworkChange, rememberLayers, seedLayers, decorativeState, presentationLayersSafe, verifiedGroupsSafe, temporaryGroupShape, layerSelector, reactionOwner});
+    composerSelector, reactionSelector, messageWrapper, addReaction, animationObserved, artworkChange, rememberLayers, seedLayers, decorativeState, presentationLayersSafe, verifiedGroupsSafe, temporaryGroupShape, layerSelector, reactionOwner, attributeKind, animationClass});
 })();

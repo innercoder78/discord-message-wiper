@@ -2111,6 +2111,8 @@ def review_animation_checks(browser):
                 assert detail["previous"] and detail["verifiedLayer"] and detail["nested"]
                 assert detail["unmarkedLayer"] and not detail["formatting"]
                 assert detail["effect"] == "nested" and detail["content"] == "unmarked presentation reference"
+                assert detail["referenceKinds"]["asset"] and detail["referenceKinds"]["fragment"]
+                assert detail["evaluated"] and detail["added"][0]["svg"]
                 assert sample["element"] == "vector" and sample["depth"] == 4
                 assert sample["visited"] == sample["elements"] == 32 and sample["truncated"]
                 blob = str(events)
@@ -3001,6 +3003,9 @@ def review_animation_checks(browser):
         page.mouse.move(1, 1)
         advance(160)
         assert_stable(before, identities, False)
+        vector = ev(attempt + ".events.find(e=>e.structure?.added.some(n=>n.svg && n.use && n.image))")
+        assert vector["structure"]["referenceKinds"]["fragment"] and vector["structure"]["referenceKinds"]["asset"]
+        assert vector["structure"]["temporaryRoot"] and vector["structure"]["evaluated"]
         done("settled review holds through SVG with use or image and animation class")
 
         start(owner_markup, True, multiple=True)
@@ -3017,6 +3022,7 @@ def review_animation_checks(browser):
         page.mouse.move(1, 1)
         advance(160)
         assert_stable(before, identities, False)
+        assert ev(attempt + ".events.some(e=>e.category==='presentation hold count drift')")
         done("temporary control-count difference under the verified group stays held")
 
         start(owner_markup, True, multiple=True)
@@ -3147,6 +3153,12 @@ def review_animation_checks(browser):
             recovered, recovered_counts, recovered_identities = assert_stable(
                 before, identities, False)
             assert recovered_identities == identities
+            if record:
+                row = ev(attempt + ".rows.find(r=>r.firstActivity)")
+                assert row["firstActivity"]["ownership"] == "peer" and not row["firstActivity"]["selected"]
+                assert row["lastAcceptedHold"]["innerPresentation"] and row["lastAcceptedHold"]["originalsUnchanged"]
+                assert row["hold"]["reason"] == "no temporary shape"
+                assert any(m["innerClass"] and not m["owner"] for m in row["markersAtBinding"])
             done(f"peer Super Reaction ownership class stays held on automatic animation · recording {record}")
 
         for record in (True, False):

@@ -2,9 +2,62 @@
 ((inspect) => {
   'use strict';
   if (globalThis.discordWiperDiagnostics) return;
-  let recorded, route;
+  let recorded, route, scope;
+  // Only adjacent verified attempts share a namespace. Invalidate on navigation
+  // even if the user later returns to exactly the same path.
+  function invalidate() { scope = undefined; }
+  let watching = false;
+
+  function correlate(bound, attempt) {
+    if (!watching) {
+      window.navigation?.addEventListener('navigate', invalidate);
+      window.addEventListener('popstate', invalidate);
+      window.addEventListener('pagehide', invalidate);
+      watching = true;
+    }
+    const {operator,guild,channel,peer,list,self} = bound;
+    const same = scope && scope.scan + 1 === attempt.documentScan && scope.operator === operator &&
+      scope.guild === guild && scope.channel === channel && scope.peer === peer &&
+      scope.list.deref() === list && scope.self.deref() === self;
+    if (!same) {
+      scope = {operator,guild,channel,peer,list:new WeakRef(list),self:new WeakRef(self),
+        nodes:new WeakMap(), identities:new Map(), next:0};
+    }
+    scope.scan = attempt.documentScan;
+    attempt.correlation = same ? 'adjacent' : 'unavailable';
+    // Strings are established scoped identities, never serialized. Elements
+    // get independent weak references so replacement can be distinguished.
+    return key => {
+      if (!scope || scope.scan !== attempt.documentScan || !key) return null;
+      const table = typeof key === 'string' ? scope.identities : scope.nodes;
+      if (!table.has(key)) {
+        if (scope.next >= 2048 || key.length > 160) {
+          attempt.completeness.correlationExhausted = true;
+          return null;
+        }
+        table.set(key,++scope.next);
+      }
+      return table.get(key);
+    };
+  }
   function latest() {
-    if (route !== location.pathname) recorded = undefined;
+    if (route !== location.pathname) {
+      recorded = undefined;
+      invalidate();
+    }
+    if (recorded?.executionDiagnostics) {
+      const current = recorded.executionDiagnostics;
+      try {
+        recorded.summary = globalThis.summarizeWiperAttempt(current,recorded.previousAttempts.at(-1));
+        recorded.summary.historyOmitted = recorded.historyOmitted.attempts;
+        recorded.summary.incomplete ||= recorded.historyOmitted.attempts > 0 ||
+          !!recorded.omittedNodeVisits || !!recorded.messages?.omitted;
+        current.summary = recorded.summary;
+      } catch {
+        current.completeness.collectionFailures++;
+        recorded.summary = {incomplete:true,reason:'summary unavailable'};
+      }
+    }
     return recorded;
   }
   function snapshot() {
@@ -18,11 +71,11 @@
       recorded.currentSnapshot = passive.report;
     } else {
       route = location.pathname;
-      recorded = {...passive.report, inspection:passive.status, executionDiagnostics:null};
+      recorded = {...passive.report, inspection:passive.status, reportType:'passive snapshot', executionDiagnostics:null};
     }
     return {status:'complete', report:recorded};
   }
-  globalThis.discordWiperDiagnostics = Object.freeze({snapshot:collect, latest,
+  globalThis.discordWiperDiagnostics = Object.freeze({snapshot:collect, latest, correlate, invalidate,
     begin(trace) {
       const passive = snapshot();
       // Include panel reopens on this route. A passive snapshot on its own
@@ -41,8 +94,9 @@
         omitted.surfaceChanges += drop.surfaceChangesOmitted;
       }
       trace.report.attempt = retry ? previous.executionDiagnostics.attempt + 1 : 1;
+      trace.report.completeness.snapshot = passive.status;
       route = location.pathname;
-      recorded = {...passive.report, schemaVersion:2, inspection:passive.status, historyLimit,
+      recorded = {...passive.report, reportType:'recorded scan', schemaVersion:2, inspection:passive.status, historyLimit,
         historyOmitted:omitted,previousAttempts:prior,executionDiagnostics:trace.report};
       return recorded;
     }

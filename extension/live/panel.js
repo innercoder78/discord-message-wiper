@@ -79,13 +79,15 @@
       resetConsent();
       session.command(msg);
     });
-    function refreshConsent() {
+    function refreshConsent(cleared = false) {
       start.disabled = blocked || !keys.length || !ack.checked || typed.value !== 'DELETE';
+      if (settings.recordDiagnostics) session?.consent?.(cleared === true,start.disabled,!!blocked,
+        ack.checked,typed.value === 'DELETE');
     }
     function resetConsent() {
       ack.checked = false;
       typed.value = '';
-      refreshConsent();
+      refreshConsent(true);
     }
     review.addEventListener('input', refreshConsent);
     const progress = add(panel,'div');
