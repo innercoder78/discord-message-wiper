@@ -240,21 +240,65 @@
       }
     }
 
+    // Keep filtered old values separate from the observer that makes
+    // production decisions. Drain only in lockstep with its deliveries.
+    let scopeHistory;
+    function watchScopeHistory(candidate) {
+      const attributes = ['class','style','hidden','inert','disabled','aria-disabled','aria-hidden',
+        'aria-readonly','contenteditable','aria-selected','aria-current','aria-expanded','href','src','srcset','id'];
+      try {
+        scopeHistory = new MutationObserver(() => {});
+        const roots = new Set(candidate.scope.slice(0,16));
+        if (roots.size < candidate.scope.length) trace.report.completeness.structuralTruncations++;
+        const options = {attributes:true,attributeOldValue:true,attributeFilter:attributes};
+        for (const root of roots) scopeHistory.observe(root,{...options,subtree:true});
+        const seen = new Set();
+        for (const el of [bound.nav,bound.composer,bound.self,bound.list]) {
+          let depth = 0;
+          for (let p = el; p && !seen.has(p); p = p.parentElement) {
+            if (++depth > 24) { trace.report.completeness.structuralTruncations++; break; }
+            seen.add(p);
+            if (!roots.has(p)) scopeHistory.observe(p,options);
+          }
+        }
+      } catch {
+        stopScopeHistory();
+        trace.report.completeness.collectionFailures++;
+      }
+    }
+    function stopScopeHistory() {
+      scopeHistory?.disconnect();
+      scopeHistory = null;
+    }
+
+    // Only pass the record that won the production check. A prior delivery
+    // can veto quarantine without ever reaching inspectSuccessor.
+    function recordScope(candidate,records,record,branch,anchor) {
+      trace?.record('scopeConflict',candidate,bound,records,record,branch,anchor,
+        observation?.stage || state,observation?.confirmed.has(candidate.host) || recovered.has(candidate),
+        observation?.quarantine.has(candidate) || false,recovered.has(candidate));
+    }
     // Inspect the entire delivery, including removed roots and id values
     // overwritten again before delivery. No diagnostic sampling limits apply.
     function contextConflict(candidate,records,replacement) {
       const {scope,identities,host} = candidate;
       for (const r of records) {
-        if (scope.some(el => el.contains(r.target)) ||
-            (r.type === 'attributes' && (r.target.contains(bound.nav) ||
-              r.target.contains(bound.composer) || r.target.contains(bound.self) ||
-              r.target.contains(bound.list)))) return 'scope mutation';
+        const region = scope.find(el => el.contains(r.target));
+        const ancestor = !region && r.type === 'attributes' &&
+          [bound.nav,bound.composer,bound.self,bound.list].find(el => r.target.contains(el));
+        if (region || ancestor) {
+          if (trace) recordScope(candidate,records,r,region ? 'region' : 'attribute ancestor',region || ancestor);
+          return 'scope mutation';
+        }
         if (r.attributeName === 'id' && (identities.has(r.oldValue) || identities.has(r.target.id))) {
           return 'identity mutation';
         }
         for (const root of r.removedNodes) {
-          if (scope.some(el => root.contains(el)) || root.contains(host.row) ||
-              (candidate.head && root.contains(candidate.head))) return 'monitored ancestor removed';
+          const removed = scope.find(el => root.contains(el));
+          if (removed || root.contains(host.row) || (candidate.head && root.contains(candidate.head))) {
+            if (trace && removed) recordScope(candidate,records,r,'region removed',removed);
+            return 'monitored ancestor removed';
+          }
         }
         for (const root of [...r.addedNodes,...r.removedNodes]) {
           if (!(root instanceof Element)) continue;
@@ -303,7 +347,7 @@
 
     function reportRegroup(candidate,decision,reason) {
       const {host,attempts,avatarReady,waiting,conflict,head} = candidate;
-      trace?.record('regroup',host.row,{decision,reason,attempts,waiting,conflict,
+      trace?.record('regroup',candidate,bound,observation.stage,{decision,reason,attempts,waiting,conflict,
         qualified:!!head,ready:!!avatarReady,held:decision === 'accepted'});
     }
     function rejectRegroup(candidate,reason) {
@@ -488,10 +532,10 @@
       }
     }
 
-    function drainDiscovery() {
+    function drainDiscovery(source = 'discovery drain') {
       const pass = observation;
       const records = observer.takeRecords();
-      if (records.length) mutations(records);
+      if (records.length) mutations(records,source);
       return observation === pass && state === 'scanning';
     }
 
@@ -514,6 +558,9 @@
           return;
         }
         const loss = records.some(r => r.target === parent && [...r.removedNodes].includes(heading));
+        if (candidate.conflict === 'scope mutation' && trace) {
+          recordScope(candidate,records,null,'stored',null);
+        }
         if (!loss && !candidate.conflict) {
           candidate.conflict = contextConflict(candidate,records);
           for (const r of records) {
@@ -610,8 +657,20 @@
     function currentHeader(t) {
       return observation?.headers.get(t.header)?.header || t.header;
     }
-    function mutations(records) {
+    // A global stop can precede inspectHeading. Identify it separately
+    // from a candidate veto and from the blanket publication drain.
+    function scopeStop(records,branch,record,anchor) {
+      if (!trace) return;
+      for (const candidate of observation?.headings || []) {
+        if (candidate.nestedTime && !observation.retired.has(candidate.host)) {
+          recordScope(candidate,records,record,branch,anchor);
+        }
+      }
+      for (const candidate of recovered) recordScope(candidate,records,record,branch,anchor);
+    }
+    function mutations(records,source = 'observer') {
       if (!bound) return;
+      if (observation || recovered.size) trace?.record('scopeBatch',records,source,scopeHistory);
       const trial = observation?.trial;
       if (observation) sampleFocus();
       if (observation) trace?.record('headingMutations',records,observation.stage);
@@ -657,7 +716,13 @@
         }
       }
       const anchors = [bound.list,bound.main,bound.nav,bound.panel,bound.self,bound.composer];
-      if (records.some(r => Array.from(r.removedNodes).some(n => anchors.some(a => n.contains(a))))) {
+      let removedAnchor;
+      const removedControl = records.find(r => Array.from(r.removedNodes).some(n => {
+        removedAnchor = anchors.find(a => n.contains(a));
+        return removedAnchor;
+      }));
+      if (removedControl) {
+        if (trace) scopeStop(records,'control removed',removedControl,removedAnchor);
         expire('Conversation controls were replaced. Scan again.',undefined,'removed monitored ancestor');
         return;
       }
@@ -695,9 +760,12 @@
       const watched = reviewing ? plan :
         ['paused','running'].includes(state) ? queue.slice(index + (phase === 'outcome' && !checkingReaction ? 1 : 0)) : [];
       const removed = records.flatMap(r => [...r.removedNodes]);
-      if ((observation || watched.some(t => t.kind === 'reaction')) && rewrites.some(r =>
+      const repeatedScope = (observation || watched.some(t => t.kind === 'reaction')) && rewrites.find(r =>
           ['href','src','contenteditable','aria-current','aria-selected','aria-readonly','aria-disabled','disabled','inert'].includes(r.attributeName) &&
-          [bound.composer,bound.nav,bound.self,bound.panel].some(el => el.contains(r.target)))) {
+          [bound.composer,bound.nav,bound.self,bound.panel].some(el => el.contains(r.target)));
+      if (repeatedScope) {
+        if (trace) scopeStop(records,'repeated scope attribute',repeatedScope,
+          [bound.composer,bound.nav,bound.self,bound.panel].find(el => el.contains(repeatedScope.target)));
         expire('Conversation, account or access evidence changed during verification. Scan again.',undefined,'repeated scope attribute');
         return;
       }
@@ -783,7 +851,7 @@
         }
       } catch (error) { expireError(error); }
     }
-    const observer = new MutationObserver(mutations);
+    const observer = new MutationObserver(records => mutations(records));
     observer.observe(document.documentElement, {subtree:true, childList:true, attributes:true, characterData:true});
     observer.observe(document,{subtree:true,attributes:true,attributeFilter:['id'],attributeOldValue:true});
     function navigation() { if (bound) expire('Conversation or tab changed. Scan again.','navigation or visibility change'); }
@@ -1190,6 +1258,7 @@
     }
     const matchesChip = (...args) => !chipDifference(...args);
     function releaseReview() {
+      stopScopeHistory();
       for (const candidate of recovered) stopPreceding(candidate);
       recovered.clear();
       for (const row of reviewStrips.keys()) forgetStrip(row);
@@ -1699,7 +1768,7 @@
       suspension.nextSample = null;
       try {
         const records = observer.takeRecords();
-        if (records.length) mutations(records);
+        if (records.length) mutations(records,'animation drain');
         if (!suspension) return;
         checkScope();
         checkAnimation([],true);
@@ -1733,6 +1802,8 @@
       if (initial && recovered.size) {
         const pending = observer.takeRecords();
         if (pending.length) {
+          trace?.record('scopeBatch',pending,'publication drain',scopeHistory);
+          scopeStop(pending,'pending publication',null,null);
           for (const candidate of recovered) trace?.record('preceding',candidate,
             precedingWrites(candidate.head,pending),'finalization','pending publication mutation');
           d.reject('Evidence changed during review publication. Scan again.','pending publication mutation');
@@ -1797,7 +1868,7 @@
     function scan(settings) {
       // Pending records belong to the old review, never its successor.
       const records = observer.takeRecords();
-      if (records.length) mutations(records);
+      if (records.length) mutations(records,'retry drain');
       if (state === 'review') log('review superseded', () => ({state}));
       releaseReview();
       state = 'settings';
@@ -1938,7 +2009,7 @@
       function finish() {
         const reactionExclusions = {};
         if (observation) {
-          if (!drainDiscovery()) return;
+          if (!drainDiscovery('finalization drain')) return;
           const readings = new Map();
           for (const host of reactionHosts) {
             const reading = d.reactions(hostFor(host));
@@ -1958,13 +2029,14 @@
           }
           plan = plan.filter(t => !observation.excluded.has(t));
           if (recovered.size) {
-            if (!drainDiscovery()) return;
+            if (!drainDiscovery('finalization drain')) return;
             checkScope();
             for (const candidate of recovered) {
               const issue = inventoryFailure(candidate,d.reactions(hostFor(candidate.host)));
               if (issue) d.reject('Regrouped reactions changed. Scan again.',issue,candidate.host.row);
             }
           }
+          if (!recovered.size) stopScopeHistory();
           finishObservation('finalization');
         }
         for (const [row,reasons] of reasonsByHost) {
@@ -2124,6 +2196,7 @@
           }
         }
       }
+      if (trace && nested.size) watchScopeHistory(nested.values().next().value);
       trace?.record('headingWatch',headings,nodes,bound,filter);
       // Irreversible within this scan. Neither later mutations nor a visit
       // still scheduled on the original snapshot may rediscover this host.
@@ -2520,7 +2593,7 @@
         }
         if (msg.cmd === 'start' && state === 'review' && !suspension && msg.revision === revision) {
           const pending = observer.takeRecords();
-          if (pending.length) mutations(pending);
+          if (pending.length) mutations(pending,'start drain');
           if (state !== 'review' || suspension || msg.revision !== revision) {
             log('start blocked', () => ({reason:suspension ? 'animation' : 'review changed'}));
             return;

@@ -511,6 +511,16 @@ If closure precedes observer delivery or conflicting evidence prevents identific
 
 **Next inspection.** In a refreshed controlled DM, leave the profile sidebar visible. Enable recording, both operations and Everything, supply the exact Display Name and open review once. Let the scan settle without interacting. Compare loaded, eligible and held counts. If it stops, use **Scan again** in that same panel once. Close and export in the same conversation. Check attempt numbers, focus, offsets, comparison category and holds. Separately open, cancel, select and clear both date fields. Never confirm or start an action. Share only sanitized counts and categories. Live compatibility and release remain unverified.
 
+## Diagnosing scope conflicts during DM regrouping
+
+**Release notes for controlled testing.** Version 2.0.0 adds optional local evidence of the first scope mutation affecting a watched peer row. Recording remains off by default. Scope rejection, recognition, holds, preparation, admission, review monitoring, consent and execution are unchanged. The [report guide](reaction-diagnostics.md#scope-conflicts-during-regrouping) gives the paths and a single review-only Brave check.
+
+Two first scans on merged PR #73 expanded from 10 to 12 rows. Heading loss near 800 ms was followed by a scope rejection with zero attempts in recognition or settling. The available later account, access, author, timestamp and reaction readings matched. Neither recording established which mutation triggered rejection. Initial strip animation is separate.
+
+**Why zero attempts can occur.** The session watches simplified nested headings before interactive promotion. An earlier observer delivery can make `inspectHeading` store the result of `contextConflict`. The heading-loss entry begins only when the original H3 disappears. A stored conflict can then stop `quarantine` before `inspectSuccessor` increments its counter or the preceding-group guard becomes relevant. The rejection time alone cannot date that write. The [offline reproduction](../tests/README.md#first-scope-conflict) confirms this ordering with a synthetic header change.
+
+The recorder now associates the winning record with its original row at the point of decision. It distinguishes overlapping regions and ancestors, structural changes and available same-delivery attribute history. Independent readings and later outcomes stay separate. A global stop can also precede candidate inspection. No new production exception follows from any observation. A subsequent implementation decision depends on identifying the actual live mutation and proving its effects. Signed-in Brave compatibility, live actions and release approval remain unverified.
+
 ## Verified peer regrouping
 
 **Release notes for controlled testing.** Version 2.0.0 can retain already recognized reactions when Discord converts a simplified peer group start into a continuation during the first DM scan. They remain held. No new row enters the scan. An independently verified text color change or unrelated Super Reaction glow on the preceding message can now survive review. Settings, execution admission, confirmation, the single-target gate and release holds are unchanged.

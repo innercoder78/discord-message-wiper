@@ -65,6 +65,27 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 
 ## Recorded validation
 
+### First scope conflict
+
+**Baseline reproduction.** Four probes ran against the unchanged extension at `94f28c837a69cad2869861f6ffa76fe62102987c`. The intercepted expanded-history DM used real Chromium observer deliveries, a controlled clock, the profile sidebar, Everything and both operations. A single synthetic header attribute write was scheduled 10 or 160 ms after first positioning. Promotion was scheduled at 30 ms. History expanded from 10 to 12 rows. Each run kept six eligible messages, reviewed four reactions, excluded two and dispatched nothing.
+
+| Launch | Earlier delivery in ms | Heading removal and rejection in ms | Stage at rejection |
+| --- | --- | --- | --- |
+| Immediate | 508 or 658 | 768 | Recognition |
+| Partially scrolled | 485 or 635 | 735 | Settling |
+
+All four baseline reports showed matching removal and final scope readings, a scope mutation and zero recovery attempts. No preceding classification or originating record explained the rejection. The fixture demonstrates how an earlier conflict can be stored. It cannot identify the actual Brave mutation.
+
+**Regression coverage.** The new 40 checks in `first_scan.py` assert [retained scope evidence](../docs/reaction-diagnostics.md#scope-conflicts-during-regrouping) separately for simultaneous candidates. They verify promotion and confirmation state, the first and subsequent writes, timing, independent checks and the zero-attempt veto. Both launch patterns compare recorded and unrecorded targets and totals, including the absence of the additional observer registration when disabled.
+
+The cases cover direct and nested targets, overlapping ancestors, text, inserted and removed roots, replacement and movement, redundant and reversed writes, unavailable history, changed operator, missing selection and disabled access. They include a conflict after 100 unrelated records, conversion, quarantine, stabilization, preparation, pending publication, established review, Start and retry drains. The first veto survives more than 5,719 evicted events, closure and retry. Cancellation and navigation keep their existing boundaries. Privacy assertions inspect serialized attempts including previous attempts. All new scenarios require zero dispatches. Existing regrouping, preceding-message paint, spontaneous Super Reaction recovery and negative decision assertions remain in force.
+
+**Windows validation.** Python 3.13.17, Playwright 1.66.0 and sandboxed Chrome for Testing 160.0.8195.19 used the full Playwright Chromium executable path in the process environment, disposable profiles and intercepted offline fixtures.
+
+- `python -X utf8 tests/run.py` passed 2,006 checks with zero failures, up from 1,966. First-scan coverage grew from 331 to 371. All 339 review-animation and 96 lifecycle checks passed. The 108 intercepted production scenarios recorded zero automated clicks.
+- `python -X utf8 tests/installed.py` passed all 26 headed checks with zero failures. Both full suites completed on their first run. During fixture development one baseline timer fired before scanning and two focused runs stopped on test timing assumptions. The probes now schedule from positioning, distinguish the transition to settling and allow a retry to finish before checking idle state.
+- Syntax passed for 17 JavaScript and 10 Python files. Manifest JSON, MV3 permissions, privacy and resource checks, the 16-file package allowlist and byte comparison, five PNG dimensions and checksums, MIT license and Git whitespace checks passed. No repository workflows were present. Offline results do not establish signed-in Brave compatibility.
+
 ### Verified regrouping
 
 On unchanged `990166cacea75d5fbcc7c74333347a7345aff2df`, all 237 first-scan checks passed. Both valid 10-to-12 expansions below reproduced the original two exclusions. The same fixtures now verify the following results. Each keeps six eligible messages and dispatches zero actions.
