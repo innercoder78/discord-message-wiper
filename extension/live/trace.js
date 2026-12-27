@@ -346,7 +346,7 @@
         headingContinuity:'conflicting'
       };
       sample.blockers = Object.keys(proofs).filter(key => proofs[key] !== 'matched');
-      sample.wouldRecover = !sample.blockers.length;
+      sample.originalBindingIntact = !sample.blockers.length;
       return sample;
     }
     function changes(w,records,stage) {
@@ -683,6 +683,13 @@
       life.phase = counts.suspended ? 'suspension' : 'review';
       life.review = counts.suspended ? 'suspended' : 'open';
       life.revision = counts.revision;
+      for (const entry of retained.headingLosses || []) {
+        const result = entry.recovery;
+        if (result?.decision !== 'accepted') continue;
+        const members = plan.filter(t => ref(t.row) === entry.row);
+        result.monitored = members.some(t => !!strips.get(t.row)?.strip);
+        result.held = !!members.length && members.every(t => targets[plan.indexOf(t)].held);
+      }
       const blocks = [];
       if (counts.suspended) blocks.push('animation');
       if (!counts.admitted) blocks.push('zero admitted');
@@ -761,6 +768,9 @@
           if (!e.ready) finding('preparation',e.invalidation || e.reason,e.row,result);
           break;
         }
+        case 'peer reactions quarantined':
+          if (r) r.heading = e;
+          break;
         case 'preliminary heading checked':
         case 'peer reactions excluded':
         case 'heading changed':
@@ -823,6 +833,24 @@
           break;
         case 'review recovered': animation.recoveries++; break;
         case 'review invalidated':
+        case 'scan cancelled':
+          for (const entry of retained.headingLosses || []) {
+            const result = entry.recovery ??= {monitored:false};
+            const reason = e.comparison || e.type;
+            if (result.decision === 'accepted') {
+              result.monitored = false;
+              result.invalidated ??= {ms:e.ms,reason};
+            } else if (result.decision !== 'rejected') {
+              Object.assign(result,{decision:'rejected',failure:reason,ms:e.ms});
+            }
+          }
+          if (e.type === 'scan cancelled') {
+            life.scan = 'cancelled';
+            if (r?.position === 'requested') r.position = 'interrupted';
+            missing.interrupted = true;
+            retained.interruption = e;
+            break;
+          }
           duration('invalidated');
           for (const row of rows) {
             if (row.rowMonitored) row.rowMonitored = null;
@@ -842,12 +870,6 @@
           }
           if (!report.stripFailure && retained.lastDecisive?.phase !== 'admission') finding(e.stage,e.comparison === 'verification invalidated' ? e.reason : e.comparison,e.row,
             {decision:e.reason});
-          break;
-        case 'scan cancelled':
-          life.scan = 'cancelled';
-          if (r?.position === 'requested') r.position = 'interrupted';
-          missing.interrupted = true;
-          retained.interruption = e;
           break;
         case 'review closed':
         case 'review superseded':
@@ -877,6 +899,20 @@
       observe,comparison,failedVisit,review,event,duration,
       headingWatch:headings.watch,headingMutations:headings.mutations,headingCheck:headings.check,
       headingFinish(stage) { headings.finish(stage); },
+      regroup(row,status) {
+        const entry = retained.headingLosses?.find(e => e.row === ref(row));
+        if (!entry) return;
+        const result = entry.recovery ??= {monitored:false};
+        if (status.decision === 'quarantined') result.quarantined = true;
+        if (status.reason && !result.failure) {
+          result.failure = status.reason;
+          if (result.quarantined) {
+            disposition(entry.row,status.reason);
+            finding('heading',status.reason,entry.row);
+          }
+        }
+        Object.assign(result,status,{ms:elapsed()});
+      },
       viewport(stage,stable,samples,required,span) {
         (life.viewport ??= {})[stage] = {stable,samples,required,spanMs:Math.round(span)};
       },

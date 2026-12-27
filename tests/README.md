@@ -65,11 +65,33 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 
 ## Recorded validation
 
+### Verified regrouping
+
+On unchanged `990166cacea75d5fbcc7c74333347a7345aff2df`, all 237 first-scan checks passed. Both valid 10-to-12 expansions below reproduced the original two exclusions. The same fixtures now verify the following results. Each keeps six eligible messages and dispatches zero actions.
+
+| Initial view | Change during discovery | Recognized | Reviewed | Held | Admitted reactions | Excluded reactions |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Immediate | Recognition | 6 | 6 | 6 | 0 | 0 |
+| Intermediate | Settling | 6 | 6 | 3 | 3 | 0 |
+| Preloaded | None | 6 | 6 | 0 | 6 | 0 |
+
+**Changed expectations.** The two expansions, the 1,970 offset case and the first scan in the reopen test previously required retirement, four reactions and no preparation for the affected pair. Now the original binding still retires. Only a witnessed insertion and exact nested-heading conversion with an adjacent new peer head, the same instant on a unique new marker and a stable original control inventory can restore the held pair to preparation. The first two expansions check stage, timing, unchanged controls and surviving anchors, no new targets, recording parity and retention after event eviction. Reopening and repeat scans keep the original holds. The historical node comparison is now `originalBindingIntact`, separate from the successor decision.
+
+**Rejection controls.** The original missing, late, invalid, competing and initially loaded groups still fail. New cases reject even a valid nonadjacent continuation, an insertion outside the removal delivery, a reverted write before loss, simultaneous or detached mutations, a conflict beyond the diagnostic sample and a pending reversal before publication. A pending avatar must load in time. The date case keeps the original row's last local millisecond with the preceding message outside the interval. A next-day replacement fails. Tests also cover unselected siblings, changes during preparation, pending Start mutations, stale commands after spontaneous animation and a variant change after a clean rescan. The installed toolbar checks exercise removal alone, qualifying regrouping and preloading separately.
+
+**Validation.** Windows with Python 3.13.17, Playwright 1.66.0 and sandboxed Chrome for Testing 160.0.8195.19. Both commands used the full Playwright Chromium executable path in the process environment, disposable profiles and intercepted offline fixtures.
+
+- `python -X utf8 tests/run.py` passed 1,915 checks with zero failures, up from 1,872. The 43 additions bring first-scan coverage to 280 checks. All 339 review-animation and 96 lifecycle checks passed. The 108 intercepted production scenarios recorded zero automated clicks.
+- `python -X utf8 tests/installed.py` passed 26 headed checks with zero failures. The extra case verifies native focus return and six holds after regrouping.
+- Syntax passed for 17 JavaScript files and 10 Python files. Manifest JSON, MV3 permissions, privacy and resource checks, 16-file allowlist and package bytes, five PNG dimensions and checksums, MIT license and Git whitespace checks passed. No repository workflows were present.
+
+These checks establish offline behavior only. Signed-in Brave and live actions remain unverified.
+
 ### Nested heading successor evidence
 
 On `2d3ba9039f905573c549ae20a2b2db7df6f2d636`, the unchanged extension passed 212 first-scan checks including six new reproductions. Real observer deliveries after nearest-edge positioning removed a nested H3, timestamp and avatar and inserted a time-bearing span under the same parent. The original row and wrapper survived without a local username. All six cases expanded from 10 to 12 rows and recognized six selections. A valid newly loaded peer head, an invalid boundary and two competing heads produced the same removal and exclusion in each launch pattern. That result is deliberate safety policy. The controlled reports do not identify which structure, if any, occurred in Brave.
 
-The final fixtures use Playwright's clock for a late focus-wait timer and the renderer delays. They keep normal geometry sampling, scrolling, observer delivery, discovery deadlines and preparation. Times below are milliseconds from the start of recording. All three views have six eligible messages.
+The PR #72 baseline fixtures use Playwright's clock for a late focus-wait timer and the renderer delays. They keep normal geometry sampling, scrolling, observer delivery, discovery deadlines and preparation. Times below are milliseconds from the start of recording. All three views have six eligible messages.
 
 | Initial view | History offset | Position and loss | Stage | Recognized | Reviewed | Held | Admitted reactions | Excluded reactions |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |

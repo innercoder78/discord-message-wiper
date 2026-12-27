@@ -608,17 +608,19 @@ def run():
             ui.click("Close review")
             print("PASS  installed first review with delayed history movement and three execution holds")
 
-            for preloaded in (False, True):
+            for case in ("removal","regrouping","preloaded"):
                 page.goto(url)
                 simplified_dm(page)
-                span_history(page, height=560, preloaded=preloaded, native=True)
+                preloaded = case=="preloaded"
+                change = "regroup()" if case=="regrouping" else "heading.remove()"
+                span_history(page, change=change, height=560, preloaded=preloaded, native=True)
                 page.evaluate("""window.focusEvents=[];
                     for (const type of ['blur','focus']) window.addEventListener(type,event=>{
                         if(event.isTrusted) focusEvents.push([type,document.hasFocus()]);
                     });""")
                 reopen()
                 launch("one-to-one", both=True, record=True)
-                ui.wait("Reactions: 6 eligible" if preloaded else "Peer heading changed during discovery")
+                ui.wait("Peer heading changed during discovery" if case=="removal" else "Reactions: 6 eligible")
                 text = ui.text()
                 assert page.evaluate("focusEvents") == [["blur",False],["focus",True]], page.evaluate("focusEvents")
                 assert page.evaluate("!actions.length && document.querySelector('header button').ariaLabel==='Hide User Profile'")
@@ -626,12 +628,17 @@ def run():
                     assert "Messages: 6 eligible" in text and "Reactions: 6 eligible" in text
                     assert "Rows: 12 inspected" in text
                     assert page.evaluate("!heading && !requests.length")
+                elif case=="regrouping":
+                    assert "Messages: 6 eligible" in text and "Reactions: 6 eligible" in text
+                    assert "6 held" in text and "Rows: 10 inspected" in text
+                    assert page.evaluate("""requests.length>0 && list.children.length===12 && row.isConnected &&
+                        row.previousElementSibling===older && !heading.isConnected && !stamp.isConnected""")
                 else:
                     assert "Messages: 6 eligible" in text and "Reactions: 4 eligible" in text
                     assert "4 held" in text and "Rows: 10 inspected" in text
                     assert page.evaluate("requests.length===1 && row.isConnected && !heading.isConnected && !stamp.isConnected")
                 ui.click("Close review")
-                print("PASS  installed SPAN heading with native focus return · preloaded", preloaded)
+                print("PASS  installed SPAN heading with native focus return ·", case)
 
             page.goto(url)
             reopen()
@@ -654,7 +661,7 @@ def run():
             assert not unexpected, unexpected
             print("PASS  installed popup focus handoff and direct recorded export after panel closure")
             browser.send("Browser.close")
-            print("25 installed checks, 0 failures")
+            print("26 installed checks, 0 failures")
 
 
 if __name__ == "__main__":

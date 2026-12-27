@@ -322,10 +322,9 @@
     }
     return exclude('Group continuity');
   }
-  // Identify two distinct peer presentations before positioning. Only the
-  // profile-link form can prove a successor. The nested time form can only
-  // identify a host to exclude if its heading disappears.
-  function discoveryHeading(host,bound) {
+  // Only a quarantined successor may be inspected before its avatar loads.
+  // A pending image can never supply the final heading proof.
+  function discoveryHeading(host,bound,allowLoading = false) {
     const {row,wrapper,header,author,stamp} = host;
     if (!bound.peer || author !== bound.peer || row !== host.authorRow || row.parentElement !== bound.list ||
         !wrapper?.matches(groupStart) || !wrapper.contains(stamp) || !matchesGroupHead(host,header.id) ||
@@ -333,10 +332,12 @@
     const owned = el => el.closest(rows) === row && !el.closest(content + ',' + surfaces);
     const heading = single(all(row,'h2,h3,[role="heading"]').filter(owned));
     const avatar = single(all(row,avatarSelector).filter(owned));
+    const loading = avatar && !avatar.complete;
     if (!heading || heading !== header.parentElement || !heading.matches('h3') ||
         !shown(avatar) || !wrapper.contains(avatar) || heading.contains(avatar) ||
-        avatar.hasAttribute('srcset') || !avatar.complete || !avatar.naturalWidth ||
-        avatar.src !== avatar.currentSrc || account(avatar) !== author ||
+        avatar.hasAttribute('srcset') || account(avatar) !== author ||
+        (loading ? !allowLoading || (avatar.currentSrc && avatar.src !== avatar.currentSrc) :
+          !avatar.naturalWidth || avatar.src !== avatar.currentSrc) ||
         heading.querySelector('button,[aria-pressed]')) return null;
     const links = all(row,'a[href]').filter(owned);
     const buttons = all(heading,'[role="button"]');
@@ -350,11 +351,36 @@
         single(all(heading,'time')) === stamp && stamp.id === 'message-timestamp-' + host.id &&
         uniqueId(stamp) && single(wrapper.getAttribute('aria-labelledby').split(/\s+/)
           .filter(token => token.startsWith('message-timestamp-'))) === stamp.id) {
-      return {heading,avatar,parent:heading.parentElement,nestedTime:true};
+      return {heading,avatar,parent:heading.parentElement,nestedTime:true,loading};
     }
     if (buttons.length || heading.contains(stamp) || heading.querySelector('time') ||
         single(links) !== header || account(header) !== author) return null;
     return {heading,avatar,parent:heading.parentElement};
+  }
+  // Reuse the complete continuation walk. Narrow this transition further
+  // to a single adjacent nested peer start and a single new row-owned time.
+  function regroupedPeer(original,bound,parent) {
+    const {row,wrapper,id,time,author,name} = original;
+    let reason;
+    const live = rowInfo(row,bound,issue => { reason = issue; });
+    if (!live || live.id !== id || live.wrapper !== wrapper || live.groupPath?.length !== 0 ||
+        live.authorRow !== row.previousElementSibling) return {failure:reason || 'continuation ancestry'};
+    const head = rowInfo(live.authorRow,bound);
+    const proof = head && discoveryHeading(head,bound,true);
+    if (!proof?.nestedTime || live.author !== author || live.name !== name ||
+        single(all(head.row,'[id^="message-username-"]')) !== live.header ||
+        single(all(head.row,'[class^="username_"],[class*=" username_"]'))?.parentElement !== live.header ||
+        head.row.matches('[role="separator"]') || head.row.querySelector('[role="separator"],[class*="divider_"]')) {
+      return {failure:'preceding peer evidence'};
+    }
+    const {stamp} = live;
+    if (stamp === original.stamp || !parent.contains(stamp) ||
+        !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(stamp.dateTime) ||
+        new Date(stamp.dateTime.slice(0,10)).toISOString().slice(0,10) !== stamp.dateTime.slice(0,10) ||
+        single(all(row,'time')) !== stamp || single(all(row,'[id^="message-timestamp-"]')) !== stamp ||
+        row.querySelector('[class*="edited_"],[id^="message-edited-"]') ||
+        stamp.dateTime !== original.stamp.dateTime || live.time !== time) return {failure:'sent time evidence'};
+    return {live,proof};
   }
   function reviewedHost(t,bound) {
     const fail = comparison => reject('Reviewed row, author or timestamp changed. Scan again.',comparison,t.row);
@@ -1436,7 +1462,7 @@
     return visible(surface, selector).filter(el => !el.closest(content + ',' + rows) && el.closest(surfaces) === surface);
   }
   globalThis.DiscordWiperDOM = Object.freeze({rows, surfaces, all, single, shown, enabled, visible, label, reject,
-    scope, sameScope, rowInfo, discoveryHeading, reviewedHost, reactions, exactChip, prepareReaction, reactionMutation, reactionReason, inspectMore, clickability, reactionHit, uniqueId, menuEvidence, boundToRow, surfaceControls, feedback,
+    scope, sameScope, rowInfo, discoveryHeading, regroupedPeer, reviewedHost, reactions, exactChip, prepareReaction, reactionMutation, reactionReason, inspectMore, clickability, reactionHit, uniqueId, menuEvidence, boundToRow, surfaceControls, feedback,
     EvidenceError, account, currentAccount, accountPanels, profileControls, activeRoute, selectedLinks, writableComposers,
     accountSources, rowSelectors, readRow, matchesGroupHead, groupStart, avatarSelector,
     headerSelector, toolbarSelector, headerRegions, dmHeaderEvidence, channelIconNames, reactionPlacement, controls,

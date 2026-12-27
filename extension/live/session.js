@@ -23,6 +23,7 @@
     let state = 'settings', phase, timer, deadline, remaining, opener, menu, dialog, outstanding;
     let observation, reviewSummary;
     const reviewStrips = new Map();
+    const recovered = new Set();
     const presentationMs = 1000, sampleMs = 50;
     // One shortened turn at a presentation deadline, one full turn and
     // one turn of scheduling slack. Mutations can reset the pair only.
@@ -212,6 +213,203 @@
       }
       return comparisons;
     }
+    // A complete promotion fixes the control inventory. No later presentation
+    // replacement, even one accepted by ordinary discovery, can refresh it.
+    function capturePromotion(candidate,reading) {
+      if (!candidate || candidate.original || reading.reasons.size || !reading.boundStrip) return;
+      const chips = reading.verified;
+      if (reading.boundStrip !== candidate.strip || !d.uniqueId(candidate.strip) || !chips.length || chips.length !== reading.readings.size ||
+          !chips.every(c => c.enabled && c.countedLabel && c.strip === candidate.strip)) {
+        candidate.conflict ??= 'incomplete original strip';
+        return;
+      }
+      candidate.original = {chips,parents:chips.map(c => c.group.parentElement)};
+      candidate.identities.set(candidate.strip.id,candidate.strip);
+    }
+    function inventoryFailure(candidate,reading) {
+      const {original,strip} = candidate;
+      if (reading.reasons.size || reading.boundStrip !== strip || !d.uniqueId(strip) ||
+          reading.readings.size !== original.chips.length || reading.verified.length !== original.chips.length) {
+        return 'incomplete successor strip';
+      }
+      for (const [i,c] of original.chips.entries()) {
+        if (c.group.parentElement !== original.parents[i]) return 'group placement';
+        const difference = chipDifference(c,reading.verified[i]);
+        if (difference) return difference;
+      }
+    }
+
+    // Inspect the entire delivery, including removed roots and id values
+    // overwritten again before delivery. No diagnostic sampling limits apply.
+    function contextConflict(candidate,records,replacement) {
+      const {scope,identities,host} = candidate;
+      for (const r of records) {
+        if (scope.some(el => el.contains(r.target)) ||
+            (r.type === 'attributes' && (r.target.contains(bound.nav) ||
+              r.target.contains(bound.composer) || r.target.contains(bound.self) ||
+              r.target.contains(bound.list)))) return 'scope mutation';
+        if (r.attributeName === 'id' && (identities.has(r.oldValue) || identities.has(r.target.id))) {
+          return 'identity mutation';
+        }
+        for (const root of r.removedNodes) {
+          if (scope.some(el => root.contains(el)) || root.contains(host.row) ||
+              (candidate.head && root.contains(candidate.head))) return 'monitored ancestor removed';
+        }
+        for (const root of [...r.addedNodes,...r.removedNodes]) {
+          if (!(root instanceof Element)) continue;
+          for (const el of [root,...d.all(root,'[id]')]) {
+            if (el !== replacement && identities.has(el.id) && identities.get(el.id) !== el) return 'competing identity';
+          }
+        }
+      }
+    }
+
+    function transitionFailure(candidate,records,next) {
+      const {host,heading,avatar,parent,decoration,labels,classes} = candidate;
+      const {row,wrapper} = host;
+      const {authorRow,header,stamp} = next;
+      const marker = stamp.parentElement?.parentElement;
+      if (marker?.parentElement !== parent || !marker.matches('span') || !stamp.parentElement.matches('span') ||
+          parent.parentElement !== wrapper || heading.isConnected || avatar.isConnected || host.stamp.isConnected ||
+          !heading.contains(host.stamp) || decoration?.isConnected) return 'unexpected heading structure';
+      const required = new Set([heading,avatar,marker,authorRow,'class','aria-labelledby']);
+      if (decoration) required.add(decoration);
+      const expectedClass = classes.split(/\s+/).filter(c => !c.startsWith('groupStart_')).join(' ');
+      const expectedLabels = labels.split(/\s+/).map(s => s === host.header.id ? header.id : s).join(' ');
+      for (const r of records) {
+        if (r.type === 'childList' && r.target === bound.list) {
+          if (r.removedNodes.length) return 'history removal';
+          for (const el of r.addedNodes) if (el === authorRow && !required.delete(el)) return 'repeated insertion';
+        } else if (r.type === 'childList' && r.target === parent) {
+          for (const el of r.removedNodes) {
+            if (![heading,avatar,decoration].includes(el) || !required.delete(el)) return 'unexpected removal';
+          }
+          for (const el of r.addedNodes) {
+            if (el !== marker || !required.delete(el)) return 'unexpected insertion';
+          }
+        } else if (r.type === 'attributes' && r.target === wrapper) {
+          const key = r.attributeName;
+          if (r.attributeNamespace !== null || !required.delete(key) ||
+              r.oldValue !== (key === 'class' ? classes : labels) ||
+              wrapper.getAttribute(key) !== (key === 'class' ? expectedClass : expectedLabels)) {
+            return 'wrapper transition write';
+          }
+        } else if (row.contains(r.target) || heading.contains(r.target) || r.target === avatar ||
+            r.target === decoration || authorRow.contains(r.target)) return 'concurrent evidence write';
+      }
+      if (required.size) return 'missing transition record';
+    }
+
+    function reportRegroup(candidate,decision,reason) {
+      const {host,attempts,firstReady,waiting,conflict,head} = candidate;
+      trace?.record('regroup',host.row,{decision,reason,attempts,waiting,conflict,
+        qualified:!!head,ready:firstReady != null,held:decision === 'accepted'});
+    }
+    function rejectRegroup(candidate,reason) {
+      reportRegroup(candidate,'rejected',reason);
+      observation.quarantine.delete(candidate);
+    }
+    function inspectSuccessor(candidate,final = false,delivery) {
+      const {host,parent,original,targets} = candidate;
+      candidate.attempts++;
+      const {live,proof,failure} = d.regroupedPeer(host,bound,parent);
+      if (failure) return rejectRegroup(candidate,failure);
+      if (!filter.everything && !ReviewFilters.inDateRange(live.time,filter)) return rejectRegroup(candidate,'date range');
+      const reading = d.reactions(live);
+      const difference = inventoryFailure(candidate,reading);
+      if (difference) return rejectRegroup(candidate,difference);
+      if (!candidate.head) {
+        if (observation.loaded.has(live.authorRow) || observation.ids.has(live.authorRowId)) {
+          return rejectRegroup(candidate,'previously loaded author');
+        }
+        const issue = transitionFailure(candidate,delivery,live);
+        if (issue) {
+          candidate.conflict = issue;
+          return rejectRegroup(candidate,issue);
+        }
+        candidate.head = live.authorRow;
+        candidate.successor = live;
+        candidate.proof = proof;
+        for (const el of [live.authorRow,live.header]) candidate.identities.set(el.id,el);
+        candidate.conflict = contextConflict(candidate,delivery,live.stamp);
+        candidate.identities.set(live.stamp.id,live.stamp);
+        if (candidate.conflict) return rejectRegroup(candidate,candidate.conflict);
+      } else if (live.authorRow !== candidate.head || live.stamp !== candidate.successor.stamp ||
+          live.header !== candidate.successor.header || live.authorWrapper !== candidate.successor.authorWrapper ||
+          proof.avatar !== candidate.proof.avatar || proof.heading !== candidate.proof.heading) {
+        return rejectRegroup(candidate,'successor changed');
+      }
+      const now = performance.now();
+      if (proof.loading) {
+        if (candidate.firstReady != null) return rejectRegroup(candidate,'avatar readiness lost');
+        candidate.waiting = true;
+      } else candidate.firstReady ??= now;
+      if (!candidate.stable) {
+        if (now >= candidate.until) return rejectRegroup(candidate,'stabilization expired');
+        candidate.stable = candidate.firstReady != null && now-candidate.firstReady >= sampleMs;
+      }
+      if (!final) return reportRegroup(candidate,'quarantined');
+      if (!candidate.stable) return rejectRegroup(candidate,'stabilization expired');
+      // This is the only handoff. Reuse frozen identities and their existing
+      // holds. The predecessor is evidence only, never a discovery host.
+      const successor = {...host,...live,headingProof:proof};
+      observation.hosts.push(successor);
+      observation.reactionHosts.push(successor);
+      observation.rows.add(live.authorRow);
+      for (const t of targets) {
+        const target = Object.freeze({...t,...successor});
+        plan.push(target);
+        bindings.set(target,reading.verified.find(c => c.emoji === t.emoji && c.variant === t.variant));
+        // A later reclassification of this same scoped emoji cannot turn
+        // the recovered selection into a new exact-control admission.
+        const other = t.variant === 'normal' ? 'super' : 'normal';
+        heldIdentities.add(host.reactionScope + '/' + t.emoji + '/' + other);
+      }
+      observation.quarantine.delete(candidate);
+      const {strip,head,scope,identities} = candidate;
+      identities.delete(host.header.id);
+      recovered.add({host:successor,original,strip,head,scope,identities});
+      reportRegroup(candidate,'accepted');
+    }
+
+    function quarantine(candidate,records) {
+      const {host,original} = candidate;
+      const targets = plan.filter(t => t.row === host.row);
+      candidate.targets = targets;
+      candidate.attempts = 0;
+      candidate.until = performance.now() + 750;
+      const selected = original?.chips.filter(c => c.pressed === 'true');
+      if (candidate.conflict || !observation.confirmed.has(host) || !targets.length ||
+          selected?.length !== targets.length || !targets.every(t => held(t) && t.messageStrip && selected.some(c =>
+              c.control === bindings.get(t)?.control && c.emoji === t.emoji && c.variant === t.variant))) {
+        return rejectRegroup(candidate,candidate.conflict || 'unconfirmed original inventory');
+      }
+      observation.quarantine.add(candidate);
+      inspectSuccessor(candidate,false,records);
+    }
+
+    function guardSuccessor(candidate,records) {
+      const {host,head,strip} = candidate;
+      const conflict = contextConflict(candidate,records);
+      if (conflict) return conflict;
+      for (const r of records) {
+        if (head.contains(r.target)) return 'preceding group mutation';
+        if (r.target === bound.list && (r.nextSibling === host.row || r.previousSibling === head)) {
+          return 'group boundary mutation';
+        }
+        // Established animations use the normal complete strip verifier.
+        if (state === 'review' && strip.contains(r.target)) continue;
+        if (host.row.contains(r.target)) return strip.contains(r.target) ? 'reaction mutation' : 'row mutation';
+      }
+    }
+
+    function drainDiscovery() {
+      const pass = observation;
+      const records = observer.takeRecords();
+      if (records.length) mutations(records);
+      return observation === pass && state === 'scanning';
+    }
+
     // A heading is provisional only for an originally simplified peer group.
     // No inspection pin or authorization exists at this boundary.
     function inspectHeading(candidate,records,removed,rewrites) {
@@ -224,13 +422,23 @@
         d.reject('Author or date evidence changed during discovery. Scan again.','discovery evidence changed',row);
       }
       if (candidate.nestedTime) {
-        // No successor can inherit this host. Keep the original row under
-        // observation even when its reactions have left the candidate set.
+        // Retirement is permanent for the original binding. A quarantined
+        // inventory can return only with an independently proved successor.
         if (observation.retired.has(host)) {
           if (!d.uniqueId(row)) d.reject('A loaded scan row changed identity. Scan again.');
           return;
         }
         const loss = records.some(r => r.target === parent && [...r.removedNodes].includes(heading));
+        if (!loss && !candidate.conflict) {
+          candidate.conflict = contextConflict(candidate,records);
+          for (const r of records) {
+            if (!row.contains(r.target)) continue;
+            if (!candidate.original && r.type === 'childList' && r.target === candidate.strip &&
+                [...r.removedNodes].every(el => candidate.simplified.includes(el)) &&
+                [...r.addedNodes].every(el => el.parentElement === candidate.strip)) continue;
+            candidate.conflict ??= 'prior evidence mutation';
+          }
+        }
         if (records.some(r => heading.contains(r.target) || r.target === avatar) ||
             rewrites.some(r => row.contains(r.target) && ['aria-pressed','aria-selected','aria-checked',
               'aria-labelledby','data-author-id','datetime','src','href','aria-disabled','disabled'].includes(r.attributeName)) ||
@@ -243,8 +451,9 @@
             !removed.some(n => n.contains(host.wrapper)) &&
             observation.hosts.every(h => h === host || h.authorRow !== row) &&
             watchedTargets().every(t => t.row !== row || held(t))) {
+          quarantine(candidate,records);
           observation.retire(host);
-          log('peer reactions excluded', () => ({
+          log(observation.quarantine.has(candidate) ? 'peer reactions quarantined' : 'peer reactions excluded', () => ({
             stage:observation.stage,row:trace.ref(row),...trace.removal(removed,host),
             timestampConnected:host.stamp.isConnected,avatarConnected:avatar.isConnected,
             headingConnected:heading.isConnected,retired:true,monitored:false,nestedTime:true,
@@ -397,11 +606,17 @@
         expire('Conversation, account or access evidence changed during verification. Scan again.',undefined,'repeated scope attribute');
         return;
       }
-      if (observation) {
-        try {
-          for (const candidate of observation.headings) inspectHeading(candidate,records,removed,rewrites);
-        } catch (error) { return expireError(error); }
-      }
+      try {
+        for (const candidate of observation?.quarantine || []) {
+          candidate.conflict = guardSuccessor(candidate,records);
+          if (candidate.conflict) rejectRegroup(candidate,candidate.conflict);
+        }
+        for (const candidate of recovered) {
+          const issue = guardSuccessor(candidate,records);
+          if (issue) d.reject('Regrouped peer evidence changed. Scan again.',issue,candidate.host.row);
+        }
+        if (observation) for (const candidate of observation.headings) inspectHeading(candidate,records,removed,rewrites);
+      } catch (error) { return expireError(error); }
       // Keep the same original identity anchors through both passes,
       // including grouped messages and hosts without a reaction target.
       const checkingHosts = !!observation;
@@ -439,6 +654,13 @@
         checkScope();
         if (reviewing) {
           if (state === 'review' && checkAnimation(records)) return;
+          if (state === 'review') for (const candidate of recovered) {
+            const {row} = candidate.host;
+            const issue = inventoryFailure(candidate,d.reactions(hostFor(candidate.host)));
+            if (issue || records.some(r => candidate.strip.contains(r.target))) {
+              d.reject('Regrouped reactions changed. Scan again.',issue || 'reaction mutation',row);
+            }
+          }
           const rebound = new Set();
           for (const t of watchedTargets()) {
             if (t.kind !== 'reaction') continue;
@@ -476,6 +698,7 @@
     }
     const observer = new MutationObserver(mutations);
     observer.observe(document.documentElement, {subtree:true, childList:true, attributes:true, characterData:true});
+    observer.observe(document,{subtree:true,attributes:true,attributeFilter:['id'],attributeOldValue:true});
     function navigation() { if (bound) expire('Conversation or tab changed. Scan again.','navigation or visibility change'); }
     window.navigation?.addEventListener('navigate', navigation, {signal:signal.signal});
     window.addEventListener('popstate', navigation, {signal:signal.signal});
@@ -599,7 +822,10 @@
             d.reject('The message viewport or active surface changed. Scan again.');
           }
           observeScroll(pass,scroller);
-          if (pass.stage === 'recognition' || pass.stage === 'settling') trace?.record('headingCheck',pass.stage,pass.stage);
+          if (pass.stage === 'recognition' || pass.stage === 'settling') {
+            trace?.record('headingCheck',pass.stage,pass.stage);
+            for (const candidate of pass.quarantine) inspectSuccessor(candidate);
+          }
           if (pass.stage === 'handoff') {
             const now = performance.now(), focused = sampleFocus();
             if (pass.focusDeadline && now >= pass.focusDeadline) {
@@ -637,7 +863,7 @@
             first = true;
           }
           const finished = index >= hosts.length || (first && performance.now() >= visitUntil);
-          if (finished && handoff && pass.positioned && plan.some(held)) {
+          if (finished && handoff && pass.positioned && (plan.some(held) || pass.quarantine.size)) {
             const now = performance.now();
             if (pass.stage !== 'settling') {
               pass.stage = 'settling';
@@ -877,6 +1103,7 @@
     }
     const matchesChip = (...args) => !chipDifference(...args);
     function releaseReview() {
+      recovered.clear();
       for (const row of reviewStrips.keys()) forgetStrip(row);
       suspension = null;
     }
@@ -1189,6 +1416,7 @@
     function excludeUnstableRows(pending) {
       const reason = 'Reaction artwork did not stabilize during review.';
       for (const row of pending) {
+        for (const candidate of recovered) if (candidate.host.row === row) recovered.delete(candidate);
         forgetStrip(row);
         log('reaction excluded', () => ({row:trace.ref(row),reason}));
       }
@@ -1411,6 +1639,9 @@
         reactionExclusions,recognized,excludedReactions:recognized-reactions,
         eligible:targets.length,messages,reactions,held:heldCount,admitted:targets.length-heldCount,
         admittedReactions:reactions-heldCount,hitTestable:targets.filter(t => t.controlState === 'available').length});
+      if (initial && recovered.size && observer.takeRecords().length) {
+        d.reject('Evidence changed during review publication. Scan again.','pending publication mutation');
+      }
       if (trace) {
         trace.report.review = counts;
         trace.record('review',counts,plan,targets,bindings,reviewStrips,proven);
@@ -1515,6 +1746,7 @@
       const reasonsByHost = new Map();
       const reactionHosts = [];
       const pending = new Set(), animating = new Set(), simplifiedHosts = new Set();
+      const initialStrips = new Map(), nested = new Map();
       const confirmed = new Set();
       const observed = {visited:0, rows:0, selectedNormal:0, selectedSuper:0};
       function exclude(reason) {
@@ -1595,7 +1827,10 @@
           trace?.record('observe',host,reading,'initial');
           reactionHosts.push(host);
           reasonsByHost.set(row,reading.reasons);
-          if (reading.simplified.length) simplifiedHosts.add(host);
+          if (reading.simplified.length) {
+            simplifiedHosts.add(host);
+            initialStrips.set(host,{strip:reading.boundStrip,simplified:reading.simplified});
+          }
           if (reading.boundStrip && reading.reasons.size &&
               [...reading.reasons].every(reason => reason === d.reactionReason.unavailable || reason === d.reactionReason.animation)) {
             if (reading.reasons.has(d.reactionReason.animation)) animating.add(host);
@@ -1607,6 +1842,7 @@
       function finish() {
         const reactionExclusions = {};
         if (observation) {
+          if (!drainDiscovery()) return;
           const readings = new Map();
           for (const host of reactionHosts) {
             const reading = d.reactions(hostFor(host));
@@ -1625,6 +1861,14 @@
             reasonsByHost.get(t.row).add('An initially verified reaction control changed during scanning.');
           }
           plan = plan.filter(t => !observation.excluded.has(t));
+          if (recovered.size) {
+            if (!drainDiscovery()) return;
+            checkScope();
+            for (const candidate of recovered) {
+              const issue = inventoryFailure(candidate,d.reactions(hostFor(candidate.host)));
+              if (issue) d.reject('Regrouped reactions changed. Scan again.',issue,candidate.host.row);
+            }
+          }
           finishObservation('finalization');
         }
         for (const [row,reasons] of reasonsByHost) {
@@ -1711,6 +1955,7 @@
         }
         // Track holds immediately, even on cancellation. Only two complete
         // readings on the same controls can survive into preparation.
+        capturePromotion(nested.get(host),reading);
         recognize(host,reading,source);
         if (matching) return now-prior.since >= 50;
         samples.set(host.row,{since:now,chips:reading.verified,parents:reading.verified.map(c => c.group.parentElement)});
@@ -1765,10 +2010,22 @@
         if (!simplifiedHosts.has(host)) continue;
         const proof = d.discoveryHeading(host,bound);
         if (proof && hosts.every(h => h.header !== host.header || (pending.has(h) && simplifiedHosts.has(h)))) {
-          headings.push({host,...proof});
+          const candidate = {host,...proof};
+          headings.push(candidate);
           // A retained SPAN group start must keep the same independent
           // evidence through preparation, review and confirmation.
-          if (proof.nestedTime) host.headingProof = proof;
+          if (proof.nestedTime) {
+            host.headingProof = proof;
+            const {wrapper,row,header,stamp} = host;
+            Object.assign(candidate,initialStrips.get(host),{
+              scope:[bound.panel,bound.nav,bound.composer,...d.headerRegions(bound.main,bound.list)],
+              identities:new Map([row,header,stamp].map(el => [el.id,el])),
+              decoration:d.single(d.all(proof.parent,'img[class*="avatarDecoration_"]')),
+              classes:wrapper.getAttribute('class'),labels:wrapper.getAttribute('aria-labelledby')
+            });
+            observer.observe(wrapper,{attributes:true,attributeFilter:['class','aria-labelledby'],attributeOldValue:true});
+            nested.set(host,candidate);
+          }
         }
       }
       trace?.record('headingWatch',headings,nodes,bound,filter);
@@ -1776,7 +2033,7 @@
       // still scheduled on the original snapshot may rediscover this host.
       const retired = new Set();
       function discardSelections(host) {
-        trace?.record('discard',host.row);
+        if (!retired.has(host)) trace?.record('discard',host.row);
         remainingHosts.delete(host);
         samples.delete(host.row);
         for (const t of provisional.keys()) if (t.row === host.row) provisional.delete(t);
@@ -1795,7 +2052,7 @@
         reasonsByHost.set(host.row,new Set(['Peer heading changed during discovery. Reactions excluded.']));
       }
       observation = {rows,hosts,provisional,onlyAnimation,trial:null,excluded:new Set(),stage:'recognition',discover,peerImage,retired,retire,
-        headings,headers:new Map()};
+        headings,headers:new Map(),confirmed,reactionHosts,loaded:new Set(nodes),ids,quarantine:new Set()};
       update('Checking reaction controls on already-loaded messages. Close review to cancel.');
       for (const host of pending) pendingHandoffs.add(host.reactionScope);
       if (recognitionHosts.length && !lastFocus) {
@@ -1855,6 +2112,9 @@
         log('interactive reactions observed', () => ({row:trace.ref(host.row)}));
         return true;
       },() => {
+        if (!drainDiscovery()) return;
+        checkScope();
+        for (const candidate of observation.quarantine) inspectSuccessor(candidate,true);
         // End discovery once. Verify the original host universe before any
         // trial and build new, held targets from fresh selected controls.
         for (const host of hosts) hostFor(host);
