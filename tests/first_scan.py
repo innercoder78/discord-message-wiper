@@ -1,4 +1,6 @@
 """First review on intercepted DM markup. Installed tests reuse only the DOM fixture."""
+import json
+
 from diagnostics import SECRETS
 from live import ACCOUNT, NORMAL_CHIP, SUPER_CHIP, OTHER, OWN, PEER, ROOT, grouped_markup, scene_markup, unselected
 
@@ -599,6 +601,263 @@ def first_scan_checks(browser):
                     assert before==page.evaluate("[sent.at(-1).targets,requests]")
                     assert check_totals()==counts
                 done(f"expanded history · {case} · {loss['stage']}")
+
+        # Real observer deliveries before loss, in the conversion and after
+        # handoff. Keep the existing expansion, scrolling and focus clocks.
+        setup_scope = """
+            window.bar=document.querySelector('header');
+            window.panel=document.querySelector('aside[aria-label]');
+            window.link=document.querySelector('nav a');
+            window.box=document.querySelector('[contenteditable]');
+            window.leaf=document.createElement('private-tag');
+            box.append(leaf);
+            bar.className='private-class';
+            window.scopeWatches=0;
+            const observe=MutationObserver.prototype.observe;
+            MutationObserver.prototype.observe=function(node,options){
+                if (node===bar && options.attributeOldValue) scopeWatches++;
+                return observe.call(this,node,options);
+            };
+        """
+
+        def timed_scope(change, delay=160):
+            return setup_scope + """
+                const position=positioned;
+                window.positioned=()=>{
+                    position();
+                    if(requests.length===1) setTimeout(()=>{""" + change + "}," + str(delay) + ")};"
+
+        def scope_report():
+            data = page.evaluate("JSON.stringify(discordWiperDiagnostics.latest())")
+            assert not any(word in data for word in SECRETS + (
+                "Same name", "https://", "<div", CONTINUATION, "100000000000000001", "private-tag",
+                "private-class", "data-private", "private-value", "💙", "👍"))
+            report = json.loads(data)
+            for attempt in [*report["previousAttempts"],report["executionDiagnostics"]]:
+                assert not attempt["lifecycle"]["dispatched"] and not attempt["lifecycle"]["actionDispatched"]
+                assert not attempt["completeness"]["collectionFailures"]
+                assert not attempt["completeness"]["serializationFailures"]
+            return report
+
+        def scope_entry():
+            retained = scope_report()["executionDiagnostics"]["retained"]
+            loss, = retained["headingLosses"]
+            conflict, = [e for e in retained["scopeConflicts"] if e["row"]==loss["row"]]
+            return conflict
+
+        for partial in (False,True):
+            for delay in (10,160):
+                setup = timed_scope("""bar.className='private-value';
+                    setTimeout(()=>panel.setAttribute('data-private','private-value'),25)""",delay)
+                expanded(partial,"regroup()",True,setup)
+                counts = check_totals()
+                assert counts["reactions"]==4 and counts["excludedReactions"]==2
+                entry = scope_entry()
+                first, later, end = entry["first"], entry["later"], entry["outcome"]
+                assert first["ms"]==(475 if partial else 498)+delay
+                assert first["stage"]=="recognition" and first["source"]=="observer"
+                assert first["inventory"]==first["confirmed"]==(delay==160)
+                assert first["headingConnected"] and not first["priorConflict"]
+                assert not first["quarantined"] and not first["successor"]
+                assert first["checks"]["bindings"]==("untested" if delay==10 else "matched")
+                assert first["mutation"]["change"]=="changed" and first["mutation"]["category"]=="presentation"
+                assert first["mutation"]["anchor"]["role"]=="header"
+                assert later["ms"]==first["ms"]+25 and later["priorConflict"]
+                assert later["mutation"]["anchor"]["role"]=="panel" and later["mutation"]["branch"]=="stored"
+                assert end==dict(ms=735 if partial else 768,stage="settling" if partial else "recognition",
+                    delayMs=(260 if partial else 270)-delay,decision="rejected",reason="scope mutation",
+                    stored=True,attempts=0)
+                checks = entry["atRejection"]
+                assert checks["ms"]==end["ms"]
+                assert all(checks[k]=="matched" for k in ("account","accountNode","panel","navigation",
+                    "conversation","route","peer","history","main","composer","header","writable","row",
+                    "wrapper","author","timestamp","strip","bindings","scope"))
+                assert all(s["visibility"]==s["enabled"]=="matched" for s in checks["state"])
+                retained = scope_report()["executionDiagnostics"]["retained"]
+                entries = retained["scopeConflicts"]
+                assert len(entries)==len({e["row"] for e in entries})==(2 if partial else 3)
+                assert all(e["first"]["ms"]==first["ms"] for e in entries)
+                assert all(e["outcome"]["decision"]=="watch ended" for e in entries[1:])
+                assert successor()["recovery"]["attempts"]==0 and "preceding" not in successor()
+                targets = page.evaluate("sent.at(-1).targets")
+                assert page.evaluate("scopeWatches===1")
+                assert not expanded(partial,"regroup()",False,setup)
+                assert page.evaluate("scopeWatches===0")
+                assert page.evaluate("discordWiperDiagnostics.latest()===undefined && sent.at(-1).targets") == targets
+                assert counts==check_totals()
+                done(f"scope before loss · partial {partial}, delay {delay}, parity")
+
+        for label, change, role, relation, kind, expected in (
+            ("account panel", "panel.className='private-class'", "panel","direct","attributes","added"),
+            ("account control", "panel.firstElementChild.className='private-class'", "panel","descendant","attributes","added"),
+            ("navigation", "link.setAttribute('aria-current','page')", "navigation","direct","attributes","redundant"),
+            ("navigation image", "link.querySelector('img').className='private-class'", "navigation","descendant","attributes","added"),
+            ("composer", "box.setAttribute('aria-disabled','false')", "composer","direct","attributes","added"),
+            ("unknown child", "leaf.setAttribute('data-private','private-value');leaf.removeAttribute('data-private')",
+             "composer","descendant","attributes","unavailable"),
+            ("header", "bar.removeAttribute('class')", "header","direct","attributes","removed"),
+            ("header text", "bar.querySelector('button').firstChild.data='private-value'", "header","descendant","characterData",None),
+            ("child inserted", "bar.append(document.createElement('private-tag'))","header","direct","childList",None),
+            ("child removed", "leaf.remove()","composer","direct","childList",None),
+            ("navigation parent", "link.parentElement.classList.add('private-class')","navigation","ancestor","attributes","added"),
+            ("shared ancestor", "document.body.classList.add('private-class')","navigation","ancestor","attributes","added"),
+            ("main", "box.parentElement.classList.add('private-class')","composer","ancestor","attributes","added"),
+            ("scrollport", "port.classList.add('private-class')","history","ancestor","attributes","added"),
+            ("reversal", "bar.className='private-value';bar.className='private-class'","header","direct","attributes","changed"),
+            ("after sample", "for(let i=0;i<100;i++)document.body.append(document.createComment(''));bar.className='private-value'",
+             "header","direct","attributes","changed"),
+        ):
+            expanded(False,"regroup()",True,timed_scope(change))
+            span_review(4)
+            item = scope_entry()
+            first = item["first"]
+            mutation = first["mutation"]
+            anchor = mutation["anchor"]
+            assert anchor["role"]==role and anchor["relation"]==relation and anchor["connected"]
+            assert mutation["branch"]==("attribute ancestor" if relation=="ancestor" else "region")
+            assert mutation["type"]==kind and mutation["target"]["connected"]
+            assert 0 < len(mutation["parents"]) <= 6
+            assert mutation.get("change")==expected, (label,mutation)
+            assert item["outcome"]["reason"]=="scope mutation" and item["outcome"]["attempts"]==0
+            if label=="shared ancestor":
+                assert {a["role"] for a in mutation["anchors"] if a["relation"]=="ancestor"} >= {
+                    "navigation","composer","account","history"}
+            if label=="header text":
+                assert mutation["target"]["type"]=="text" and "attribute" not in mutation
+            if label in ("child inserted","child removed"):
+                key = "added" if label=="child inserted" else "removed"
+                assert mutation[key]==1 and mutation[key+"Roots"][0]["tag"]=="other"
+            if label=="unknown child":
+                assert mutation["attribute"]==mutation["target"]["tag"]=="other"
+                assert mutation["repeated"] and mutation["history"]=="unavailable" and mutation["reversal"] is None
+            if label=="reversal":
+                assert mutation["reversal"] and mutation["restored"] and mutation["repeated"] and mutation["writes"]==2
+            if label=="after sample":
+                assert mutation["index"]==100 and scope_report()["executionDiagnostics"]["completeness"]["structuralTruncations"]
+            done("scope predicate · "+label)
+
+        for partial in (False,True):
+            for delay in (0,10,100):
+                write = "bar.className='private-value'"
+                change = "regroup();" + (f"setTimeout(()=>{{{write}}},{delay})" if delay else write)
+                expanded(partial,change,True,setup_scope)
+                assert check_totals()["reactions"]==4
+                item = scope_entry()
+                first, end = item["first"],item["outcome"]
+                assert first["ms"]==(735 if partial else 768)+delay
+                assert first["stage"]==("settling" if partial or delay==100 else "recognition")
+                assert not first["headingConnected"] and first["quarantined"] and first["successor"]
+                assert first["confirmed"] and first["inventory"] and not first["recovered"]
+                assert end["decision"]=="rejected" and end["reason"]=="scope mutation"
+                assert end["attempts"]>=1 and not end["stored"] and end["delayMs"]==0
+                assert successor()["recovery"]["attempts"]==end["attempts"]
+                done(f"scope conversion or quarantine · partial {partial}, delay {delay}")
+
+        for label, change, branch in (
+            ("replacement","link.replaceWith(link.cloneNode(true))","control removed"),
+            ("move","link.parentElement.append(link)","control removed"),
+            ("repeated access","box.contentEditable='false';box.contentEditable='true'","repeated scope attribute"),
+            ("disabled","box.setAttribute('aria-disabled','true')","region"),
+            ("account changed","panel.firstElementChild.href='/users/100000000000099'","region"),
+            ("selection absent","link.removeAttribute('aria-current')","region"),
+        ):
+            expanded(False,"regroup()",True,timed_scope(change))
+            assert page.evaluate("sent.at(-1).state==='ended'")
+            retained = scope_report()["executionDiagnostics"]["retained"]
+            assert "headingLosses" not in retained
+            item = retained["scopeConflicts"][0]
+            first = item["first"]
+            mutation = first["mutation"]
+            assert mutation["branch"]==branch and item["outcome"]["decision"]=="invalidated"
+            if label in ("replacement","move"):
+                anchor = mutation["anchor"]
+                assert anchor["removed"] and anchor["moved"]==(label=="move")
+                assert anchor["connected"]==(label=="move") and anchor["replaced"]==(label=="replacement")
+                assert first["checks"]["navigation"]==("matched" if label=="move" else "conflicting")
+                assert first["checks"]["peer"]=="matched"
+            elif label=="account changed":
+                assert first["checks"]["account"]=="conflicting" and first["checks"]["accountNode"]=="matched"
+                assert mutation["category"]=="navigation" and mutation["change"]=="changed"
+            elif label=="selection absent":
+                assert first["checks"]["navigation"]=="absent" and first["checks"]["peer"]=="unavailable"
+                assert mutation["category"]=="selection" and mutation["change"]=="removed"
+            elif label=="disabled":
+                assert first["checks"]["writable"]=="conflicting" and first["checks"]["scope"]=="unavailable"
+                assert first["checks"]["account"]=="matched"
+                assert any(s["role"]=="composer" and s["enabled"]==s["disabled"]=="conflicting" for s in first["checks"]["state"])
+            else:
+                assert mutation["restored"] and mutation["category"]=="access" and mutation["index"]==1
+            done("scope stop before loss · "+label)
+
+        for stage, change, source in (
+            ("rebinding","setTimeout(()=>bar.className='private-value',350)","observer"),
+            ("finalization","""const hit=document.elementFromPoint.bind(document);
+                document.elementFromPoint=(x,y)=>{
+                    if (!discordWiperActionInProgress() && !window.changed) {
+                        window.changed=true;
+                        bar.className='private-value';
+                    }
+                    return hit(x,y);
+                }""","publication drain"),
+            ("review","setTimeout(()=>bar.className='private-value',3200)","observer"),
+            ("review","","start drain"),
+            ("review","","retry drain"),
+        ):
+            expanded(False,"regroup();"+change,True,setup_scope)
+            if not change:
+                span_review(6)
+                assert "scopeConflicts" not in scope_report()["executionDiagnostics"]["retained"]
+                page.evaluate("""()=>{bar.className='private-value';bar.className='private-class';""" +
+                    ("scan()" if source=="retry drain" else "session.command({cmd:'start',revision:sent.at(-1).revision})") + "}")
+            if source=="retry drain":
+                page.clock.run_for(4200)
+            report = scope_report()
+            if source=="retry drain":
+                attempt, = report["previousAttempts"]
+            else:
+                assert page.evaluate("sent.at(-1).state==='ended' && !sent.some(m=>m.state==='running')")
+                attempt = report["executionDiagnostics"]
+            retained = attempt["retained"]
+            loss, = retained["headingLosses"]
+            item, = [e for e in retained["scopeConflicts"] if e["row"]==loss["row"]]
+            first, end = item["first"], item["outcome"]
+            assert first["source"]==source and first["stage"]==end["stage"]==stage, (first,end)
+            assert first["recovered"] and not first["quarantined"] and first["checks"]["bindings"]=="matched"
+            assert end["decision"]=="invalidated" and not end["stored"]
+            assert end["reason"]==("pending publication mutation" if stage=="finalization" else "scope mutation")
+            assert loss["recovery"]["decision"]=="accepted" and loss["recovery"]["invalidated"]["reason"]==end["reason"]
+            if not change:
+                assert first["mutation"]["restored"]
+            done(f"scope after recovery · {stage} · {source}")
+
+        expanded(False,"regroup()",True,timed_scope("bar.className='private-value'"))
+        retained = scope_entry()
+        page.evaluate("""()=>{
+            for(let i=0;i<3300;i++)session.command({cmd:'start',revision:-1});
+            session.close();
+        }""")
+        assert scope_report()["executionDiagnostics"]["omitted"]>5719
+        assert scope_entry()==retained
+        page.evaluate("session=connect();scan()")
+        page.clock.run_for(4200)
+        previous, = scope_report()["previousAttempts"]
+        assert previous["retained"]["scopeConflicts"][0]==retained
+        assert previous["retained"]["close"]["reason"]=="review closed"
+        done("first scope veto through eviction, close and retry")
+
+        for cancel in (True,False):
+            start(span=dict(setup=setup_scope))
+            page.evaluate("bar.className='private-value'")
+            page.evaluate("session.close()" if cancel else "window.dispatchEvent(new PopStateEvent('popstate'))")
+            retained = scope_report()["executionDiagnostics"]["retained"]
+            item = retained["scopeConflicts"][0]
+            assert item["first"]["stage"]=="handoff" and item["first"]["headingConnected"]
+            assert item["outcome"]["decision"]==("cancelled" if cancel else "invalidated")
+            assert item["outcome"]["reason"]==("scan cancelled" if cancel else "navigation or visibility change")
+            if not cancel:
+                page.evaluate("history.pushState({},'',location.pathname+'/100000000000999')")
+                assert page.evaluate("discordWiperDiagnostics.latest()===undefined")
+            done(f"scope during handoff · cancellation {cancel}")
 
         # Separate preceding writes arrive after headingRecorder's removal snapshot.
         # Give the new group a real unselected Super Reaction and a selected

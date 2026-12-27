@@ -184,6 +184,229 @@
       retry:retryComparison(attempt,previous),timelineOmitted:attempt.omitted,incomplete};
   };
 
+  function scopeRecorder(d,ref,elapsed,retained,missing,limits) {
+    const entries = new WeakMap(), baseline = new WeakMap();
+    const disabled = el => !!el.closest(':disabled,[disabled],[aria-disabled="true"],[inert]');
+    let history, delivery = 0, source;
+    const count = n => Math.min(n,65535);
+    const equal = (a,b) => a == null || b == null ? 'unavailable' : a === b ? 'matched' : 'conflicting';
+    function read(fn) {
+      try { return fn(); }
+      catch (error) {
+        if (!(error instanceof d.EvidenceError)) missing.collectionFailures++;
+        return null;
+      }
+    }
+    function anchors(candidate,bound) {
+      return [['panel',bound.panel],['navigation',bound.nav],['composer',bound.composer],
+        ...candidate.scope.slice(3).map(el => ['header',el]),['account',bound.self],
+        ['history',bound.list],['main',bound.main]];
+    }
+    function watch(headings,bound) {
+      const candidate = headings.find(c => c.nestedTime);
+      if (!candidate) return;
+      for (const [,anchor] of anchors(candidate,bound).slice(0,20)) {
+        baseline.set(anchor,{shown:d.shown(anchor),enabled:d.enabled(anchor),disabled:disabled(anchor)});
+      }
+    }
+    function batch(records,origin,observer) {
+      delivery++;
+      source = origin;
+      history = new WeakMap();
+      const targets = new Map();
+      // A null oldValue means absence only for a fully paired, filtered
+      // attribute history. A namespaced write or a gap is never guessed.
+      for (const r of observer?.takeRecords() || []) {
+        if (!targets.has(r.target)) targets.set(r.target,new Map());
+        const names = targets.get(r.target);
+        if (!names.has(r.attributeName)) names.set(r.attributeName,{old:[],writes:[]});
+        names.get(r.attributeName).old.push(r.oldValue);
+      }
+      if (!targets.size) return;
+      for (const r of records) {
+        if (r.type === 'attributes' && r.attributeNamespace === null) {
+          targets.get(r.target)?.get(r.attributeName)?.writes.push(r);
+        }
+      }
+      for (const [target,names] of targets) for (const [name,{writes,old}] of names) {
+        if (writes.length !== old.length) continue;
+        const current = target.getAttributeNS(null,name);
+        const restored = writes.length > 1 && old[0] === current && old.some(value => value !== current);
+        const seen = new Set();
+        let reversal = false;
+        const changes = old.map((before,i) => {
+          const after = i+1 < old.length ? old[i+1] : current;
+          seen.add(before);
+          if (before === after) return 'redundant';
+          if (seen.has(after)) reversal = true;
+          return before === null ? 'added' : after === null ? 'removed' : 'changed';
+        });
+        for (const [i,r] of writes.entries()) history.set(r,{change:changes[i],restored,reversal});
+      }
+    }
+    function node(el) {
+      return {ref:ref(el),type:el instanceof Element ? 'element' : el.nodeType === Node.TEXT_NODE ?
+        'text' : el.nodeType === Node.COMMENT_NODE ? 'comment' : 'other',
+        tag:tags.has(el.localName) ? el.localName : 'other',connected:el.isConnected};
+    }
+    function attribute(name) {
+      if (['class','style'].includes(name)) return 'presentation';
+      if (['aria-current','aria-selected'].includes(name)) return 'selection';
+      if (['hidden','aria-hidden','aria-readonly','aria-disabled','disabled','contenteditable','inert'].includes(name)) return 'access';
+      if (['src','srcset','data-author-id','data-user-id'].includes(name)) return 'account';
+      return d.attributeKind(name);
+    }
+    function structure(r,records,branch,anchor,all,resolved) {
+      const {type,target,attributeName:name} = r;
+      const parents = [];
+      let parent = target.parentElement;
+      while (parent && parents.length < 6) {
+        parents.push(node(parent));
+        parent = parent.parentElement;
+      }
+      const writes = records.filter(item => item.target === target && item.type === type &&
+        item.attributeName === name && item.attributeNamespace === r.attributeNamespace);
+      const roots = nodes => Array.from(nodes).slice(0,4).map(node);
+      const relation = el => el === target ? 'direct' : el.contains(target) ? 'descendant' :
+        target.contains(el) ? 'ancestor' : 'outside';
+      const touched = (el,key) => records.some(item => item.type === 'childList' &&
+        Array.from(item[key]).some(root => root.contains(el)));
+      const describe = ([role,el]) => {
+        const inserted = touched(el,'addedNodes'), removed = touched(el,'removedNodes');
+        const current = resolved[role];
+        return {role,...node(el),relation:relation(el),inserted,removed,moved:inserted && removed,
+          replaced:removed && current ? current !== el && touched(current,'addedNodes') : null};
+      };
+      const matched = all.find(([,el]) => el === anchor);
+      const details = all.slice(0,16).map(describe);
+      const result = {branch,anchor:matched && describe(matched),anchors:details,type,
+        index:count(records.indexOf(r)),records:count(records.length),target:node(target),parents,
+        added:count(r.addedNodes.length),removed:count(r.removedNodes.length),
+        addedRoots:roots(r.addedNodes),removedRoots:roots(r.removedNodes),
+        truncated:all.length > 16 || r.addedNodes.length > 4 || r.removedNodes.length > 4 ||
+          records.length > 65535 || !!parent,
+        writes:count(writes.length),repeated:writes.length > 1};
+      if (name) {
+        const evidence = history?.get(r);
+        Object.assign(result,{attribute:['aria-current','aria-readonly','hidden'].includes(name) ? name : safeName(name),category:attribute(name),
+          history:evidence ? 'observed' : 'unavailable',change:evidence?.change || 'unavailable',
+          reversal:evidence?.reversal ?? null,restored:evidence?.restored ?? null});
+      }
+      return result;
+    }
+    function compare(candidate,bound,stage,resolved = {}) {
+      const {host,original,strip} = candidate;
+      const checks = {stage,ms:elapsed()};
+      function resolve(role,nodes,prior) {
+        const el = resolved[role] = nodes && d.single(nodes);
+        checks[role] = !nodes ? 'unavailable' : !nodes.length ? 'absent' :
+          !el ? 'conflicting' : equal(el,prior);
+        return el;
+      }
+      const route = d.activeRoute();
+      checks.route = route ? equal(location.href,bound.url) : 'absent';
+      const scope = read(() => d.scope('one-to-one'));
+      checks.scope = scope ? equal(d.sameScope(scope,bound),true) : 'unavailable';
+      const account = scope || read(() => d.currentAccount());
+      resolve('panel',d.accountPanels(),bound.panel);
+      checks.account = equal(account?.operator,bound.operator);
+      checks.accountNode = equal(resolved.account = account?.self,bound.self);
+      const list = resolve('history',d.visible(document,d.historySelector),bound.list);
+      const main = resolved.main = list?.closest('main,[role="main"]');
+      checks.main = list && !main ? 'absent' : equal(main,bound.main);
+      const nav = resolve('navigation',main && route && d.selectedLinks(route[1],route[2],main),bound.nav);
+      checks.conversation = !route ? 'absent' : route[1] !== bound.guild || route[2] !== bound.channel ?
+        'conflicting' : nav ? 'matched' : 'unavailable';
+      const peers = nav && new Set(d.visible(nav,'img,a[href^="/users/"]').map(d.account).filter(Boolean));
+      checks.peer = !peers ? 'unavailable' : !peers.size ? 'absent' :
+        peers.size > 1 ? 'conflicting' : equal([...peers][0],bound.peer);
+      const regions = main && d.headerRegions(main,list);
+      const prior = candidate.scope.slice(3);
+      const header = resolved.header = regions && d.dmHeaderEvidence(main,regions).primary;
+      checks.header = !regions ? 'unavailable' : !regions.length ? 'absent' :
+        equal(!!header && regions.length === prior.length && regions.every(el => prior.includes(el)),true);
+      const composers = main && d.visible(main,d.composerSelector).filter(el => !el.closest(d.rows));
+      resolve('composer',composers,bound.composer);
+      const writable = main && d.writableComposers(main);
+      checks.writable = !writable ? 'unavailable' : !composers.length ? 'absent' : equal(writable.length,1);
+      checks.state = anchors(candidate,bound).slice(0,16).map(([role,el]) => {
+        const before = baseline.get(el);
+        return {role,ref:ref(el),visibility:equal(d.shown(el),before?.shown),
+          enabled:equal(d.enabled(el),before?.enabled),disabled:equal(disabled(el),before?.disabled)};
+      });
+      const row = resolve('row',list && d.all(list,d.rows).filter(el => el.id === host.rowId),host.row);
+      resolve('wrapper',row && d.all(row,d.messageWrapper),host.wrapper);
+      const live = row === host.row && read(() => d.rowInfo(row,bound));
+      checks.author = equal(live?.author,host.author);
+      checks.timestamp = equal(live?.time,host.time);
+      const reading = row === host.row && read(() => d.reactions(host));
+      checks.strip = equal(reading?.boundStrip,strip);
+      checks.bindings = !original ? 'untested' : !reading ? 'unavailable' : !reading.boundStrip ? 'absent' :
+        equal(!reading.reasons.size && original.chips.length === reading.verified.length &&
+          original.chips.every((chip,i) => {
+            const next = reading.verified[i];
+            return next.group.parentElement === original.parents[i] &&
+              ['control','group','strip','accessories','emoji','variant','pressed','mine','enabled','countedLabel']
+                .every(key => next[key] === chip[key]);
+          }),true);
+      return checks;
+    }
+    function conflict(candidate,bound,records,r,branch,anchor,stage,confirmed,quarantined,recovered) {
+      const {host,heading,original,head} = candidate;
+      let entry = entries.get(host.row);
+      if (entry?.outcome || entry?.later || entry?.first.delivery === delivery) return;
+      if (!entry && branch === 'stored') return;
+      const all = anchors(candidate,bound);
+      // Only descriptive. Neither a stored veto nor the blanket pending
+      // publication stop evaluates the candidate predicate again.
+      if (!r) {
+        for (const item of records) {
+          anchor = candidate.scope.find(el => el.contains(item.target)) ||
+            (item.type === 'attributes' && [bound.nav,bound.composer,bound.self,bound.list]
+              .find(el => item.target.contains(el))) ||
+            all.find(([,el]) => [...item.removedNodes].some(n => n.contains(el)))?.[1];
+          if (anchor) { r = item; break; }
+        }
+        if (!r) return;
+      }
+      if (!entry) {
+        const list = retained.scopeConflicts ??= [];
+        if (list.length >= limits.scopeConflicts) { missing.structuralTruncations++; return; }
+        entry = {row:ref(host.row),candidate:list.length+1};
+        entries.set(host.row,entry);
+        list.push(entry);
+      }
+      if (source === 'publication drain' || source === 'finalization drain') stage = 'finalization';
+      const observation = {ms:elapsed(),delivery,source,stage,inventory:!!original,confirmed,
+        headingConnected:heading?.isConnected ?? false,quarantined,successor:!!head,recovered,
+        stable:recovered || !!candidate.stable,priorConflict:!!candidate.conflict || !!entry.first};
+      entry[entry.first ? 'later' : 'first'] = observation;
+      const resolved = {};
+      observation.checks = read(() => compare(candidate,bound,stage,resolved));
+      observation.mutation = structure(r,records,branch,anchor,all,resolved);
+    }
+    function outcome(entry,stage,decision,reason,attempts) {
+      if (entry.outcome) return;
+      const ms = elapsed();
+      entry.outcome = {stage,ms,decision,reason,attempts,delayMs:ms-entry.first.ms,
+        stored:decision === 'rejected' && entry.first.delivery !== delivery};
+    }
+    function regroup(candidate,bound,stage,status) {
+      const entry = entries.get(candidate.host.row);
+      if (!entry || status.decision !== 'rejected') return;
+      outcome(entry,stage,status.decision,status.reason,status.attempts);
+      entry.atRejection = read(() => compare(candidate,bound,stage));
+    }
+    function finish(stage,decision,reason) {
+      for (const entry of retained.scopeConflicts || []) {
+        const actual = entry.first.source === 'publication drain' || entry.first.source === 'finalization drain' ?
+          'finalization' : stage;
+        outcome(entry,actual,decision,reason);
+      }
+    }
+    return {watch,batch,conflict,regroup,finish};
+  }
+
   // Short-lived discovery evidence only. Never rebind a retired row or add a
   // newly loaded group to the scan. Only fixed projections survive finish().
   function headingRecorder(d,ref,elapsed,retained,missing) {
@@ -429,7 +652,7 @@
   }
 
   function lifecycleRecorder(report,ref,start,d,describeFailure) {
-    const limits = report.limits = {rows:128,controls:128,findings:32,windows:12,comparisons:8,
+    const limits = report.limits = {scopeConflicts:32,rows:128,controls:128,findings:32,windows:12,comparisons:8,
       references:2048,documentReferences:2048,attributes:16,parents:6,surfaceCharacters:1048576};
     const missing = report.completeness = {collectionFailures:0,serializationFailures:0,
       structuralTruncations:0,unsupported:0,rowsOmitted:0,controlsOmitted:0,findingsOmitted:0,
@@ -447,6 +670,7 @@
     let correlate, windowState;
     const elapsed = () => Math.round(performance.now()-start);
     const context = () => ({ms:elapsed(),focused:document.hasFocus(),visible:!document.hidden});
+    const scopeEvidence = scopeRecorder(d,ref,elapsed,retained,missing,limits);
     const headings = headingRecorder(d,ref,elapsed,retained,missing);
     function finding(phase,reason,row,extra={},decisive=true) {
       const item = {phase,reason,row,...context(),...extra};
@@ -834,6 +1058,7 @@
         case 'review recovered': animation.recoveries++; break;
         case 'review invalidated':
         case 'scan cancelled':
+          scopeEvidence.finish(e.stage,e.type === 'scan cancelled' ? 'cancelled' : 'invalidated',e.comparison || e.type);
           for (const entry of retained.headingLosses || []) {
             const result = entry.recovery ??= {monitored:false};
             const reason = e.comparison || e.type;
@@ -897,8 +1122,16 @@
     // stored in report data, even when a collection step throws.
     const handlers = {
       observe,comparison,failedVisit,review,event,duration,
-      headingWatch:headings.watch,headingMutations:headings.mutations,headingCheck:headings.check,
-      headingFinish(stage) { headings.finish(stage); },
+      headingWatch(candidates,nodes,bound,filter) {
+        headings.watch(candidates,nodes,bound,filter);
+        scopeEvidence.watch(candidates,bound);
+      },
+      scopeBatch:scopeEvidence.batch,scopeConflict:scopeEvidence.conflict,
+      headingMutations:headings.mutations,headingCheck:headings.check,
+      headingFinish(stage) {
+        scopeEvidence.finish(stage,'watch ended','no regrouping rejection');
+        headings.finish(stage);
+      },
       preceding(candidate,writes,stage,issue,checks = {}) {
         if (!writes.length) return;
         const {host,head} = candidate;
@@ -949,7 +1182,9 @@
         if (issue) summary.firstRejected ??= evidence;
         if (stage === 'review') summary.firstReview ??= evidence;
       },
-      regroup(row,status) {
+      regroup(candidate,bound,stage,status) {
+        scopeEvidence.regroup(candidate,bound,stage,status);
+        const {row} = candidate.host;
         const entry = retained.headingLosses?.find(e => e.row === ref(row));
         if (!entry) return;
         const result = entry.recovery ??= {monitored:false};
