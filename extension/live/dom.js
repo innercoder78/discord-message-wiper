@@ -1438,7 +1438,7 @@
   globalThis.DiscordWiperDOM = Object.freeze({rows, surfaces, all, single, shown, enabled, visible, label, reject,
     scope, sameScope, rowInfo, discoveryHeading, reviewedHost, reactions, exactChip, prepareReaction, reactionMutation, reactionReason, inspectMore, clickability, reactionHit, uniqueId, menuEvidence, boundToRow, surfaceControls, feedback,
     EvidenceError, account, currentAccount, accountPanels, profileControls, activeRoute, selectedLinks, writableComposers,
-    accountSources, rowSelectors,
+    accountSources, rowSelectors, readRow, matchesGroupHead, groupStart, avatarSelector,
     headerSelector, toolbarSelector, headerRegions, dmHeaderEvidence, channelIconNames, reactionPlacement, controls,
     rowId, nested, historySelector, panelSelector, stripSelector, profileSelector, settingsSelector, wrapperSelector,
     composerSelector, reactionSelector, messageWrapper, addReaction, animationObserved, artworkChange, rememberLayers, seedLayers, decorativeState, presentationLayersSafe, verifiedGroupsSafe, temporaryGroupShape, layerSelector, reactionOwner, attributeKind, animationClass});

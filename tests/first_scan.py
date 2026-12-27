@@ -260,11 +260,12 @@ def span_history(page, change="heading.remove()", offset=None, height=773, prelo
             peers[i].querySelector('[role=group]').insertAdjacentHTML('afterbegin',simple.repeat([2,3,5][i]));
             return box;
         });
-        window.promote=()=>peers.forEach((el,i)=>{
+        window.promotePeer=(el,i)=>{
             const strip=el.querySelector('[role=group]');
             strip.querySelectorAll('.reaction_fixture').forEach(c=>c.remove());
             strip.prepend(...displays[i].children);
-        });
+        };
+        window.promote=()=>peers.forEach(promotePeer);
         if (preloaded) promote();
         await Promise.all([...document.images,...displays.flatMap(b=>[...b.querySelectorAll('img')])].map(i=>i.decode()));
         const top=row.querySelector('[role=group]').getBoundingClientRect().top-port.getBoundingClientRect().top;
@@ -480,6 +481,190 @@ def first_scan_checks(browser):
                 complete, = [e for e in attempt["events"] if e["type"]=="scan complete"]
                 assert {k:complete[k] for k in counts} == counts
             return counts
+
+        # The mutation arrives 270 or 260 ms after real nearest-edge positioning.
+        # The partial view already has the last three interactive selections.
+        def expanded(partial, change, record=True):
+            setup = """
+                if (PARTIAL) {
+                    promotePeer(peers[2],2);
+                    window.promote=()=>peers.slice(0,2).forEach(promotePeer);
+                }
+                window.positioned=()=>{
+                    requests.push(port.scrollTop);
+                    if (requests.length!==1) return;
+                    setTimeout(promote,30);
+                    setTimeout(()=>{port.scrollTop=603;late()},PARTIAL ? 260 : 270);
+                };
+            """.replace("PARTIAL", str(partial).lower())
+            start(record=record, span=dict(change=change, offset=1679 if partial else 2467,
+                                          height=610, setup=setup))
+            page.clock.run_for(295)
+            assert page.evaluate("!requests.length && port.scrollTop===before")
+            focus()
+            # Deliver the last waiting-for-focus timer late, then let the
+            # adapter take its four stable geometry readings normally.
+            page.clock.fast_forward(30 if partial else 53)
+            page.clock.run_for(4200)
+            return timeline()
+
+        def successor():
+            attempt = page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics")
+            assert not attempt["lifecycle"]["dispatched"]
+            assert not any(attempt["completeness"][key] for key in (
+                "collectionFailures","serializationFailures","structuralTruncations"))
+            entry, = attempt["retained"]["headingLosses"]
+            assert "private-tag" not in str(entry)
+            return entry
+
+        for partial in (False, True):
+            for case, change in (
+                ("continuation", "regroup()"),
+                ("invalid boundary", "regroup();older.setAttribute('role','separator');older.firstElementChild.classList.remove('groupStart_fixture')"),
+                ("ambiguous", "regroup();older.before(older.cloneNode(true));extra.remove()"),
+            ):
+                events = expanded(partial,change)
+                counts = check_totals()
+                assert (counts["loaded"], counts["recognized"], counts["reactions"],
+                        counts["held"], counts["admittedReactions"], counts["excludedReactions"]) == (
+                    10, 6, 4, 1 if partial else 4, 3 if partial else 0, 2)
+                assert page.evaluate("""list.children.length===12 && wrapper.parentElement===row &&
+                    !heading.isConnected && !stamp.isConnected && !avatar.isConnected &&
+                    !sent.at(-1).targets.some(t=>[row,older,extra].some(el=>el.id.endsWith(t.id)))""")
+                request = next(e for e in events if e["type"]=="recognition positioning requested")
+                loss, = [e for e in events if e["type"]=="peer reactions excluded"]
+                assert request["historyScroll"]["scroll"][1] == (1679 if partial else 2467)
+                assert request["ms"]==(475 if partial else 498), request["ms"]
+                assert loss["ms"]-request["ms"] == (260 if partial else 270)
+                assert loss["historyScroll"]["scroll"][1]==603 and loss["replacementPresent"]
+                assert loss["stage"]==("settling" if partial else "recognition")
+                assert loss["nestedTime"] and loss["retired"] and not loss["headerCandidate"]
+                assert loss["removedTag"]=="h3" and loss["rowConnected"] and not loss["monitored"]
+                assert not any(e["type"]=="reaction preparation checked" and e["row"]==loss["row"] for e in events)
+                entry = successor()
+                assert entry["row"]==loss["row"] and entry["stage"]==loss["stage"]
+                assert entry["ms"]==loss["ms"] and entry["failure"]==loss["failure"]
+                assert [n["tag"] for n in entry["removed"]]==["h3","img","img"]
+                assert entry["removed"][0]["ref"]==entry["heading"]
+                assert entry["removed"][1]["ref"]==entry["avatar"]
+                added, = entry["added"]
+                assert added["tag"]=="span" and added["time"] and not added["username"]
+                assert [a["ref"] for a in added["ancestors"][:3]]==[entry[k] for k in ("parent","wrapper","row")]
+                assert ("recognition" in entry) != partial
+                assert entry["ms"] < entry["settling"]["ms"] < entry["settled"]["ms"] < entry["final"]["ms"]
+                for point in ("removal", loss["stage"], "settled", "final"):
+                    sample = entry[point]
+                    group, time = sample["group"], sample["timestamp"]
+                    assert sample["scope"]==sample["originalWrapper"]==sample["rowUnique"]=="matched"
+                    assert not group["originalAvatarConnected"] and not group["localHeaders"]
+                    assert time["source"]=="row marker" and time["original"]=="conflicting"
+                    assert time["value"]=="matched" and time["dateEligible"] and not time["originalConnected"]
+                    assert sample["reactions"]["bindings"]==sample["reactions"]["strip"]=="matched"
+                    assert sample["reactions"]["originalControls"]==2 and not sample["wouldRecover"]
+                    assert {"avatar","timestamp","headingContinuity"} <= set(sample["blockers"])
+                    assert group["candidateGroups"]==(2 if case=="ambiguous" else 1)
+                    assert group["nearbyInitiallyLoaded"] is False
+                    if case=="continuation":
+                        assert group["continuation"] and group["initiallyLoaded"] is False
+                        assert group["author"]==group["avatarAccount"]==group["boundary"]=="matched"
+                        assert group["avatarNode"]==group["originalHeader"]=="conflicting"
+                        assert group["membership"]=="matched"
+                    else:
+                        assert group["boundary"]=="conflicting" and group["continuation"] is None
+                        if case=="ambiguous":
+                            assert group["resolution"]=="conflicting" and group["author"]=="unavailable"
+                if case=="continuation":
+                    before = page.evaluate("[sent.at(-1).targets,requests]")
+                    page.evaluate("()=>{for(let i=0;i<240;i++)session.command({cmd:'start',revision:-1})}")
+                    assert page.evaluate("""()=>{const a=discordWiperDiagnostics.latest().executionDiagnostics;
+                        return a.omitted>0 && !a.events.some(e=>e.type==='peer reactions excluded')}""")
+                    assert successor()==entry
+                    assert not expanded(partial,change,False)
+                    assert not page.evaluate("discordWiperDiagnostics.latest()")
+                    assert before==page.evaluate("[sent.at(-1).targets,requests]")
+                    assert check_totals()==counts
+                done(f"expanded history · {case} · {loss['stage']}")
+
+        for label, change, field, expected in (
+            ("missing head", "older.remove()", "group.resolution", "absent"),
+            ("missing reference", "wrapper.removeAttribute('aria-labelledby')", "group.usernameReference", "absent"),
+            ("same name, other account", "older.querySelector('.avatar_fixture').src=extra.querySelector('img').src",
+             "group.author", "conflicting"),
+            ("no avatar", "older.querySelector('.avatar_fixture').remove()", "group.avatarNode", "absent"),
+            ("boundary", "row.before(document.createElement('hr'))", "group.boundary", "conflicting"),
+            ("changed date", "time.dateTime='2024-01-01T00:00:00Z'", "timestamp.value", "conflicting"),
+            ("duplicate date", "time.after(time.cloneNode(true))", "timestamp.unique", "conflicting"),
+            ("lost date", "time.remove()", "timestamp.source", "absent"),
+            ("ownership", "c.parentElement.classList.remove('reactionMe_fixture')", "ownership", "conflicting"),
+            ("selection", "c.ariaPressed='false'", "selection", "conflicting"),
+            ("identity", """const img=c.querySelector('img');img.alt=img.dataset.name='💙';
+                c.ariaLabel=c.ariaLabel.replace('eyes','heart')""", "identity", "conflicting"),
+            ("variant", "c.ariaLabel=c.ariaLabel.replaceAll('reaction','super reaction')", "variant", "conflicting"),
+            ("binding", "c.replaceWith(c.cloneNode(true))", "connected", False),
+            ("added control", "c.parentElement.after(c.parentElement.cloneNode(true))", "reactions.controls", 3),
+            ("selection reversal", "c.ariaPressed='false';c.ariaPressed='true'", "selection", "matched"),
+            ("wrapper replacement", "wrapper.replaceWith(wrapper.cloneNode(true))", "originalWrapper", "conflicting"),
+            ("duplicate row", "row.after(row.cloneNode(true))", "rowUnique", "conflicting"),
+            ("message identity", "row.id+='0'", "originalRow", "conflicting"),
+            ("unloaded row", "row.remove()", "rowConnected", False),
+            ("navigation", "window.dispatchEvent(new Event('popstate'))", "stage", "interrupted"),
+            ("account", f"document.querySelector('aside a').href='/users/{PEER}'", "scope", "unavailable"),
+            ("cancel", "session.close()", "stage", "interrupted"),
+        ):
+            change = """regroup();setTimeout(()=>{
+                const c=row.querySelector('[aria-pressed]'), time=wrapper.querySelector('time');
+            """ + change + "},10)"
+            expanded(False,change)
+            entry = successor()
+            final = entry["final"]
+            assert entry["removal"]["reactions"]["bindings"]=="matched" and not final["wouldRecover"]
+            if field in ("ownership","selection","identity","variant","connected"):
+                result = final["reactions"]["comparisons"][0][field]
+                assert entry["writes"]["strip"]
+            else:
+                result = final
+                for key in field.split("."):
+                    result = result[key]
+            assert result==expected, (label,result)
+            if label=="selection reversal":
+                assert entry["writes"]["repeated"]["kind"]=="aria-pressed"
+            interrupted = label in ("duplicate row","message identity","unloaded row","navigation","account","cancel")
+            assert (final["stage"]=="interrupted")==interrupted, label
+            if interrupted:
+                assert not page.evaluate("sent.some(m=>m.state==='review')")
+            else:
+                span_review(4)
+            done("retired peer evidence · " + label)
+
+        expanded(False,"""heading.remove();setTimeout(()=>{regroup();
+            wrapper.firstElementChild.append(document.createElement('private-tag'))},85)""")
+        entry = successor()
+        assert entry["removal"]["timestamp"]["source"]=="absent"
+        assert entry["final"]["group"]["continuation"]
+        assert entry["added"][-1]["tag"]=="other" and not entry["added"][-1]["atRemoval"]
+        span_review(4)
+        done("late continuation cannot replace the first removal finding")
+
+        launch_span(setup="list.prepend(older)", change="""
+            const time=stamp.parentElement.parentElement.cloneNode(true);
+            wrapper.firstElementChild.replaceChildren(time);
+            wrapper.classList.remove('groupStart_fixture');
+            wrapper.setAttribute('aria-labelledby',wrapper.getAttribute('aria-labelledby').replace(
+                row.id.split('-').at(-1),older.id.split('-').at(-1)));
+        """)
+        span_review(4,11)
+        group = successor()["final"]["group"]
+        assert group["initiallyLoaded"] and group["continuation"]
+        done("originally loaded preceding group remains outside the retired binding")
+
+        expanded(False,"""regroup();
+            for(let i=0;i<20;i++)wrapper.firstElementChild.append(document.createElement('private-tag'))""")
+        attempt = page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics")
+        entry, = attempt["retained"]["headingLosses"]
+        assert len(entry["added"])==4 and "private-tag" not in str(entry)
+        assert attempt["completeness"]["structuralTruncations"] and entry["final"]["group"]["continuation"]
+        span_review(4)
+        done("bounded additions retain final outcome")
 
         # Start already animating, or scan again in the same loaded document.
         for delay, retry in ((972, True), (900, False), (950, False), (970, False),
@@ -854,6 +1039,7 @@ def first_scan_checks(browser):
         assert check_totals()["admittedReactions"]==6
         assert review["excluded"]==2 and not review["dynamic"]["initialRows"]
         assert page.evaluate("!heading && !requests.length")
+        assert not page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics.retained.headingLosses")
         assert all(e["source"]=="initial" for e in events if e["type"]=="reaction eligible")
         assert not any(e["type"]=="recognition positioning requested" for e in events)
         done("preloaded peer continuation uses its original author group without positioning")
@@ -892,6 +1078,7 @@ def first_scan_checks(browser):
             window.promote=()=>{heading.remove();setTimeout(render,30)}""", change="")
         span_review(4)
         assert sum(e["type"]=="reaction eligible" for e in events)==4
+        assert successor()["final"]["reactions"]["bindings"]=="untested"
         page.evaluate("avatar.after(heading);scan()")
         page.clock.run_for(4000)
         span_review(6)

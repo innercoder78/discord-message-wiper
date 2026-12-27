@@ -184,6 +184,250 @@
       retry:retryComparison(attempt,previous),timelineOmitted:attempt.omitted,incomplete};
   };
 
+  // Short-lived discovery evidence only. Never rebind a retired row or add a
+  // newly loaded group to the scan. Only fixed projections survive finish().
+  function headingRecorder(d,ref,elapsed,retained,missing) {
+    const watched = new Map(), initial = new WeakMap();
+    let loaded, bound, filter;
+    const compare = (a,b) => a == null || b == null ? 'unavailable' : a === b ? 'matched' : 'conflicting';
+    const unique = n => !n ? 'absent' : n === 1 ? 'matched' : 'conflicting';
+    function read(fn) {
+      try { return fn(); }
+      catch (error) {
+        if (!(error instanceof d.EvidenceError)) missing.collectionFailures++;
+        return null;
+      }
+    }
+    function structure(node,parent) {
+      const tag = n => tags.has(n.localName) ? n.localName : 'other';
+      const ancestors = [];
+      for (let p = parent; p && ancestors.length < 4; p = p.parentElement) {
+        ancestors.push({ref:ref(p),tag:tag(p)});
+        if (p === bound.list) break;
+      }
+      return {ref:ref(node),tag:tag(node),ancestors,
+        time:node instanceof Element && (node.matches('time') || !!node.querySelector('time')),
+        username:node instanceof Element && (node.id.startsWith('message-username-') ||
+          !!node.querySelector('[id^="message-username-"]'))};
+    }
+    function authorEvidence(w,owned,labels,wrapper) {
+      const {host,avatar} = w, {row} = host;
+      const names = labels.filter(id => id.startsWith('message-username-'));
+      const name = d.single(names);
+      const validName = /^message-username-\d{15,22}$/.test(name);
+      const matches = validName ? d.all(document,'#' + name) : [];
+      const local = d.all(row,'[id^="message-username-"]').filter(owned);
+      // Record nearby structure even when the surviving wrapper has no
+      // usable reference. Proximity never resolves the author.
+      let prior = row.previousElementSibling, distance = 1;
+      while (prior && distance <= 16 && prior.matches(d.rows) &&
+          !prior.querySelector('[id^="message-username-"]')) {
+        prior = prior.previousElementSibling;
+        distance++;
+      }
+      const truncated = !!prior && distance > 16;
+      if (truncated) missing.structuralTruncations++;
+      const nearby = !truncated && prior?.matches(d.rows) ? prior : null;
+      const preceding = matches.filter(el => {
+        const sibling = el.closest(d.rows);
+        return row.parentElement === bound.list && sibling?.parentElement === bound.list && sibling !== row &&
+          d.rowSelectors(sibling,host.id).owned(el) &&
+          !!(sibling.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING);
+      });
+      const groups = new Set(preceding.map(el => el.closest(d.rows)));
+      const candidate = d.single([...groups]);
+      const result = {localHeaders:local.length,groupStart:!!wrapper?.matches(d.groupStart),
+        nearby:ref(nearby),nearbyInitiallyLoaded:nearby ? loaded.has(nearby) : null,
+        distance:nearby ? distance : null,truncated,
+        usernameReference:name && !validName ? 'conflicting' : unique(names.length),
+        resolution:!validName ? 'untested' : unique(matches.length),
+        username:ref(d.single(matches)),candidateGroups:groups.size,preceding:ref(candidate),
+        initiallyLoaded:candidate ? loaded.has(candidate) : null,originalAvatarConnected:avatar.isConnected,
+        originalHeaderConnected:host.header.isConnected,ancestry:'untested',boundary:'untested'};
+      // Only the adapter's complete walk through intervening siblings
+      // and boundaries can establish a continuation.
+      let rejection;
+      const live = !truncated && read(() => d.rowInfo(row,bound,reason => { rejection = reason; return null; }));
+      result.rejection = rejection;
+      result.continuation = live ? live.authorRow !== row : null;
+      result.ancestry = live ? 'matched' : rejection === 'Group continuity' ? 'conflicting' : 'unavailable';
+      if (live?.groupPath) {
+        result.boundary = compare(live.authorRow,candidate);
+        result.intervening = live.groupPath.length;
+      } else if (rejection === 'Group continuity' || rejection === 'Grouped author relationship') {
+        result.boundary = 'conflicting';
+      }
+      const source = live?.authorRow || candidate || (local.length ? row : null);
+      w.head = source;
+      const head = live?.authorRow === row ? live : source && read(() => d.readRow(source,bound,reason => {
+        result.headRejection = reason;
+        return null;
+      }));
+      const images = source ? d.visible(source,d.avatarSelector).filter(d.rowSelectors(source,host.id).owned) : [];
+      const image = d.single(images);
+      return {...result,authorRow:ref(source),author:compare(head?.author,host.author),
+        originalAuthorRow:live ? compare(live.authorRow,host.authorRow) : 'unavailable',
+        originalHeader:compare(live?.header,host.header),originalHeadingConnected:w.heading.isConnected,
+        membership:head?.header && source !== row ? compare(d.matchesGroupHead(head,name),true) : 'untested',
+        avatar:ref(image),avatars:images.length,avatarNode:!source ? 'untested' :
+          !image ? unique(images.length) : compare(image,avatar),
+        avatarAccount:compare(image && d.account(image),host.author),
+        avatarReady:image ? image.complete && !!image.naturalWidth && !image.hasAttribute('srcset') &&
+          image.src === image.currentSrc : null};
+    }
+    function timeEvidence(host,owned,labels) {
+      const {row,id,stamp} = host;
+      const expected = 'message-timestamp-' + id;
+      const markers = d.all(row,'#' + expected).filter(owned);
+      const times = d.all(row,'time').filter(owned);
+      const time = d.single(times);
+      const value = Date.parse(time?.dateTime);
+      const references = labels.filter(token => token.startsWith('message-timestamp-'));
+      const valid = Number.isFinite(value) && /(?:Z|[+-]\d\d:\d\d)$/.test(time.dateTime);
+      return {originalConnected:stamp.isConnected,markers:markers.length,times:times.length,
+        reference:references.length === 1 ? compare(references[0],expected) : unique(references.length),
+        unique:unique(d.all(document,'#' + expected).length),node:ref(time),
+        original:time ? compare(time,stamp) : unique(times.length),
+        source:!time ? times.length ? 'ambiguous' : 'absent' :
+          time.closest('h2,h3,[role="heading"]') ? 'heading' : time.id === expected ? 'row marker' : 'other',
+        value:valid ? compare(value,host.time) : times.length > 1 ? 'conflicting' : 'unavailable',
+        dateEligible:valid ? filter.everything || ReviewFilters.inDateRange(value,filter) : null};
+    }
+    function stripEvidence(w) {
+      const {strip,chips,host} = w;
+      const reading = d.reactions(host);
+      const result = {original:ref(strip),current:ref(reading.boundStrip),
+        strip:compare(reading.boundStrip,strip),complete:!!reading.boundStrip && !reading.reasons.size,
+        controls:reading.readings.size,verified:reading.verified.length,reasons:[...reading.reasons],
+        originalControls:chips?.length ?? null,bindings:'untested'};
+      if (!chips) return result;
+      result.comparisons = chips.map((c,i) => {
+        const next = reading.readings.get(c.control);
+        const group = next && c.control.closest(d.reactionSelector);
+        return {control:ref(c.control),connected:c.control.isConnected,
+          position:compare(reading.verified[i]?.control,c.control),
+          placement:!next ? 'absent' : compare(next.group === c.group && next.strip === c.strip &&
+            next.accessories === c.accessories && c.group.parentElement === c.parent,true),
+          ownership:compare(group && d.reactionOwner(group),c.mine),
+          selection:compare(next && c.control.getAttribute('aria-pressed'),c.pressed),
+          enabled:compare(next?.enabled,c.enabled),identity:compare(next?.emoji,c.emoji),
+          variant:compare(next?.variant,c.variant),counted:compare(next?.countedLabel,c.countedLabel)};
+      });
+      result.bindings = result.complete && result.verified === chips.length &&
+        result.comparisons.every(c => ['position','placement','ownership','selection','enabled','identity',
+          'variant','counted'].every(key => c[key] === 'matched')) ? 'matched' : 'conflicting';
+      return result;
+    }
+    function snapshot(w,stage) {
+      const {host} = w, {row} = host;
+      const wrappers = d.all(row,d.messageWrapper), wrapper = d.single(wrappers);
+      const labels = (wrapper?.getAttribute('aria-labelledby') || '').split(/\s+/);
+      const {owned} = d.rowSelectors(row,host.id);
+      const scope = read(() => d.scope(filter.kind));
+      const current = scope || read(() => d.currentAccount());
+      const sample = {ms:elapsed(),stage,rowConnected:row.isConnected,wrapperConnected:host.wrapper.isConnected,
+        originalRow:compare(row.id,host.rowId),rowUnique:unique(d.all(document,'#' + host.rowId).length),
+        inHistory:row.parentElement === bound.list,wrapper:ref(wrapper),wrappers:wrappers.length,
+        originalWrapper:wrapper ? compare(wrapper,host.wrapper) : unique(wrappers.length),
+        scope:scope ? compare(d.sameScope(scope,bound),true) : 'unavailable',
+        account:compare(current?.operator,bound.operator),access:compare(scope?.composer,bound.composer),
+        group:authorEvidence(w,owned,labels,wrapper),timestamp:timeEvidence(host,owned,labels),
+        reactions:stripEvidence(w)};
+      // Even a freshly readable continuation fails the original binding.
+      // A snapshot cannot rule out intervening changes or grant consent.
+      const {group,timestamp,reactions} = sample;
+      const proofs = {
+        scope:sample.scope,row:sample.originalRow,unique:sample.rowUnique,wrapper:sample.originalWrapper,
+        history:compare(sample.inHistory,true),ancestry:group.ancestry,author:group.author,
+        authorRow:group.originalAuthorRow,header:group.originalHeader,avatar:group.avatarNode,
+        timestamp:timestamp.original,time:timestamp.value,date:compare(timestamp.dateEligible,true),
+        strip:reactions.strip,bindings:reactions.bindings,
+        // Removal was witnessed even if the original nodes were put back.
+        headingContinuity:'conflicting'
+      };
+      sample.blockers = Object.keys(proofs).filter(key => proofs[key] !== 'matched');
+      sample.wouldRecover = !sample.blockers.length;
+      return sample;
+    }
+    function changes(w,records,stage) {
+      const {host,heading,parent,strip} = w;
+      const loss = !w.entry && records.some(r => r.target === parent && [...r.removedNodes].includes(heading));
+      if (loss) {
+        w.entry = {row:ref(host.row),wrapper:ref(host.wrapper),heading:ref(heading),avatar:ref(w.avatar),
+          stamp:ref(host.stamp),parent:ref(parent),stage,ms:elapsed(),failure:'nested timestamp heading removed',
+          added:[],removed:[],writes:w.writes};
+        (retained.headingLosses ??= []).push(w.entry);
+      }
+      if (!w.chips && !w.entry) return;
+      const seen = new WeakMap();
+      if (records.length > 64) missing.structuralTruncations++;
+      for (const r of records.slice(0,64)) {
+        if (w.entry && r.target === parent) {
+          for (const key of ['added','removed']) {
+            const roots = r[key + 'Nodes'];
+            for (const root of roots) {
+              if (w.entry[key].length === 4) { missing.structuralTruncations++; break; }
+              w.entry[key].push({ms:elapsed(),atRemoval:loss,...structure(root,parent)});
+            }
+          }
+        }
+        const area = strip?.contains(r.target) ? 'strip' :
+          host.row.contains(r.target) || heading.contains(r.target) || r.target === w.avatar ? 'row' :
+          w.head?.contains(r.target) ? 'preceding' : r.target === bound.list ? 'history' :
+          [bound.panel,bound.nav,bound.composer].some(el => el.contains(r.target)) ? 'scope' : null;
+        if (!area) continue;
+        const kind = r.type === 'attributes' ? safeName(r.attributeName) : r.type;
+        w.writes[area] = (w.writes[area] || 0)+1;
+        if (area === 'strip') w.writes.firstStrip ??= {ms:elapsed(),kind};
+        if (r.type === 'attributes' && !w.writes.repeated) {
+          if (!seen.has(r.target)) seen.set(r.target,new Set());
+          const attributes = seen.get(r.target);
+          if (attributes.has(r.attributeName)) w.writes.repeated = {area,kind,ms:elapsed()};
+          attributes.add(r.attributeName);
+        }
+      }
+      if (loss) w.entry.removal = snapshot(w,stage);
+    }
+    return {
+      reading(host,reading,stage) {
+        if (stage === 'initial' && reading.simplified.length) initial.set(host.row,reading.boundStrip);
+        const w = watched.get(host.row);
+        if (!w || w.chips || w.entry || reading.reasons.size || !reading.boundStrip || !reading.verified.length) return;
+        if (reading.verified.length > 16) { missing.structuralTruncations++; return; }
+        w.chips = reading.verified.map(c => ({...c,parent:c.group.parentElement}));
+      },
+      watch(headings,nodes,scope,settings) {
+        for (const candidate of headings) {
+          if (!candidate.nestedTime) continue;
+          if (watched.size === 8) { missing.structuralTruncations++; break; }
+          loaded ??= new WeakSet(nodes);
+          bound = scope;
+          filter = settings;
+          const {row} = candidate.host;
+          watched.set(row,{...candidate,strip:initial.get(row),writes:{}});
+        }
+      },
+      mutations(records,stage) {
+        for (const w of watched.values()) {
+          if (!w.entry && !['recognition','settling'].includes(stage)) continue;
+          read(() => changes(w,records,stage));
+        }
+      },
+      check(point,stage) {
+        for (const w of watched.values()) {
+          if (w.entry && !(point in w.entry)) w.entry[point] = read(() => snapshot(w,stage));
+        }
+      },
+      finish(stage) {
+        try { this.check('final',stage); }
+        finally {
+          watched.clear();
+          loaded = bound = filter = null;
+        }
+      }
+    };
+  }
+
   function lifecycleRecorder(report,ref,start,d,describeFailure) {
     const limits = report.limits = {rows:128,controls:128,findings:32,windows:12,comparisons:8,
       references:2048,documentReferences:2048,attributes:16,parents:6,surfaceCharacters:1048576};
@@ -203,6 +447,7 @@
     let correlate, windowState;
     const elapsed = () => Math.round(performance.now()-start);
     const context = () => ({ms:elapsed(),focused:document.hasFocus(),visible:!document.hidden});
+    const headings = headingRecorder(d,ref,elapsed,retained,missing);
     function finding(phase,reason,row,extra={},decisive=true) {
       const item = {phase,reason,row,...context(),...extra};
       retained.firstFailure ??= item;
@@ -244,6 +489,7 @@
         held:false,admitted:false,disposition:connected ? 'lost binding' : 'detached'});
     }
     function observe(host,reading,stage) {
+      headings.reading(host,reading,stage);
       const r = rowFor(host.row);
       if (!r) return;
       r.documentRow ??= correlate?.(host.reactionScope);
@@ -629,6 +875,8 @@
     // stored in report data, even when a collection step throws.
     const handlers = {
       observe,comparison,failedVisit,review,event,duration,
+      headingWatch:headings.watch,headingMutations:headings.mutations,headingCheck:headings.check,
+      headingFinish(stage) { headings.finish(stage); },
       viewport(stage,stable,samples,required,span) {
         (life.viewport ??= {})[stage] = {stable,samples,required,spanMs:Math.round(span)};
       },

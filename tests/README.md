@@ -65,6 +65,22 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 
 ## Recorded validation
 
+### Nested heading successor evidence
+
+On `2d3ba9039f905573c549ae20a2b2db7df6f2d636`, the unchanged extension passed 212 first-scan checks including six new reproductions. Real observer deliveries after nearest-edge positioning removed a nested H3, timestamp and avatar and inserted a time-bearing span under the same parent. The original row and wrapper survived without a local username. All six cases expanded from 10 to 12 rows and recognized six selections. A valid newly loaded peer head, an invalid boundary and two competing heads produced the same removal and exclusion in each launch pattern. That result is deliberate safety policy. The controlled reports do not identify which structure, if any, occurred in Brave.
+
+The final fixtures use Playwright's clock for a late focus-wait timer and the renderer delays. They keep normal geometry sampling, scrolling, observer delivery, discovery deadlines and preparation. Times below are milliseconds from the start of recording. All three views have six eligible messages.
+
+| Initial view | History offset | Position and loss | Stage | Recognized | Reviewed | Held | Admitted reactions | Excluded reactions |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Immediate | 2,467 → 603 | 498 → 768 | Recognition | 6 | 4 | 4 | 0 | 2 |
+| Intermediate | 1,679 → 603 | 475 → 735 | Settling | 6 | 4 | 1 | 3 | 2 |
+| Preloaded | 12 rows | No positioning | Initial | 6 | 6 | 0 | 6 | 0 |
+
+The [recorder](../docs/reaction-diagnostics.md#nested-peer-heading-loss) distinguishes candidate groups, original scope, path validity, same-name account changes, matched times on replaced nodes, lost and duplicate dates, original row and wrapper changes, changed controls and a reversed selection write. The 31 added checks include interrupted scans, late evidence, bounded insertion samples, eviction of the removal event and recorded versus unrecorded target and scroll parity. New cases dispatch no action. Earlier negative tests, held rescans, native focus, single-target, post-animation and overlapping-deadline assertions remain in place.
+
+**Windows validation.** Python 3.13.17 and Playwright 1.66.0 used the full Playwright Chromium path, sandboxed Chromium and disposable offline fixtures. The initial full run stopped when the package audit matched a module-loading keyword in a comment. After rewording the comment, the unchanged audit and all 1,872 checks in `python -X utf8 tests/run.py` passed, including 237 first-scan, 339 review-animation and 96 lifecycle checks. The headed `python -X utf8 tests/installed.py` passed all 25 checks with native focus assertions. Syntax checks passed for 17 JavaScript and 10 Python files. Manifest JSON, permissions, privacy, the 16-file package allowlist, package byte comparisons, five PNG dimensions and checksums, MIT license bytes and Git whitespace checks passed. No repository workflows were present. Signed-in Brave and live actions remain unverified.
+
 ### Overlapping revalidation
 
 On PR #71 head `0a0f090`, an intercepted Chromium fixture using the shipped observer reproduced the [overlapping deadline defect](../docs/live-compatibility.md#revalidation-while-another-strip-is-suspended). Both strips animated through 880 ms. A cleared at 915 ms and verified at 930 and 980 ms. The control case retained all six targets. With an accepted style change at 990 ms and B clearing at 995 ms, the 1,000 ms check dropped A's three targets while retaining a stale diagnostic success.

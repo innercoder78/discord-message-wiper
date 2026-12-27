@@ -21,7 +21,7 @@ This extension works only with Discord Web in a Chromium-based browser.
 
 It is made for one-on-one DMs. Other conversation types are available for inspection only when Debug Mode is on. Channel deletion remains on hold because Discord’s virtualized message list can remove a reviewed row and invalidate the review.
 
-The extension does not auto-scroll. You stay in control and scroll manually through the DM.
+Review may reposition the message list to check already loaded reactions. Rows that appear during positioning cannot join that scan.
 
 Discord only loads part of a conversation at a time. The extension can only scan and wipe messages or reactions that Discord has loaded into the page.
 
@@ -34,6 +34,8 @@ End-to-end deletion in a signed-in client remains unverified. Platform authoriza
 ## Record diagnostics
 
 Check Enable Debug Mode first. The diagnostic controls appear only while that checkbox is on. Then check Record Diagnostics before opening a review. Close the panel, reopen the toolbar in the same tab, and click Export Diagnostic Report. The report is a local JSON file. It omits names, message text, Discord IDs, and private URLs.
+
+When Discord removes a peer heading and its nested timestamp during discovery, review can exclude that row’s reactions. A [single recorded first review](docs/reaction-diagnostics.md#nested-peer-heading-loss) now shows what appeared afterward and which original evidence was lost. Recording leaves exclusions and execution holds unchanged.
 
 For a read-only Super Reaction check, keep the one-on-one DM and its profile sidebar open. Choose Everything currently loaded and reaction removal only. Record the scan, observe the review, and use Scan again once if the counts or Start state look wrong. Leave the confirmation blank and close the review without starting. Export once from the same tab before reloading. Begin with `summary`, then follow its row number into the matching attempt. See the [report guide and coverage matrix](docs/reaction-diagnostics.md).
 
