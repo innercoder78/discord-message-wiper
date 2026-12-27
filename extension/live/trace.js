@@ -346,7 +346,7 @@
         headingContinuity:'conflicting'
       };
       sample.blockers = Object.keys(proofs).filter(key => proofs[key] !== 'matched');
-      sample.wouldRecover = !sample.blockers.length;
+      sample.originalBindingIntact = !sample.blockers.length;
       return sample;
     }
     function changes(w,records,stage) {
@@ -683,6 +683,13 @@
       life.phase = counts.suspended ? 'suspension' : 'review';
       life.review = counts.suspended ? 'suspended' : 'open';
       life.revision = counts.revision;
+      for (const entry of retained.headingLosses || []) {
+        const result = entry.recovery;
+        if (result?.decision !== 'accepted') continue;
+        const members = plan.filter(t => ref(t.row) === entry.row);
+        result.monitored = members.some(t => !!strips.get(t.row)?.strip);
+        result.held = !!members.length && members.every(t => targets[plan.indexOf(t)].held);
+      }
       const blocks = [];
       if (counts.suspended) blocks.push('animation');
       if (!counts.admitted) blocks.push('zero admitted');
@@ -761,6 +768,9 @@
           if (!e.ready) finding('preparation',e.invalidation || e.reason,e.row,result);
           break;
         }
+        case 'peer reactions quarantined':
+          if (r) r.heading = e;
+          break;
         case 'preliminary heading checked':
         case 'peer reactions excluded':
         case 'heading changed':
@@ -823,6 +833,24 @@
           break;
         case 'review recovered': animation.recoveries++; break;
         case 'review invalidated':
+        case 'scan cancelled':
+          for (const entry of retained.headingLosses || []) {
+            const result = entry.recovery ??= {monitored:false};
+            const reason = e.comparison || e.type;
+            if (result.decision === 'accepted') {
+              result.monitored = false;
+              result.invalidated ??= {ms:e.ms,reason};
+            } else if (result.decision !== 'rejected') {
+              Object.assign(result,{decision:'rejected',failure:reason,ms:e.ms});
+            }
+          }
+          if (e.type === 'scan cancelled') {
+            life.scan = 'cancelled';
+            if (r?.position === 'requested') r.position = 'interrupted';
+            missing.interrupted = true;
+            retained.interruption = e;
+            break;
+          }
           duration('invalidated');
           for (const row of rows) {
             if (row.rowMonitored) row.rowMonitored = null;
@@ -842,12 +870,6 @@
           }
           if (!report.stripFailure && retained.lastDecisive?.phase !== 'admission') finding(e.stage,e.comparison === 'verification invalidated' ? e.reason : e.comparison,e.row,
             {decision:e.reason});
-          break;
-        case 'scan cancelled':
-          life.scan = 'cancelled';
-          if (r?.position === 'requested') r.position = 'interrupted';
-          missing.interrupted = true;
-          retained.interruption = e;
           break;
         case 'review closed':
         case 'review superseded':
@@ -877,6 +899,70 @@
       observe,comparison,failedVisit,review,event,duration,
       headingWatch:headings.watch,headingMutations:headings.mutations,headingCheck:headings.check,
       headingFinish(stage) { headings.finish(stage); },
+      preceding(candidate,writes,stage,issue,checks = {}) {
+        if (!writes.length) return;
+        const {host,head} = candidate;
+        const entry = retained.headingLosses?.find(e => e.row === ref(host.row));
+        if (!entry) return;
+        const summary = entry.preceding ??= {deliveries:0};
+        summary.deliveries++;
+        if (summary.first && (!issue || summary.firstRejected) && (stage !== 'review' || summary.firstReview)) return;
+        const live = candidate.successor || host, proof = candidate.proof || live.headingProof;
+        const record = writes.find(r => r.attributeName !== 'style' || !candidate.paint?.has(r.target)) || writes[0];
+        const {target,attributeName:name} = record;
+        const tag = el => !el ? 'absent' : el.nodeType === Node.TEXT_NODE ? 'text' :
+          tags.has(el.localName) ? el.localName : 'other';
+        const ancestors = [];
+        for (let el = target.parentElement; el && ancestors.length < 5; el = el.parentElement) {
+          ancestors.push(tag(el));
+          if (el === head) break;
+        }
+        const el = target instanceof Element ? target : target.parentElement;
+        const removed = [...record.removedNodes];
+        const touches = node => !!node && (node.contains(target) || removed.some(n => n.contains(node)));
+        const area = removed.some(n => n.contains(head)) || target === head ? 'row' :
+          target === live.authorWrapper ? 'wrapper' : touches(proof.avatar) ? 'avatar' :
+          touches(candidate.headStamp) || el?.closest('time') ? 'timestamp' :
+          removed.some(n => n.contains(proof.heading)) ? 'heading' : touches(live.header) ? 'username' :
+          touches(proof.heading) ? 'heading' : el?.closest('[id^="message-content-"]') ? 'content' :
+          el?.closest('[id^="message-reactions-"]') ? 'reaction' : 'other';
+        const batch = writes.filter(r => r.target === target && r.type === record.type && r.attributeName === name);
+        const repeated = batch.length > 1;
+        const comparable = candidate.observedAttributes?.includes(name) &&
+          target.isConnected && batch.every(r => r.attributeNamespace === null);
+        const current = comparable && target.getAttribute(name);
+        const reverted = !repeated ? 'absent' : !comparable ? 'unknown' :
+          batch[0].oldValue === current && batch.some(r => r.oldValue !== current) ? 'observed' : 'not observed';
+        const evidence = {stage,ms:elapsed(),type:record.type,tag:tag(target),ancestors,area,
+          attribute:name ? d.attributeKind(name) : 'absent',kind:safeName(name) || 'absent',
+          connected:target.isConnected,headConnected:head.isConnected,avatarConnected:proof.avatar.isConnected,
+          headerConnected:live.header.isConnected,rowConnected:host.row.isConnected,stripConnected:candidate.strip?.isConnected ?? null,
+          writes:writes.length,repeated,reverted,scope:checks.scope || 'untested',
+          successor:checks.successor || 'untested',inventory:checks.inventory || 'untested',
+          affected:!issue && checks.inventory === 'matched' ? 'no' :
+            checks.inventory === 'conflicting' || checks.successor === 'conflicting' ||
+            ['row','wrapper','heading','avatar','username','timestamp'].includes(area) ||
+            ['row mutation','reaction mutation','group boundary mutation'].includes(issue) ? 'yes' : 'unknown',
+          decision:issue ? 'rejected' : 'paint only',reason:issue || checks.paint,
+          stabilization:issue ? 'rejected' : candidate.successor ? 'restarted' : 'preserved'};
+        summary.first ??= evidence;
+        if (issue) summary.firstRejected ??= evidence;
+        if (stage === 'review') summary.firstReview ??= evidence;
+      },
+      regroup(row,status) {
+        const entry = retained.headingLosses?.find(e => e.row === ref(row));
+        if (!entry) return;
+        const result = entry.recovery ??= {monitored:false};
+        if (status.decision === 'quarantined') result.quarantined = true;
+        if (status.reason && !result.failure) {
+          result.failure = status.reason;
+          if (result.quarantined) {
+            disposition(entry.row,status.reason);
+            finding('heading',status.reason,entry.row);
+          }
+        }
+        Object.assign(result,status,{ms:elapsed()});
+      },
       viewport(stage,stable,samples,required,span) {
         (life.viewport ??= {})[stage] = {stable,samples,required,spanMs:Math.round(span)};
       },

@@ -1,6 +1,6 @@
 """First review on intercepted DM markup. Installed tests reuse only the DOM fixture."""
 from diagnostics import SECRETS
-from live import ACCOUNT, NORMAL_CHIP, SUPER_CHIP, OTHER, OWN, PEER, ROOT, grouped_markup, scene_markup
+from live import ACCOUNT, NORMAL_CHIP, SUPER_CHIP, OTHER, OWN, PEER, ROOT, grouped_markup, scene_markup, unselected
 
 CONTINUATION = "100000000000099"
 
@@ -243,8 +243,8 @@ def span_history(page, change="heading.remove()", offset=None, height=773, prelo
         window.avatar=wrapper.querySelector('.avatar_fixture');
         window.older=message(-1,peer);
         window.extra=message(-2,self);
-        window.regroup=()=>{
-            list.prepend(extra,older);
+        window.regroup=()=>{list.prepend(extra,older);convert()};
+        window.convert=()=>{
             const time=stamp.parentElement.parentElement.cloneNode(true);
             time.style.visibility='hidden';
             heading.remove();
@@ -324,7 +324,7 @@ def first_scan_checks(browser):
         ctx.route("**/*", local)
 
         def start(record=True, focused=False, second_host=False, moving=False, presentation=None, span=None,
-                  stationary=False):
+                  stationary=False, date=None):
             page.goto("https://discord.com" + path)
             simplified_dm(page)
             if span is not None:
@@ -357,16 +357,18 @@ def first_scan_checks(browser):
             for name in ("filters", "dom", "diagnostics", "trace", "session"):
                 page.add_script_tag(content=(ROOT / "extension/live" / (name + ".js")).read_text(encoding="utf-8"))
             page.clock.pause_at(page.evaluate("new Date(Date.now()+1000).toISOString()"))
-            page.evaluate("""([recordDiagnostics,focused])=>{
+            page.evaluate("""([recordDiagnostics,focused,date])=>{
                 window.focused=focused;
                 document.hasFocus=()=>window.focused;
                 window.sent=[];
                 window.connect=()=>createDiscordWiperSession(m=>sent.push(m),()=>{});
                 window.session=connect();
                 window.scan=()=>session.command({cmd:'scan',filter:{kind:'one-to-one',messages:true,
-                    reactions:true,everything:true,displayName:'Same name',zone:'UTC',recordDiagnostics}});
+                    reactions:true,everything:!date,displayName:'Same name',zone:'UTC',recordDiagnostics,
+                    ...(date && {fromDate:date,toDate:date,from:ReviewFilters.boundary(date,false),
+                        to:ReviewFilters.boundary(date,true)})}});
                 scan();
-            }""", [record, focused])
+            }""", [record, focused, date])
 
         def done(label):
             nonlocal passed
@@ -432,8 +434,8 @@ def first_scan_checks(browser):
             assert sum(t["id"]==OTHER and not t["held"] for t in review["targets"])==3
             return review
 
-        def launch_span(record=True, focused=False, **options):
-            start(record=record, focused=focused, span=options)
+        def launch_span(record=True, focused=False, date=None, **options):
+            start(record=record, focused=focused, span=options, date=date)
             if not focused:
                 page.clock.run_for(245)
                 assert page.evaluate("!requests.length && port.scrollTop===before")
@@ -484,7 +486,7 @@ def first_scan_checks(browser):
 
         # The mutation arrives 270 or 260 ms after real nearest-edge positioning.
         # The partial view already has the last three interactive selections.
-        def expanded(partial, change, record=True):
+        def expanded(partial, change, record=True, before=""):
             setup = """
                 if (PARTIAL) {
                     promotePeer(peers[2],2);
@@ -498,7 +500,7 @@ def first_scan_checks(browser):
                 };
             """.replace("PARTIAL", str(partial).lower())
             start(record=record, span=dict(change=change, offset=1679 if partial else 2467,
-                                          height=610, setup=setup))
+                                          height=610, setup=setup+before))
             page.clock.run_for(295)
             assert page.evaluate("!requests.length && port.scrollTop===before")
             focus()
@@ -525,14 +527,19 @@ def first_scan_checks(browser):
             ):
                 events = expanded(partial,change)
                 counts = check_totals()
+                recovered = case=="continuation"
                 assert (counts["loaded"], counts["recognized"], counts["reactions"],
                         counts["held"], counts["admittedReactions"], counts["excludedReactions"]) == (
-                    10, 6, 4, 1 if partial else 4, 3 if partial else 0, 2)
+                    10, 6, 6 if recovered else 4, (1 if partial else 4)+2*recovered,
+                    3 if partial else 0, 0 if recovered else 2), (counts,successor().get("recovery"))
                 assert page.evaluate("""list.children.length===12 && wrapper.parentElement===row &&
                     !heading.isConnected && !stamp.isConnected && !avatar.isConnected &&
-                    !sent.at(-1).targets.some(t=>[row,older,extra].some(el=>el.id.endsWith(t.id)))""")
+                    !sent.at(-1).targets.some(t=>[older,extra].some(el=>el.id.endsWith(t.id)))""")
+                restored = page.evaluate("sent.at(-1).targets.filter(t=>row.id.endsWith(t.id))")
+                assert len(restored)==2*recovered and all(t["held"] for t in restored)
                 request = next(e for e in events if e["type"]=="recognition positioning requested")
-                loss, = [e for e in events if e["type"]=="peer reactions excluded"]
+                event = "peer reactions quarantined" if recovered else "peer reactions excluded"
+                loss, = [e for e in events if e["type"]==event]
                 assert request["historyScroll"]["scroll"][1] == (1679 if partial else 2467)
                 assert request["ms"]==(475 if partial else 498), request["ms"]
                 assert loss["ms"]-request["ms"] == (260 if partial else 270)
@@ -540,8 +547,16 @@ def first_scan_checks(browser):
                 assert loss["stage"]==("settling" if partial else "recognition")
                 assert loss["nestedTime"] and loss["retired"] and not loss["headerCandidate"]
                 assert loss["removedTag"]=="h3" and loss["rowConnected"] and not loss["monitored"]
-                assert not any(e["type"]=="reaction preparation checked" and e["row"]==loss["row"] for e in events)
+                assert any(e["type"]=="reaction preparation checked" and e["row"]==loss["row"] for e in events)==recovered
                 entry = successor()
+                result = entry["recovery"]
+                assert result["decision"]==("accepted" if recovered else "rejected")
+                assert result["monitored"]==result["held"]==recovered
+                if recovered:
+                    assert result["qualified"] and result["quarantined"] and result["attempts"]>=2
+                    assert result["ready"] and "failure" not in result and counts["messages"]==6
+                else:
+                    assert result["failure"] and not restored
                 assert entry["row"]==loss["row"] and entry["stage"]==loss["stage"]
                 assert entry["ms"]==loss["ms"] and entry["failure"]==loss["failure"]
                 assert [n["tag"] for n in entry["removed"]]==["h3","img","img"]
@@ -560,7 +575,7 @@ def first_scan_checks(browser):
                     assert time["source"]=="row marker" and time["original"]=="conflicting"
                     assert time["value"]=="matched" and time["dateEligible"] and not time["originalConnected"]
                     assert sample["reactions"]["bindings"]==sample["reactions"]["strip"]=="matched"
-                    assert sample["reactions"]["originalControls"]==2 and not sample["wouldRecover"]
+                    assert sample["reactions"]["originalControls"]==2 and not sample["originalBindingIntact"]
                     assert {"avatar","timestamp","headingContinuity"} <= set(sample["blockers"])
                     assert group["candidateGroups"]==(2 if case=="ambiguous" else 1)
                     assert group["nearbyInitiallyLoaded"] is False
@@ -577,13 +592,444 @@ def first_scan_checks(browser):
                     before = page.evaluate("[sent.at(-1).targets,requests]")
                     page.evaluate("()=>{for(let i=0;i<240;i++)session.command({cmd:'start',revision:-1})}")
                     assert page.evaluate("""()=>{const a=discordWiperDiagnostics.latest().executionDiagnostics;
-                        return a.omitted>0 && !a.events.some(e=>e.type==='peer reactions excluded')}""")
+                        return a.omitted>0 && !a.events.some(e=>e.type==='peer reactions quarantined')}""")
                     assert successor()==entry
                     assert not expanded(partial,change,False)
                     assert not page.evaluate("discordWiperDiagnostics.latest()")
                     assert before==page.evaluate("[sent.at(-1).targets,requests]")
                     assert check_totals()==counts
                 done(f"expanded history · {case} · {loss['stage']}")
+
+        # Separate preceding writes arrive after headingRecorder's removal snapshot.
+        # Give the new group a real unselected Super Reaction and a selected
+        # normal chip. Neither belongs to the initial inventory.
+        glow = unselected(SUPER_CHIP).replace('class="burstGlow_fixture"',
+                                               'class="burstGlow_fixture" aria-hidden="true"')
+        normal = NORMAL_CHIP.replace("👀","👍").replace("eyes,","thumb,")
+        before = """
+            window.contentLeaf=older.querySelector('[id^=message-content-]');
+            const style=document.createElement('style');
+            style.textContent='.burstGlow_fixture {pointer-events:none}';
+            document.head.append(style);
+            older.querySelector('[role=group]').insertAdjacentHTML('afterbegin',`""" + glow + normal + """`);
+            window.glowLeaf=older.querySelector('.burstGlow_fixture');
+        """
+        color = "contentLeaf.style.color='rgb(20, 40, 60)'"
+        fade = "glowLeaf.style.opacity='0.4'"
+        def painted(partial, mutation, record=True, setup=before):
+            return expanded(partial,"regroup();setTimeout(()=>{"+mutation+"},10)",record,setup)
+
+        def paint_counts(partial):
+            counts = check_totals()
+            assert (counts["loaded"],counts["recognized"],counts["reactions"],counts["messages"],
+                    counts["held"],counts["admittedReactions"],counts["excludedReactions"]) == (
+                10,6,6,6,3 if partial else 6,3 if partial else 0,0), counts
+            assert page.evaluate("""list.children.length===12 && row.previousElementSibling===older &&
+                !sent.at(-1).targets.some(t=>[older,extra].some(el=>el.id.endsWith(t.id))) &&
+                sent.at(-1).targets.filter(t=>row.id.endsWith(t.id)&&t.held).length===2""")
+            return counts
+
+        for partial in (False,True):
+            for mutation,area in ((color,"content"),(fade,"reaction")):
+                painted(partial,mutation)
+                entry = successor()
+                assert entry["recovery"]["decision"]=="accepted", entry.get("preceding")
+                counts = paint_counts(partial)
+                decision = entry["preceding"]["first"]
+                assert entry["writes"]["preceding"]==1 and entry["ms"]+10==decision["ms"]
+                assert decision["stage"]==("settling" if partial else "recognition")
+                assert decision["area"]==area and decision["attribute"]=="presentation"
+                assert decision["type"]=="attributes" and decision["kind"]=="style"
+                assert decision["tag"]=="div" and 1<=len(decision["ancestors"])<=5
+                assert decision["decision"]=="paint only" and decision["stabilization"]=="restarted"
+                assert decision["scope"]==decision["inventory"]==decision["successor"]=="matched"
+                assert decision["affected"]=="no" and decision["connected"] and decision["headConnected"]
+                assert entry["recovery"]["monitored"] and entry["recovery"]["held"]
+                initial = page.evaluate("[sent.at(-1).targets,requests]")
+                # A timer animates the unrelated glow with no pointer input.
+                page.evaluate("""setTimeout(()=>glowLeaf.style.opacity='0.6',10);
+                    setTimeout(()=>glowLeaf.style.opacity='0.8',35)""")
+                page.clock.run_for(80)
+                assert paint_counts(partial)==counts
+                summary = successor()["preceding"]
+                assert summary["deliveries"]==3 and "firstRejected" not in summary
+                assert summary["firstReview"]["stage"]=="review"
+                assert summary["firstReview"]["stabilization"]=="preserved"
+                assert summary["firstReview"]["reason"]=="reaction glow"
+                assert not painted(partial,mutation,False)
+                assert paint_counts(partial)==counts and initial==page.evaluate("[sent.at(-1).targets,requests]")
+                page.evaluate("glowLeaf.style.opacity='0.6'")
+                assert paint_counts(partial)==counts and not page.evaluate("discordWiperDiagnostics.latest()")
+                done(f"preceding {area} paint through discovery and review · partial {partial}")
+
+        # Exercise prior accepted evidence, then retain the first refusal
+        # separately from both the success and rolling review events.
+        painted(False,color)
+        paint_counts(False)
+        page.evaluate("""()=>{
+            for(let i=0;i<240;i++)session.command({cmd:'start',revision:-1});
+            const avatar=older.querySelector('.avatar_fixture'), src=avatar.src;
+            avatar.src='/assets/media.svg';avatar.src=src;
+            session.command({cmd:'start',ack:true,typed:'DELETE',revision:sent.at(-1).revision,
+                keys:sent.at(-1).targets.filter(t=>!t.held).map(t=>t.key)});
+        }""")
+        assert page.evaluate("""()=>{const a=discordWiperDiagnostics.latest().executionDiagnostics;
+            return a.omitted>0 && !a.events.some(e=>e.type==='peer reactions quarantined') &&
+                sent.at(-1).state==='ended' && !sent.some(m=>m.state==='running')}""")
+        entry = successor()
+        rejected = entry["preceding"]["firstRejected"]
+        assert entry["preceding"]["first"]["decision"]=="paint only"
+        assert rejected["area"]=="avatar" and rejected["attribute"]=="identity" and rejected["repeated"]
+        assert rejected["reverted"]=="observed" and rejected["decision"]=="rejected"
+        assert entry["recovery"]["invalidated"] and not entry["recovery"]["monitored"]
+        done("preceding reversal pending at Start survives eviction")
+
+        painted(True,fade)
+        paint_counts(True)
+        page.evaluate("""()=>{window.art=row.querySelector('[aria-pressed] img');
+            art.classList.add('hideEmoji_fixture');glowLeaf.style.opacity='0.7'}""")
+        assert page.evaluate("sent.at(-1).suspended")
+        page.evaluate("glowLeaf.style.opacity='0.8'")
+        assert page.evaluate("sent.at(-1).suspended")
+        page.evaluate("art.classList.remove('hideEmoji_fixture')")
+        page.clock.run_for(250)
+        assert page.evaluate("""sent.at(-1).state==='review' && !sent.at(-1).suspended &&
+            sent.at(-1).counts.held===3 && sent.at(-1).counts.admittedReactions===3""")
+        assert successor()["recovery"]["monitored"]
+        done("spontaneous predecessor glow coexists with monitored artwork verification")
+
+        # Repeated deliveries can restart the clean pair but cannot extend it.
+        expanded(False,"""regroup();
+            let n=0;
+            const timer=setInterval(()=>{
+                glowLeaf.style.opacity=++n%2?'0.3':'0.8';
+                if(n===30)clearInterval(timer);
+            },25)""",True,before)
+        span_review(4)
+        entry = successor()
+        assert entry["recovery"]["failure"]=="stabilization expired"
+        assert entry["preceding"]["deliveries"]>2 and not entry["recovery"]["monitored"]
+        done("continuous unrelated glow cannot extend stabilization")
+
+        for label,mutation,area in (
+            ("author account","older.firstElementChild.dataset.authorId='other'","wrapper"),
+            ("avatar source","older.querySelector('.avatar_fixture').src=extra.querySelector('img').src","avatar"),
+            ("avatar replacement","const a=older.querySelector('.avatar_fixture');a.replaceWith(a.cloneNode())","avatar"),
+            ("username reference","older.querySelector('h3').setAttribute('aria-labelledby','missing')","heading"),
+            ("username identity","older.querySelector('[id^=message-username-]').id+='0'","username"),
+            ("competing heading","const h=older.querySelector('h3');h.after(h.cloneNode(true))","other"),
+            ("group class","older.firstElementChild.classList.remove('groupStart_fixture')","wrapper"),
+            ("boundary","older.setAttribute('role','separator')","row"),
+            ("wrapper replacement","const w=older.firstElementChild;w.replaceWith(w.cloneNode(true))","row"),
+            ("timestamp","older.querySelector('time').dateTime='2025-02-03T00:00:00Z'","timestamp"),
+            ("hidden header","older.querySelector('h3').hidden=true","heading"),
+            ("disabled author","older.querySelector('.username_fixture').ariaDisabled='true'","username"),
+            ("obstruction","contentLeaf.style.cssText='position:fixed;inset:0;z-index:1000'","content"),
+            ("opacity on content","contentLeaf.style.opacity='0.4'","content"),
+            ("unsupported glow style","glowLeaf.style.pointerEvents='auto'","reaction"),
+            ("unknown attribute","contentLeaf.setAttribute('private-attribute','private-value')","content"),
+            ("ambiguous insertion","contentLeaf.append(document.createElement('private-tag'))","content"),
+            ("selection","older.querySelector('[aria-pressed]').ariaPressed='true'","reaction"),
+            ("control art","older.querySelector('[aria-pressed] img').style.opacity='0.4'","reaction"),
+            ("reactive class","glowLeaf.classList.add('hideEmoji_fixture')","reaction"),
+            ("CSS reset","contentLeaf.style.display='none';contentLeaf.removeAttribute('style')","content"),
+            ("style reversal","contentLeaf.setAttribute('style','display:none');contentLeaf.removeAttribute('style')","content"),
+            ("intermediate conflict","glowLeaf.style.visibility='hidden';glowLeaf.style.cssText='opacity:0.4'","reaction"),
+            ("detached subtree","const p=glowLeaf.parentElement;glowLeaf.remove();glowLeaf.id=row.id;p.append(glowLeaf)","reaction"),
+            ("detached reversal","const p=glowLeaf.parentElement;glowLeaf.remove();glowLeaf.hidden=true;glowLeaf.hidden=false;p.append(glowLeaf)","reaction"),
+            ("mixed delivery",color+";older.querySelector('h3').hidden=true","heading"),
+            ("original ownership",fade+";row.querySelector('.reaction_fixture').classList.remove('reactionMe_fixture')","reaction"),
+            ("original identity",color+";row.querySelector('[aria-pressed] img').alt='other'","content"),
+            ("original selection",fade+";row.querySelector('[aria-pressed]').ariaPressed='false'","reaction"),
+            ("original movement",color+";row.querySelector('[role=group]').append(row.querySelector('.reaction_fixture'))","content"),
+            ("membership",color+";row.before(document.createElement('hr'))","content"),
+            ("scope collision",fade+";const copy=row.cloneNode(true);list.append(copy);copy.remove()","reaction"),
+            ("timestamp collision",color+";const n=document.createElement('div');document.body.append(n);"
+             "n.id=older.querySelector('time').id;n.removeAttribute('id')","content"),
+            ("content collision",color+";const n=contentLeaf.cloneNode();document.body.append(n);n.remove()","content"),
+            ("strip collision",fade+";const n=older.querySelector('[id^=message-reactions-]').cloneNode();"
+             "document.body.append(n);n.remove()","reaction"),
+        ):
+            painted(False,mutation)
+            if label=="detached subtree":
+                assert page.evaluate("""sent.at(-1).state==='ended' && sent.at(-1).note.includes('identity') &&
+                    !sent.some(m=>m.state==='review')""")
+            else:
+                span_review(4)
+            entry = successor()
+            rejected = entry["preceding"]["firstRejected"]
+            assert rejected["area"]==area and rejected["decision"]=="rejected", (label,rejected)
+            assert entry["recovery"]["failure"]==rejected["reason"] and not entry["recovery"]["monitored"]
+            assert "private-attribute" not in str(entry) and "private-value" not in str(entry)
+            if label=="style reversal":
+                assert rejected["repeated"] and rejected["reverted"]=="observed"
+            done("preceding evidence rejects " + label)
+
+        painted(False,"for(let i=0;i<75;i++)extra.title=String(i);glowLeaf.style.display='none'")
+        span_review(4)
+        attempt = page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics")
+        entry, = attempt["retained"]["headingLosses"]
+        assert attempt["completeness"]["structuralTruncations"]
+        assert entry["preceding"]["firstRejected"]["area"]=="reaction"
+        assert not painted(False,"glowLeaf.style.display='none'",False)
+        span_review(4)
+        done("preceding conflict beyond the recording sample and unrecorded rejection")
+
+        painted(False,fade,setup=before+"glowLeaf.removeAttribute('aria-hidden');")
+        span_review(4)
+        assert successor()["recovery"]["failure"]=="unverified paint target"
+        done("unmarked glow cannot establish a paint exception")
+
+        expanded(False,"regroup();"+color,True,before)
+        span_review(4)
+        assert successor()["preceding"]["firstRejected"]["reason"]=="concurrent evidence write"
+        done("no paint exception before a verified predecessor baseline")
+
+        for label,action in (
+            ("navigation","window.dispatchEvent(new Event('popstate'))"),
+            ("account",f"document.querySelector('aside a').href='/users/{PEER}'"),
+            ("permission","document.querySelector('[contenteditable]').contentEditable='false'"),
+            ("cancel","session.close()"),
+        ):
+            painted(False,color+";setTimeout(()=>{"+action+"},10)")
+            assert not page.evaluate("sent.some(m=>m.state==='review'||m.state==='running')")
+            entry = successor()
+            assert entry["preceding"]["first"]["decision"]=="paint only"
+            assert entry["recovery"]["decision"]=="rejected" and entry["final"]["stage"]=="interrupted"
+            done("accepted paint does not outlive " + label)
+
+        launch_span(setup=before,change="""regroup();
+            const hit=document.elementFromPoint.bind(document);
+            document.elementFromPoint=(x,y)=>{
+                if (!discordWiperActionInProgress() && !window.changed) {
+                    window.changed=true;
+                    glowLeaf.style.display='none';
+                }
+                return hit(x,y);
+            }""")
+        assert page.evaluate("changed && sent.at(-1).state==='ended' && !sent.some(m=>m.state==='review')")
+        pending = successor()["preceding"]["firstRejected"]
+        assert pending["stage"]=="finalization" and pending["reason"]=="pending publication mutation"
+        done("preceding mutation pending before publication fails closed")
+        for changed in (False,True):
+            launch_span(date="2026-11-11",setup="""
+                stamp.dateTime='2026-11-11T23:59:59.999Z';
+                older.querySelector('time').dateTime='2026-11-10T22:00:00Z';
+            """, change="regroup()" + (";wrapper.querySelector('time').dateTime='2026-11-12T00:00:00Z'" if changed else ""))
+            span_review(4 if changed else 6)
+            assert successor()["final"]["timestamp"]["dateEligible"]!=changed
+            done(f"original inclusive date through regrouping · next day {changed}")
+
+        launch_span(change="regroup()", setup="""
+            const promoteAll=promote;
+            window.promote=()=>{
+                promoteAll();
+                const c=row.querySelectorAll('[aria-pressed]')[1];
+                c.ariaPressed='false';c.parentElement.classList.remove('reactionMe_fixture');
+                c.ariaLabel=c.ariaLabel.replace('remove your reaction','react');
+            };
+        """)
+        # Material writes during promotion cannot establish an original inventory.
+        assert successor()["recovery"]["decision"]=="rejected"
+        assert not page.evaluate("sent.at(-1).targets.some(t=>row.id.endsWith(t.id))")
+        done("inconsistent promotion cannot add an unselected sibling")
+
+        launch_span(change="regroup()",setup="""
+            const prepend=Element.prototype.prepend;
+            row.querySelector('[role=group]').prepend=function(...items){
+                const c=items[1].querySelector('[aria-pressed]');
+                c.ariaPressed='false';c.parentElement.classList.remove('reactionMe_fixture');
+                c.ariaLabel=c.ariaLabel.replace('remove your reaction','react');
+                prepend.apply(this,items);
+            };
+        """)
+        span_review(5)
+        assert successor()["recovery"]["decision"]=="accepted"
+        assert check_totals()["recognized"]==5
+        assert not page.evaluate("sent.at(-1).targets.some(t=>row.id.endsWith(t.id)&&t.emoji==='👍')")
+        done("complete original inventory includes an unselected sibling without promoting it")
+
+        # Keep a real image request pending behind the offline interceptor.
+        for outcome in ("loaded", "pending", "broken", "loading paint"):
+            delayed = []
+            url = f"https://cdn.discordapp.com/avatars/{PEER}/bbbb.png"
+            page.route(url, lambda route: delayed.append(route))
+            change = "regroup()"
+            if outcome=="loading paint":
+                change += ";setTimeout(()=>{"+color+"},10)"
+            start(span=dict(change=change, setup=(before if outcome=="loading paint" else "")+f"""
+                const previous=older.querySelector('.avatar_fixture');
+                window.picture=document.createElement('img');
+                picture.className=previous.className;
+                picture.width=picture.height=16;
+                picture.src='{url}';
+                previous.replaceWith(picture);
+            """))
+            page.clock.run_for(245)
+            focus()
+            page.clock.run_for(625)
+            assert delayed and page.evaluate("picture.isConnected && !picture.complete && !heading.isConnected")
+            loads = outcome in ("loaded","loading paint")
+            if loads:
+                delayed[0].fulfill(body='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"/>',
+                                   content_type="image/svg+xml")
+                page.evaluate("picture.decode()")
+            elif outcome=="broken":
+                delayed[0].abort()
+                page.evaluate("picture.decode().catch(()=>{})")
+            page.clock.run_for(4000)
+            if outcome=="pending":
+                delayed[0].abort()
+            page.unroute(url)
+            entry = successor()
+            result = entry["recovery"]
+            assert (result["decision"]=="accepted")==loads, (result,entry["removal"]["group"])
+            span_review(6 if loads else 4)
+            if outcome=="loading paint":
+                first = entry["preceding"]["first"]
+                assert first["decision"]=="paint only" and first["successor"]=="avatar pending"
+            assert result["waiting"] and result["attempts"]>=2, result
+            if loads:
+                assert result["decision"]=="accepted" and result["monitored"] and result["held"]
+            else:
+                assert result["failure"]==("stabilization expired" if outcome=="pending" else "preceding peer evidence")
+            done("successor avatar · " + outcome)
+
+        for label, mutation in (
+            ("duplicate username", "h.append(h.firstElementChild.cloneNode(true))"),
+            ("competing avatar", "h.before(extra.querySelector('img').cloneNode())"),
+            ("separator on head", "older.setAttribute('role','separator')"),
+            ("ambiguous time", "time.after(document.createElement('time'))"),
+            ("malformed time", "time.dateTime='2026-11-11'"),
+            ("edited marker", "time.parentElement.className='edited_fixture'"),
+            ("changed time", "time.dateTime='2026-11-12T00:00:00Z'"),
+            ("reverted time", "const old=time.dateTime;time.dateTime='bad';time.dateTime=old"),
+            ("reverted author", "const a=h.querySelector('[role=button]');a.textContent='other';a.textContent='Same name'"),
+            ("repeated grouping", "wrapper.classList.add('groupStart_fixture');wrapper.classList.remove('groupStart_fixture')"),
+            ("control order", "strip.prepend(c[1].parentElement.parentElement)"),
+            ("control placement", "strip.append(c[0].parentElement)"),
+            ("missing control", "c[1].remove()"),
+            ("reverted ownership", "const g=c[0].parentElement;g.classList.remove('reactionMe_fixture');g.classList.add('reactionMe_fixture')"),
+            ("reverted label", "const s=c[0].ariaLabel;c[0].ariaLabel=s.replace('1 reaction','2 reactions');c[0].ariaLabel=s"),
+            ("reverted disabled", "c[0].ariaDisabled='true';c[0].ariaDisabled='false'"),
+            ("temporary artwork", "const i=c[0].querySelector('img');i.classList.add('hideEmoji_fixture');i.classList.remove('hideEmoji_fixture')"),
+            ("detached control", "const p=c[0].parentElement;c[0].remove();c[0].ariaPressed='false';c[0].ariaPressed='true';p.append(c[0])"),
+            ("temporary duplicate", "const copy=row.cloneNode(true);list.append(copy);copy.remove()"),
+            ("id collision", "const n=document.createElement('div');document.body.append(n);n.id=row.id;n.id=''"),
+            ("reverted successor id", "const s=older.id;older.id+='1';older.id=s"),
+            ("after diagnostic limit", "for(let i=0;i<75;i++)extra.title=String(i);c[0].classList.add('other');c[0].classList.remove('other')"),
+        ):
+            change = """regroup();
+                const strip=row.querySelector('[role=group]'), c=strip.querySelectorAll('[aria-pressed]'),
+                    h=older.querySelector('h3'), time=wrapper.querySelector('time');
+            """ + mutation
+            expanded(False,change)
+            if label in ("competing avatar","reverted time","reverted disabled","detached control"):
+                assert page.evaluate("sent.at(-1).state==='ended' && !sent.some(m=>m.state==='review')"), label
+                expected = "Conflicting account" if label=="competing avatar" else "Author or date evidence"
+                assert expected in page.evaluate("sent.at(-1).note")
+            else:
+                span_review(4)
+            attempt = page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics")
+            entry, = attempt["retained"]["headingLosses"]
+            assert entry["recovery"]["decision"]=="rejected" and entry["recovery"]["failure"], label
+            if label=="after diagnostic limit":
+                assert attempt["completeness"]["structuralTruncations"] and entry["recovery"]["conflict"]
+                assert not expanded(False,change,False)
+                span_review(4)
+            done("regrouping rejects same delivery · " + label)
+
+        for label, change in (
+            ("prior control conflict", """const promoteAll=promote; window.promote=()=>{
+                promoteAll();setTimeout(()=>{const c=row.querySelector('[aria-pressed]');
+                c.classList.add('other');c.classList.remove('other')},100)}"""),
+            ("missing insertion record", """const promoteAll=promote; window.promote=()=>{
+                promoteAll();setTimeout(()=>list.prepend(older),150)};
+                window.late=()=>{list.prepend(extra);convert()}"""),
+        ):
+            launch_span(change="regroup()",setup=change)
+            span_review(4)
+            result = successor()["recovery"]
+            assert result["decision"]=="rejected"
+            assert result["failure"]==("missing transition record" if label=="missing insertion record"
+                                       else "prior evidence mutation"), result
+            done("regrouping requires continuous evidence · " + label)
+
+        # Queue real writes during the final hit test, after the last ordinary
+        # observer callback but before the first review can reach the panel.
+        launch_span(change="""regroup();
+            const hit=document.elementFromPoint.bind(document);
+            document.elementFromPoint=(x,y)=>{
+                if (!discordWiperActionInProgress() && !window.changed) {
+                    window.changed=true;
+                    const t=wrapper.querySelector('time'), saved=t.dateTime;
+                    t.dateTime='2024-01-01T00:00:00Z';t.dateTime=saved;
+                }
+                return hit(x,y);
+            }""")
+        assert page.evaluate("changed && sent.at(-1).state==='ended' && !sent.some(m=>m.state==='review')")
+        assert successor()["recovery"]["invalidated"]["reason"]=="pending publication mutation"
+        done("pending timestamp reversal immediately before review publication")
+
+        launch_span(change="""regroup();
+            const middle=row.cloneNode(true);
+            middle.innerHTML=middle.innerHTML.replaceAll(row.id.split('-').at(-1),'100000000000090');
+            middle.id=middle.id.replace(row.id.split('-').at(-1),'100000000000090');
+            row.before(middle)""")
+        span_review(4)
+        entry = successor()
+        assert entry["final"]["group"]["continuation"] and entry["final"]["group"]["intervening"]==1
+        assert entry["recovery"]["failure"]=="continuation ancestry"
+        done("valid continuation through an intervening group member stays excluded")
+
+        for label, mutation in (
+            ("avatar", "older.querySelector('.avatar_fixture').remove()"),
+            ("timestamp", "wrapper.querySelector('time').remove()"),
+            ("author text", "older.querySelector('.username_fixture').textContent='other'"),
+            ("boundary", "row.before(document.createElement('hr'))"),
+            ("selection reversal", "const c=row.querySelector('[aria-pressed]');c.ariaPressed='false';c.ariaPressed='true'"),
+            ("replacement strip", "const s=row.querySelector('[role=group]');s.replaceWith(s.cloneNode(true))"),
+            ("access", "document.querySelector('[contenteditable]').contentEditable='false'"),
+        ):
+            expanded(False,"regroup()")
+            span_review(6)
+            page.evaluate("""()=>{
+                const review=sent.at(-1);
+                const command={cmd:'start',ack:true,typed:'DELETE',revision:review.revision,
+                    keys:review.targets.filter(t=>!t.held).map(t=>t.key)};
+            """ + mutation + """;session.command(command);
+                session.command(command);session.command({cmd:'resume'});
+            }""")
+            assert page.evaluate("sent.at(-1).state==='ended' && !sent.some(m=>m.state==='running')")
+            result = successor()["recovery"]
+            assert result["decision"]=="accepted" and result["invalidated"] and not result["monitored"]
+            done("regrouped evidence drained before Start · " + label)
+
+        expanded(True,"regroup()")
+        page.evaluate("""()=>{
+            const review=sent.at(-1);
+            window.stale={cmd:'start',ack:true,typed:'DELETE',revision:review.revision,
+                keys:review.targets.filter(t=>!t.held).map(t=>t.key)};
+            window.art=row.querySelector('[aria-pressed] img');
+            art.classList.add('hideEmoji_fixture');
+        }""")
+        assert page.evaluate("sent.at(-1).suspended")
+        page.evaluate("session.command(stale);art.classList.remove('hideEmoji_fixture')")
+        page.clock.run_for(250)
+        page.evaluate("session.command(stale)")
+        counts = page.evaluate("sent.at(-1).counts")
+        attempt = page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics")
+        latest = [e for e in attempt["events"] if e["type"]=="review updated"][-1]
+        assert {k:latest[k] for k in counts}==counts==attempt["review"]
+        assert counts["held"]==3 and counts["admittedReactions"]==3 and not counts["suspended"]
+        assert successor()["recovery"]["monitored"]
+        assert page.evaluate("sent.at(-1).state==='review' && !sent.some(m=>m.state==='running')")
+        done("spontaneous animation and stale consent after regrouping")
+
+        launch_span(change="regroup();setTimeout(()=>older.querySelector('h3').remove(),500)")
+        assert page.evaluate("sent.at(-1).state==='ended' && !sent.some(m=>m.state==='review')")
+        assert successor()["recovery"]["invalidated"]
+        done("lost successor during preparation cannot reach review")
 
         for label, change, field, expected in (
             ("missing head", "older.remove()", "group.resolution", "absent"),
@@ -617,7 +1063,8 @@ def first_scan_checks(browser):
             expanded(False,change)
             entry = successor()
             final = entry["final"]
-            assert entry["removal"]["reactions"]["bindings"]=="matched" and not final["wouldRecover"]
+            assert entry["removal"]["reactions"]["bindings"]=="matched" and not final["originalBindingIntact"]
+            assert entry["recovery"]["decision"]=="rejected" and entry["recovery"]["failure"], label
             if field in ("ownership","selection","identity","variant","connected"):
                 result = final["reactions"]["comparisons"][0][field]
                 assert entry["writes"]["strip"]
@@ -1013,26 +1460,28 @@ def first_scan_checks(browser):
             ("heading.remove();list.prepend(extra)",120,545,True),
         ):
             events = launch_span(record,change=change,offset=offset,height=height)
-            review = span_review(4)
-            assert review["incompleteReactionRows"]==1 and review["dynamic"]["initialRows"]==3
-            assert any("Peer heading" in reason for reason in review["reactionExclusions"])
+            recovered = change=="regroup()"
+            review = span_review(6 if recovered else 4)
+            assert review["incompleteReactionRows"]==int(not recovered) and review["dynamic"]["initialRows"]==3
+            assert any("Peer heading" in reason for reason in review["reactionExclusions"])!=recovered
             if record:
                 eligible = [e for e in events if e["type"]=="reaction eligible"]
                 assert len(eligible)==6 and len({e["row"] for e in eligible})==3
                 assert all(e["executionHeld"] and e["source"]=="viewport" for e in eligible)
                 assert sum(e["identity"]=="custom asset" for e in eligible)==1
-                loss, = [e for e in events if e["type"]=="peer reactions excluded"]
+                event = "peer reactions quarantined" if recovered else "peer reactions excluded"
+                loss, = [e for e in events if e["type"]==event]
                 assert loss["retired"] and not loss["monitored"] and not loss["headingConnected"]
                 assert loss["rowConnected"] and not loss["headerConnected"] and loss["removedTag"]=="h3"
                 assert loss["relationship"]=="ancestor" and loss["anchorKind"]=="header"
-                assert not any(e["type"]=="reaction preparation checked" and e["row"]==loss["row"] for e in events)
+                assert any(e["type"]=="reaction preparation checked" and e["row"]==loss["row"] for e in events)==recovered
                 if height==773:
                     request = next(e for e in events if e["type"]=="recognition positioning requested")
                     assert page.evaluate("before===2304 && requests[0]===1295")
                     assert loss["historyScroll"]["scroll"][1]==603 and loss["ms"]-request["ms"]==258
                     assert loss["stage"]=="recognition" and not loss["headerCandidate"]
                     assert sum(e["type"]=="interactive reactions observed" and e["ms"]<loss["ms"] for e in events)==2
-            done(f"nested peer heading exclusion · {offset}, {height}, recording {record}")
+            done(f"nested peer heading decision · {offset}, {height}, recording {record}")
 
         events = launch_span(preloaded=True,offset=515)
         review = span_review(6,12,False)
@@ -1056,9 +1505,9 @@ def first_scan_checks(browser):
         done("stable SPAN group keeps six holds and drains pending heading removal before Start")
 
         launch_span(change="regroup()")
-        span_review(4)
+        span_review(6)
         first = check_totals()
-        assert first["excludedReactions"]==2 and first["documentScan"]==1
+        assert first["excludedReactions"]==0 and first["documentScan"]==1
         page.evaluate("extra.remove(); session.close();session=connect();scan()")
         page.clock.run_for(4000)
         span_review(6,11)
@@ -1072,7 +1521,24 @@ def first_scan_checks(browser):
         report = page.evaluate("discordWiperDiagnostics.latest()")
         assert third["documentScan"]==3 and third==report["executionDiagnostics"]["review"]
         assert [a["review"] for a in report["previousAttempts"]]==[first,second]
-        done("excluded peer selections stay held on explicit reopen with valid grouping")
+        done("recovered peer selections stay held on explicit reopen with valid grouping")
+
+        launch_span(change="regroup()")
+        span_review(6)
+        page.evaluate("extra.remove();session.close();session=connect();scan()")
+        page.clock.run_for(4000)
+        span_review(6,11)
+        page.evaluate("""()=>{
+            session.close();
+            const c=row.querySelector('[aria-pressed]');
+            c.ariaLabel=c.ariaLabel.replaceAll('reaction','super reaction');
+            session=connect();scan();
+        }""")
+        page.clock.run_for(4000)
+        counts = check_totals()
+        assert counts["reactions"]==counts["held"]==6 and not counts["admittedReactions"]
+        assert page.evaluate("sent.at(-1).targets.some(t=>row.id.endsWith(t.id)&&t.variant==='super'&&t.held)")
+        done("reclassification after a clean rescan cannot release the recovered selection")
 
         events = launch_span(focused=True, setup="""const render=promote;
             window.promote=()=>{heading.remove();setTimeout(render,30)}""", change="")
