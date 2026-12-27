@@ -107,7 +107,8 @@
         observation.waitingNav = null;
       }
     }
-    function finishObservation() {
+    function finishObservation(stage = 'interrupted') {
+      if (observation) trace?.record('headingFinish',stage);
       stopNavigationComparison();
       observation?.trial?.pin?.close();
       observation = null;
@@ -319,6 +320,7 @@
       if (!bound) return;
       const trial = observation?.trial;
       if (observation) sampleFocus();
+      if (observation) trace?.record('headingMutations',records,observation.stage);
       let evidenceRecords = records;
       if (trial && !trial.invalidation) {
         const comparisons = observation.waitingNav && observation.focusDeadline && !trial.pin ?
@@ -597,6 +599,7 @@
             d.reject('The message viewport or active surface changed. Scan again.');
           }
           observeScroll(pass,scroller);
+          if (pass.stage === 'recognition' || pass.stage === 'settling') trace?.record('headingCheck',pass.stage,pass.stage);
           if (pass.stage === 'handoff') {
             const now = performance.now(), focused = sampleFocus();
             if (pass.focusDeadline && now >= pass.focusDeadline) {
@@ -662,6 +665,7 @@
             }
             for (const host of pass.hosts) hostFor(host);
             if (performance.now() >= settleDeadline) return expire('The message viewport did not settle. Scan again.','viewport timeout');
+            trace?.record('headingCheck','settled',pass.stage);
             log('history settled', () => ({samples,historyScroll:trace.scrollport(scroller)}));
           }
           if (finished) {
@@ -1621,7 +1625,7 @@
             reasonsByHost.get(t.row).add('An initially verified reaction control changed during scanning.');
           }
           plan = plan.filter(t => !observation.excluded.has(t));
-          finishObservation();
+          finishObservation('finalization');
         }
         for (const [row,reasons] of reasonsByHost) {
           if (reasons.size) incompleteReactionRows++;
@@ -1767,6 +1771,7 @@
           if (proof.nestedTime) host.headingProof = proof;
         }
       }
+      trace?.record('headingWatch',headings,nodes,bound,filter);
       // Irreversible within this scan. Neither later mutations nor a visit
       // still scheduled on the original snapshot may rediscover this host.
       const retired = new Set();
