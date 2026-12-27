@@ -64,6 +64,21 @@ Read `removal`, the first subsequent `recognition` and `settling` checks reached
 
 `matched` and `conflicting` describe comparisons or uniqueness checks. `absent` means no evidence of that kind was found. `unavailable` means a comparison lacked a usable input. `untested` means the check did not run. Nullable booleans express unknown results. The recorder watches at most eight nested heads, retains up to five readings each and compares at most 16 controls per strip. It samples four added and four removed roots per parent and up to 64 mutation records per delivery for details. Check `completeness` for truncation and collection failures. Samples cannot establish what happened between checks.
 
+### Preceding message changes
+
+Check `retained.headingLosses[].preceding` alongside `recovery`. The older `writes.preceding` counter starts only after the removal snapshot identifies a head. One count proves a later observed write, with no information about its safety. The new summary counts deliveries evaluated by the guard. Its first observation, first review observation and first rejection survive event eviction separately. A missing field means that observation was not retained. A stopped scan may have failed before the guard ran.
+
+| Field | Reading the evidence |
+| --- | --- |
+| `first`, `firstReview`, `firstRejected` | Check `stage` and attempt-relative `ms`. A successful first write can precede a failure. Read `recovery.decision`, `monitored`, `held` and `invalidated` for the final outcome. |
+| `type`, `attribute`, `kind`, `tag`, `ancestors`, `area` | Mutation type, attribute category and allowlisted name, target tag, up to five ancestor tags and structural relationship. A presentation category alone cannot qualify a change. Unknown tags and names become `other`. The structure describes delivery time. |
+| `writes`, `repeated`, `reverted` | Writes touching the group in this delivery, repetition on the reported target and observed return to the prior attribute value. `absent` means no repetition. `unknown` covers unavailable comparisons. Empty and absent values are distinct. Every multiple-write delivery on the group fails regardless of its final value. |
+| `affected` and connection flags | Whether the guard identified an effect on monitored evidence, ruled it out for accepted paint or left it unknown. Check connection of the target, preceding row, header, avatar, original row and strip separately. |
+| `scope`, `successor`, `inventory` | Independent comparisons. `untested` means an earlier check stopped processing. `avatar pending` still needs complete readings. `review verification` leaves temporary artwork to established review checks. |
+| `decision`, `reason`, `stabilization` | Only verified content color or reaction glow qualifies. During quarantine the pair restarts within its existing limit. Later verified paint preserves monitoring. A rejected write leaves the original exclusion or invalidates review. |
+
+The production guard examines the whole delivery, including records beyond the recorder’s structural sample. No raw style, attribute value, message text or account identifier enters this summary. For the next controlled check, compare the first decision with any later rejection and the final outcome. An unobserved or unknown write cannot establish live compatibility.
+
 ### Established review recovery
 
 Follow the row from `activity` and `lastAcceptedHold.ms` to `recovery`. These fields are additive within lifecycle version 1. The latest recovery, previous revoked pair and last interruption are fixed-size records per retained row, independent of the event ring. All times are attempt-relative milliseconds or durations. Rounding can obscure a boundary.
@@ -91,6 +106,7 @@ Before this addition the passive graph sampled visible structure, the timeline l
 | Scope, account, date, row and operation | `scan`, `checkScope`, `rowInfo`, `hostFor` | Lifecycle, rows, eligibility events, invalidation | live, first_scan, diagnostics | Skipped rows have no inferred inventory |
 | Controls, siblings, variants and ownership | `reactionIdentity`, `readReaction`, `reactions`, `recognize` | Inventory and initial, last and incomplete row readings | lifecycle, live, review_animation | No identity from unreadable artwork |
 | Promotion, positioning and timing | `visitRows`, `discover`, `sample`, `sameSample`, `discardSelections`, `finish` | Stability comparisons, scheduled timer, viewport events, first stabilization failure | first_scan, lifecycle | No comparison beyond production short circuits |
+| Preceding message activity | `guardSuccessor`, `verifyPaint`, `precedingPaint` | First decision, review and rejection with location, comparisons and stabilization | first_scan | Only a preverified leaf and a single supported write can qualify |
 | Heading loss and regrouping | `inspectHeading`, `retire`, `regroupedPeer`, `inspectSuccessor`, `guardSuccessor` | Original comparisons, retirement, quarantine, decision, monitoring and interruption | first_scan, installed | Only the production observer checks the whole delivery. Recording limits never cap verification. |
 | Preparation, holds, hit testing | `refreshBinding`, `prepareVisit`, `prepareReaction`, `publishReview` | Per-control hold, preparation result, hit and review counters | live, first_scan, lifecycle | Preparation never upgrades a dynamic target |
 | Vector paint and temporary structure | `artworkChange`, `decorativeFailure`, `temporaryPresentationFailure`, `innerOwnershipPresentation` | Strip events, first and last mutation, marker change, stripFailure | review_animation, lifecycle | Decisive node survives display sampling when evaluated |

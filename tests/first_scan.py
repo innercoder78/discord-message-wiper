@@ -1,6 +1,6 @@
 """First review on intercepted DM markup. Installed tests reuse only the DOM fixture."""
 from diagnostics import SECRETS
-from live import ACCOUNT, NORMAL_CHIP, SUPER_CHIP, OTHER, OWN, PEER, ROOT, grouped_markup, scene_markup
+from live import ACCOUNT, NORMAL_CHIP, SUPER_CHIP, OTHER, OWN, PEER, ROOT, grouped_markup, scene_markup, unselected
 
 CONTINUATION = "100000000000099"
 
@@ -486,7 +486,7 @@ def first_scan_checks(browser):
 
         # The mutation arrives 270 or 260 ms after real nearest-edge positioning.
         # The partial view already has the last three interactive selections.
-        def expanded(partial, change, record=True):
+        def expanded(partial, change, record=True, before=""):
             setup = """
                 if (PARTIAL) {
                     promotePeer(peers[2],2);
@@ -500,7 +500,7 @@ def first_scan_checks(browser):
                 };
             """.replace("PARTIAL", str(partial).lower())
             start(record=record, span=dict(change=change, offset=1679 if partial else 2467,
-                                          height=610, setup=setup))
+                                          height=610, setup=setup+before))
             page.clock.run_for(295)
             assert page.evaluate("!requests.length && port.scrollTop===before")
             focus()
@@ -600,6 +600,217 @@ def first_scan_checks(browser):
                     assert check_totals()==counts
                 done(f"expanded history · {case} · {loss['stage']}")
 
+        # Separate preceding writes arrive after headingRecorder's removal snapshot.
+        # Give the new group a real unselected Super Reaction and a selected
+        # normal chip. Neither belongs to the initial inventory.
+        glow = unselected(SUPER_CHIP).replace('class="burstGlow_fixture"',
+                                               'class="burstGlow_fixture" aria-hidden="true"')
+        normal = NORMAL_CHIP.replace("👀","👍").replace("eyes,","thumb,")
+        before = """
+            window.contentLeaf=older.querySelector('[id^=message-content-]');
+            const style=document.createElement('style');
+            style.textContent='.burstGlow_fixture {pointer-events:none}';
+            document.head.append(style);
+            older.querySelector('[role=group]').insertAdjacentHTML('afterbegin',`""" + glow + normal + """`);
+            window.glowLeaf=older.querySelector('.burstGlow_fixture');
+        """
+        color = "contentLeaf.style.color='rgb(20, 40, 60)'"
+        fade = "glowLeaf.style.opacity='0.4'"
+        def painted(partial, mutation, record=True, setup=before):
+            return expanded(partial,"regroup();setTimeout(()=>{"+mutation+"},10)",record,setup)
+
+        def paint_counts(partial):
+            counts = check_totals()
+            assert (counts["loaded"],counts["recognized"],counts["reactions"],counts["messages"],
+                    counts["held"],counts["admittedReactions"],counts["excludedReactions"]) == (
+                10,6,6,6,3 if partial else 6,3 if partial else 0,0), counts
+            assert page.evaluate("""list.children.length===12 && row.previousElementSibling===older &&
+                !sent.at(-1).targets.some(t=>[older,extra].some(el=>el.id.endsWith(t.id))) &&
+                sent.at(-1).targets.filter(t=>row.id.endsWith(t.id)&&t.held).length===2""")
+            return counts
+
+        for partial in (False,True):
+            for mutation,area in ((color,"content"),(fade,"reaction")):
+                painted(partial,mutation)
+                entry = successor()
+                assert entry["recovery"]["decision"]=="accepted", entry.get("preceding")
+                counts = paint_counts(partial)
+                decision = entry["preceding"]["first"]
+                assert entry["writes"]["preceding"]==1 and entry["ms"]+10==decision["ms"]
+                assert decision["stage"]==("settling" if partial else "recognition")
+                assert decision["area"]==area and decision["attribute"]=="presentation"
+                assert decision["type"]=="attributes" and decision["kind"]=="style"
+                assert decision["tag"]=="div" and 1<=len(decision["ancestors"])<=5
+                assert decision["decision"]=="paint only" and decision["stabilization"]=="restarted"
+                assert decision["scope"]==decision["inventory"]==decision["successor"]=="matched"
+                assert decision["affected"]=="no" and decision["connected"] and decision["headConnected"]
+                assert entry["recovery"]["monitored"] and entry["recovery"]["held"]
+                initial = page.evaluate("[sent.at(-1).targets,requests]")
+                # A timer animates the unrelated glow with no pointer input.
+                page.evaluate("""setTimeout(()=>glowLeaf.style.opacity='0.6',10);
+                    setTimeout(()=>glowLeaf.style.opacity='0.8',35)""")
+                page.clock.run_for(80)
+                assert paint_counts(partial)==counts
+                summary = successor()["preceding"]
+                assert summary["deliveries"]==3 and "firstRejected" not in summary
+                assert summary["firstReview"]["stage"]=="review"
+                assert summary["firstReview"]["stabilization"]=="preserved"
+                assert summary["firstReview"]["reason"]=="reaction glow"
+                assert not painted(partial,mutation,False)
+                assert paint_counts(partial)==counts and initial==page.evaluate("[sent.at(-1).targets,requests]")
+                page.evaluate("glowLeaf.style.opacity='0.6'")
+                assert paint_counts(partial)==counts and not page.evaluate("discordWiperDiagnostics.latest()")
+                done(f"preceding {area} paint through discovery and review · partial {partial}")
+
+        # Exercise prior accepted evidence, then retain the first refusal
+        # separately from both the success and rolling review events.
+        painted(False,color)
+        paint_counts(False)
+        page.evaluate("""()=>{
+            for(let i=0;i<240;i++)session.command({cmd:'start',revision:-1});
+            const avatar=older.querySelector('.avatar_fixture'), src=avatar.src;
+            avatar.src='/assets/media.svg';avatar.src=src;
+            session.command({cmd:'start',ack:true,typed:'DELETE',revision:sent.at(-1).revision,
+                keys:sent.at(-1).targets.filter(t=>!t.held).map(t=>t.key)});
+        }""")
+        assert page.evaluate("""()=>{const a=discordWiperDiagnostics.latest().executionDiagnostics;
+            return a.omitted>0 && !a.events.some(e=>e.type==='peer reactions quarantined') &&
+                sent.at(-1).state==='ended' && !sent.some(m=>m.state==='running')}""")
+        entry = successor()
+        rejected = entry["preceding"]["firstRejected"]
+        assert entry["preceding"]["first"]["decision"]=="paint only"
+        assert rejected["area"]=="avatar" and rejected["attribute"]=="identity" and rejected["repeated"]
+        assert rejected["reverted"]=="observed" and rejected["decision"]=="rejected"
+        assert entry["recovery"]["invalidated"] and not entry["recovery"]["monitored"]
+        done("preceding reversal pending at Start survives eviction")
+
+        painted(True,fade)
+        paint_counts(True)
+        page.evaluate("""()=>{window.art=row.querySelector('[aria-pressed] img');
+            art.classList.add('hideEmoji_fixture');glowLeaf.style.opacity='0.7'}""")
+        assert page.evaluate("sent.at(-1).suspended")
+        page.evaluate("glowLeaf.style.opacity='0.8'")
+        assert page.evaluate("sent.at(-1).suspended")
+        page.evaluate("art.classList.remove('hideEmoji_fixture')")
+        page.clock.run_for(250)
+        assert page.evaluate("""sent.at(-1).state==='review' && !sent.at(-1).suspended &&
+            sent.at(-1).counts.held===3 && sent.at(-1).counts.admittedReactions===3""")
+        assert successor()["recovery"]["monitored"]
+        done("spontaneous predecessor glow coexists with monitored artwork verification")
+
+        # Repeated deliveries can restart the clean pair but cannot extend it.
+        expanded(False,"""regroup();
+            let n=0;
+            const timer=setInterval(()=>{
+                glowLeaf.style.opacity=++n%2?'0.3':'0.8';
+                if(n===30)clearInterval(timer);
+            },25)""",True,before)
+        span_review(4)
+        entry = successor()
+        assert entry["recovery"]["failure"]=="stabilization expired"
+        assert entry["preceding"]["deliveries"]>2 and not entry["recovery"]["monitored"]
+        done("continuous unrelated glow cannot extend stabilization")
+
+        for label,mutation,area in (
+            ("author account","older.firstElementChild.dataset.authorId='other'","wrapper"),
+            ("avatar source","older.querySelector('.avatar_fixture').src=extra.querySelector('img').src","avatar"),
+            ("avatar replacement","const a=older.querySelector('.avatar_fixture');a.replaceWith(a.cloneNode())","avatar"),
+            ("username reference","older.querySelector('h3').setAttribute('aria-labelledby','missing')","heading"),
+            ("username identity","older.querySelector('[id^=message-username-]').id+='0'","username"),
+            ("competing heading","const h=older.querySelector('h3');h.after(h.cloneNode(true))","other"),
+            ("group class","older.firstElementChild.classList.remove('groupStart_fixture')","wrapper"),
+            ("boundary","older.setAttribute('role','separator')","row"),
+            ("wrapper replacement","const w=older.firstElementChild;w.replaceWith(w.cloneNode(true))","row"),
+            ("timestamp","older.querySelector('time').dateTime='2025-02-03T00:00:00Z'","timestamp"),
+            ("hidden header","older.querySelector('h3').hidden=true","heading"),
+            ("disabled author","older.querySelector('.username_fixture').ariaDisabled='true'","username"),
+            ("obstruction","contentLeaf.style.cssText='position:fixed;inset:0;z-index:1000'","content"),
+            ("opacity on content","contentLeaf.style.opacity='0.4'","content"),
+            ("unsupported glow style","glowLeaf.style.pointerEvents='auto'","reaction"),
+            ("unknown attribute","contentLeaf.setAttribute('private-attribute','private-value')","content"),
+            ("ambiguous insertion","contentLeaf.append(document.createElement('private-tag'))","content"),
+            ("selection","older.querySelector('[aria-pressed]').ariaPressed='true'","reaction"),
+            ("control art","older.querySelector('[aria-pressed] img').style.opacity='0.4'","reaction"),
+            ("reactive class","glowLeaf.classList.add('hideEmoji_fixture')","reaction"),
+            ("CSS reset","contentLeaf.style.display='none';contentLeaf.removeAttribute('style')","content"),
+            ("style reversal","contentLeaf.setAttribute('style','display:none');contentLeaf.removeAttribute('style')","content"),
+            ("intermediate conflict","glowLeaf.style.visibility='hidden';glowLeaf.style.cssText='opacity:0.4'","reaction"),
+            ("detached subtree","const p=glowLeaf.parentElement;glowLeaf.remove();glowLeaf.id=row.id;p.append(glowLeaf)","reaction"),
+            ("detached reversal","const p=glowLeaf.parentElement;glowLeaf.remove();glowLeaf.hidden=true;glowLeaf.hidden=false;p.append(glowLeaf)","reaction"),
+            ("mixed delivery",color+";older.querySelector('h3').hidden=true","heading"),
+            ("original ownership",fade+";row.querySelector('.reaction_fixture').classList.remove('reactionMe_fixture')","reaction"),
+            ("original identity",color+";row.querySelector('[aria-pressed] img').alt='other'","content"),
+            ("original selection",fade+";row.querySelector('[aria-pressed]').ariaPressed='false'","reaction"),
+            ("original movement",color+";row.querySelector('[role=group]').append(row.querySelector('.reaction_fixture'))","content"),
+            ("membership",color+";row.before(document.createElement('hr'))","content"),
+            ("scope collision",fade+";const copy=row.cloneNode(true);list.append(copy);copy.remove()","reaction"),
+            ("timestamp collision",color+";const n=document.createElement('div');document.body.append(n);"
+             "n.id=older.querySelector('time').id;n.removeAttribute('id')","content"),
+            ("content collision",color+";const n=contentLeaf.cloneNode();document.body.append(n);n.remove()","content"),
+            ("strip collision",fade+";const n=older.querySelector('[id^=message-reactions-]').cloneNode();"
+             "document.body.append(n);n.remove()","reaction"),
+        ):
+            painted(False,mutation)
+            if label=="detached subtree":
+                assert page.evaluate("""sent.at(-1).state==='ended' && sent.at(-1).note.includes('identity') &&
+                    !sent.some(m=>m.state==='review')""")
+            else:
+                span_review(4)
+            entry = successor()
+            rejected = entry["preceding"]["firstRejected"]
+            assert rejected["area"]==area and rejected["decision"]=="rejected", (label,rejected)
+            assert entry["recovery"]["failure"]==rejected["reason"] and not entry["recovery"]["monitored"]
+            assert "private-attribute" not in str(entry) and "private-value" not in str(entry)
+            if label=="style reversal":
+                assert rejected["repeated"] and rejected["reverted"]=="observed"
+            done("preceding evidence rejects " + label)
+
+        painted(False,"for(let i=0;i<75;i++)extra.title=String(i);glowLeaf.style.display='none'")
+        span_review(4)
+        attempt = page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics")
+        entry, = attempt["retained"]["headingLosses"]
+        assert attempt["completeness"]["structuralTruncations"]
+        assert entry["preceding"]["firstRejected"]["area"]=="reaction"
+        assert not painted(False,"glowLeaf.style.display='none'",False)
+        span_review(4)
+        done("preceding conflict beyond the recording sample and unrecorded rejection")
+
+        painted(False,fade,setup=before+"glowLeaf.removeAttribute('aria-hidden');")
+        span_review(4)
+        assert successor()["recovery"]["failure"]=="unverified paint target"
+        done("unmarked glow cannot establish a paint exception")
+
+        expanded(False,"regroup();"+color,True,before)
+        span_review(4)
+        assert successor()["preceding"]["firstRejected"]["reason"]=="concurrent evidence write"
+        done("no paint exception before a verified predecessor baseline")
+
+        for label,action in (
+            ("navigation","window.dispatchEvent(new Event('popstate'))"),
+            ("account",f"document.querySelector('aside a').href='/users/{PEER}'"),
+            ("permission","document.querySelector('[contenteditable]').contentEditable='false'"),
+            ("cancel","session.close()"),
+        ):
+            painted(False,color+";setTimeout(()=>{"+action+"},10)")
+            assert not page.evaluate("sent.some(m=>m.state==='review'||m.state==='running')")
+            entry = successor()
+            assert entry["preceding"]["first"]["decision"]=="paint only"
+            assert entry["recovery"]["decision"]=="rejected" and entry["final"]["stage"]=="interrupted"
+            done("accepted paint does not outlive " + label)
+
+        launch_span(setup=before,change="""regroup();
+            const hit=document.elementFromPoint.bind(document);
+            document.elementFromPoint=(x,y)=>{
+                if (!discordWiperActionInProgress() && !window.changed) {
+                    window.changed=true;
+                    glowLeaf.style.display='none';
+                }
+                return hit(x,y);
+            }""")
+        assert page.evaluate("changed && sent.at(-1).state==='ended' && !sent.some(m=>m.state==='review')")
+        pending = successor()["preceding"]["firstRejected"]
+        assert pending["stage"]=="finalization" and pending["reason"]=="pending publication mutation"
+        done("preceding mutation pending before publication fails closed")
         for changed in (False,True):
             launch_span(date="2026-11-11",setup="""
                 stamp.dateTime='2026-11-11T23:59:59.999Z';
@@ -639,11 +850,14 @@ def first_scan_checks(browser):
         done("complete original inventory includes an unselected sibling without promoting it")
 
         # Keep a real image request pending behind the offline interceptor.
-        for outcome in ("loaded", "pending", "broken"):
+        for outcome in ("loaded", "pending", "broken", "loading paint"):
             delayed = []
             url = f"https://cdn.discordapp.com/avatars/{PEER}/bbbb.png"
             page.route(url, lambda route: delayed.append(route))
-            start(span=dict(change="regroup()", setup=f"""
+            change = "regroup()"
+            if outcome=="loading paint":
+                change += ";setTimeout(()=>{"+color+"},10)"
+            start(span=dict(change=change, setup=(before if outcome=="loading paint" else "")+f"""
                 const previous=older.querySelector('.avatar_fixture');
                 window.picture=document.createElement('img');
                 picture.className=previous.className;
@@ -655,7 +869,8 @@ def first_scan_checks(browser):
             focus()
             page.clock.run_for(625)
             assert delayed and page.evaluate("picture.isConnected && !picture.complete && !heading.isConnected")
-            if outcome=="loaded":
+            loads = outcome in ("loaded","loading paint")
+            if loads:
                 delayed[0].fulfill(body='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"/>',
                                    content_type="image/svg+xml")
                 page.evaluate("picture.decode()")
@@ -668,10 +883,13 @@ def first_scan_checks(browser):
             page.unroute(url)
             entry = successor()
             result = entry["recovery"]
-            assert (result["decision"]=="accepted")==(outcome=="loaded"), (result,entry["removal"]["group"])
-            span_review(6 if outcome=="loaded" else 4)
+            assert (result["decision"]=="accepted")==loads, (result,entry["removal"]["group"])
+            span_review(6 if loads else 4)
+            if outcome=="loading paint":
+                first = entry["preceding"]["first"]
+                assert first["decision"]=="paint only" and first["successor"]=="avatar pending"
             assert result["waiting"] and result["attempts"]>=2, result
-            if outcome=="loaded":
+            if loads:
                 assert result["decision"]=="accepted" and result["monitored"] and result["held"]
             else:
                 assert result["failure"]==("stabilization expired" if outcome=="pending" else "preceding peer evidence")

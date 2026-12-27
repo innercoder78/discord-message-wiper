@@ -513,7 +513,7 @@ If closure precedes observer delivery or conflicting evidence prevents identific
 
 ## Verified peer regrouping
 
-**Release notes for controlled testing.** Version 2.0.0 can retain already recognized reactions when Discord converts a simplified peer group start into a continuation during the first DM scan. They remain held. No new row enters the scan. Settings, execution admission, confirmation, the single-target gate and release holds are unchanged.
+**Release notes for controlled testing.** Version 2.0.0 can retain already recognized reactions when Discord converts a simplified peer group start into a continuation during the first DM scan. They remain held. No new row enters the scan. An independently verified text color change or unrelated Super Reaction glow on the preceding message can now survive review. Settings, execution admission, confirmation, the single-target gate and release holds are unchanged.
 
 **Evidence.** The follow-up to the [heading-loss investigation](#nested-peer-heading-loss-during-discovery) found the original row, wrapper, strip and two controls intact at five checkpoints. A new adjacent group identified the same account. Its avatar became ready after removal. A newly referenced time on the original row matched the original instant. Those readings describe the resulting layout. The recording was sampled and could miss intervening changes. Whether a live delivery meets every guard below is unverified.
 
@@ -522,6 +522,17 @@ If closure precedes observer delivery or conflicting evidence prevents identific
 The normal continuation walk must verify the unique references, membership, boundary, author and peer account. The original connected row and wrapper must retain their identity. A single new row time must match the original timestamp and parsed instant, independently of the preceding row’s time. Original local date eligibility still applies. Scope and mutation checks continue through discovery. An unexpected write on the row, strip or new author group, even if reversed, prevents recovery. Missing mutation evidence, replacement controls and incomplete or animated discovery readings fail closed.
 
 The avatar can finish loading during existing discovery checks. Two complete readings at least 50 ms apart must qualify within 750 ms of removal and before preparation. Discovery gains no extra time. Each reading compares the original ordered inventory, including unselected siblings, placement, selection, ownership, enabled state, emoji, variant and counted label. A final check binds only the original held selections to the verified successor. Preparation and review then monitor the new author evidence, original message and new time, and original controls. A later loss can invalidate the review. Reopening or changing the variant of that same scoped emoji cannot release the hold in this document.
+
+### Later changes on the preceding message
+
+**Why the delivery matters.** In the earlier Brave recording, the preceding row was stable at the checkpoints and one write was counted against it. The recorder counts each delivery before its removal snapshot first resolves the preceding row. That count therefore describes a later delivery. The old guard rejected every such write. The recording did not retain its type, target or intermediate values. Truncated structure and timeline eviction leave its safety unresolved.
+
+**Allowed paint.** A write in the initial conversion delivery still fails. After that delivery, the extension pins qualifying elements and observes old attribute values. Exactly one write on that group can qualify per delivery. The complete old style must agree with the pinned state, and the new reading must independently qualify on the same element. Only absent or empty styles and the following single inline declarations qualify.
+
+- A serialized RGB text color on a unique, visible, statically positioned, plain text message-content element directly referenced by its wrapper.
+- An opacity from zero to one on a pre-existing empty, accessibility-hidden glow with static positioning and pointer events disabled. Its parent must be an independently verified unselected Super Reaction on the preceding message’s complete strip. Neither that chip nor any sibling joins the plan.
+
+**What still stops recovery.** Multiple writes, reversals in one delivery, unsupported styles, changes to author or group evidence, class changes, inserted or removed elements, identity collisions and unclassified markup still fail closed. The guard checks scope, the continuation, timestamp, date, avatar, original controls and the paint target again. A pending avatar may finish loading during discovery. A qualifying write during quarantine discards prior stabilization samples. Only a fresh pair can qualify, within the original deadlines. Continuous paint can exhaust that time. After handoff a qualifying write preserves the verified binding without refreshing any timer or changing consent.
 
 A Super Reaction can animate without pointer movement. Established reviews retain the [independent stabilization deadlines](#post-animation-stabilization-in-established-reviews), verification and renewed consent requirements. Those rules cannot establish initial recognition.
 

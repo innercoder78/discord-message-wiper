@@ -899,6 +899,56 @@
       observe,comparison,failedVisit,review,event,duration,
       headingWatch:headings.watch,headingMutations:headings.mutations,headingCheck:headings.check,
       headingFinish(stage) { headings.finish(stage); },
+      preceding(candidate,writes,stage,issue,checks = {}) {
+        if (!writes.length) return;
+        const {host,head} = candidate;
+        const entry = retained.headingLosses?.find(e => e.row === ref(host.row));
+        if (!entry) return;
+        const summary = entry.preceding ??= {deliveries:0};
+        summary.deliveries++;
+        if (summary.first && (!issue || summary.firstRejected) && (stage !== 'review' || summary.firstReview)) return;
+        const live = candidate.successor || host, proof = candidate.proof || live.headingProof;
+        const record = writes.find(r => r.attributeName !== 'style' || !candidate.paint?.has(r.target)) || writes[0];
+        const {target,attributeName:name} = record;
+        const tag = el => !el ? 'absent' : el.nodeType === Node.TEXT_NODE ? 'text' :
+          tags.has(el.localName) ? el.localName : 'other';
+        const ancestors = [];
+        for (let el = target.parentElement; el && ancestors.length < 5; el = el.parentElement) {
+          ancestors.push(tag(el));
+          if (el === head) break;
+        }
+        const el = target instanceof Element ? target : target.parentElement;
+        const removed = [...record.removedNodes];
+        const touches = node => !!node && (node.contains(target) || removed.some(n => n.contains(node)));
+        const area = removed.some(n => n.contains(head)) || target === head ? 'row' :
+          target === live.authorWrapper ? 'wrapper' : touches(proof.avatar) ? 'avatar' :
+          touches(candidate.headStamp) || el?.closest('time') ? 'timestamp' :
+          removed.some(n => n.contains(proof.heading)) ? 'heading' : touches(live.header) ? 'username' :
+          touches(proof.heading) ? 'heading' : el?.closest('[id^="message-content-"]') ? 'content' :
+          el?.closest('[id^="message-reactions-"]') ? 'reaction' : 'other';
+        const batch = writes.filter(r => r.target === target && r.type === record.type && r.attributeName === name);
+        const repeated = batch.length > 1;
+        const comparable = candidate.observedAttributes?.includes(name) &&
+          target.isConnected && batch.every(r => r.attributeNamespace === null);
+        const current = comparable && target.getAttribute(name);
+        const reverted = !repeated ? 'absent' : !comparable ? 'unknown' :
+          batch[0].oldValue === current && batch.some(r => r.oldValue !== current) ? 'observed' : 'not observed';
+        const evidence = {stage,ms:elapsed(),type:record.type,tag:tag(target),ancestors,area,
+          attribute:name ? d.attributeKind(name) : 'absent',kind:safeName(name) || 'absent',
+          connected:target.isConnected,headConnected:head.isConnected,avatarConnected:proof.avatar.isConnected,
+          headerConnected:live.header.isConnected,rowConnected:host.row.isConnected,stripConnected:candidate.strip?.isConnected ?? null,
+          writes:writes.length,repeated,reverted,scope:checks.scope || 'untested',
+          successor:checks.successor || 'untested',inventory:checks.inventory || 'untested',
+          affected:!issue && checks.inventory === 'matched' ? 'no' :
+            checks.inventory === 'conflicting' || checks.successor === 'conflicting' ||
+            ['row','wrapper','heading','avatar','username','timestamp'].includes(area) ||
+            ['row mutation','reaction mutation','group boundary mutation'].includes(issue) ? 'yes' : 'unknown',
+          decision:issue ? 'rejected' : 'paint only',reason:issue || checks.paint,
+          stabilization:issue ? 'rejected' : candidate.successor ? 'restarted' : 'preserved'};
+        summary.first ??= evidence;
+        if (issue) summary.firstRejected ??= evidence;
+        if (stage === 'review') summary.firstReview ??= evidence;
+      },
       regroup(row,status) {
         const entry = retained.headingLosses?.find(e => e.row === ref(row));
         if (!entry) return;

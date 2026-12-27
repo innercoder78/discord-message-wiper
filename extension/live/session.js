@@ -110,6 +110,7 @@
     }
     function finishObservation(stage = 'interrupted') {
       if (observation) trace?.record('headingFinish',stage);
+      for (const candidate of observation?.quarantine || []) stopPreceding(candidate);
       stopNavigationComparison();
       observation?.trial?.pin?.close();
       observation = null;
@@ -301,11 +302,12 @@
     }
 
     function reportRegroup(candidate,decision,reason) {
-      const {host,attempts,firstReady,waiting,conflict,head} = candidate;
+      const {host,attempts,avatarReady,waiting,conflict,head} = candidate;
       trace?.record('regroup',host.row,{decision,reason,attempts,waiting,conflict,
-        qualified:!!head,ready:firstReady != null,held:decision === 'accepted'});
+        qualified:!!head,ready:!!avatarReady,held:decision === 'accepted'});
     }
     function rejectRegroup(candidate,reason) {
+      stopPreceding(candidate);
       reportRegroup(candidate,'rejected',reason);
       observation.quarantine.delete(candidate);
     }
@@ -324,16 +326,31 @@
         }
         const issue = transitionFailure(candidate,delivery,live);
         if (issue) {
+          trace?.record('preceding',{host,head:live.authorRow,successor:live,proof,strip:candidate.strip},
+            delivery.filter(r => live.authorRow.contains(r.target)),observation.stage,issue);
           candidate.conflict = issue;
           return rejectRegroup(candidate,issue);
         }
         candidate.head = live.authorRow;
-        candidate.successor = live;
+        candidate.successor = {...live,rowId:host.rowId};
         candidate.proof = proof;
-        for (const el of [live.authorRow,live.header]) candidate.identities.set(el.id,el);
+        const head = d.rowInfo(candidate.head,bound);
+        candidate.headStamp = head.stamp;
+        candidate.paint = d.precedingPaint(head);
+        // Include IDs used to prove uniqueness even if a competing copy
+        // was already removed or renamed by the time the observer runs.
+        for (const el of [live.authorRow,live.header,head.stamp]) candidate.identities.set(el.id,el);
+        for (const [leaf,{chip}] of candidate.paint) {
+          const anchor = chip ? chip.strip : leaf;
+          candidate.identities.set(anchor.id,anchor);
+        }
         candidate.conflict = contextConflict(candidate,delivery,live.stamp);
         candidate.identities.set(live.stamp.id,live.stamp);
         if (candidate.conflict) return rejectRegroup(candidate,candidate.conflict);
+        candidate.observedAttributes = ['style','class','id','src','srcset','aria-labelledby','aria-pressed',
+          'data-author-id','datetime','hidden','disabled','aria-disabled','aria-hidden'];
+        observer.observe(candidate.head,{subtree:true,attributes:true,attributeOldValue:true,
+          attributeFilter:candidate.observedAttributes});
       } else if (live.authorRow !== candidate.head || live.stamp !== candidate.successor.stamp ||
           live.header !== candidate.successor.header || live.authorWrapper !== candidate.successor.authorWrapper ||
           proof.avatar !== candidate.proof.avatar || proof.heading !== candidate.proof.heading) {
@@ -341,9 +358,12 @@
       }
       const now = performance.now();
       if (proof.loading) {
-        if (candidate.firstReady != null) return rejectRegroup(candidate,'avatar readiness lost');
+        if (candidate.avatarReady) return rejectRegroup(candidate,'avatar readiness lost');
         candidate.waiting = true;
-      } else candidate.firstReady ??= now;
+      } else {
+        candidate.avatarReady = true;
+        candidate.firstReady ??= now;
+      }
       if (!candidate.stable) {
         if (now >= candidate.until) return rejectRegroup(candidate,'stabilization expired');
         candidate.stable = candidate.firstReady != null && now-candidate.firstReady >= sampleMs;
@@ -368,7 +388,8 @@
       observation.quarantine.delete(candidate);
       const {strip,head,scope,identities} = candidate;
       identities.delete(host.header.id);
-      recovered.add({host:successor,original,strip,head,scope,identities});
+      recovered.add({host:successor,original,strip,head,scope,identities,paint:candidate.paint,
+        headStamp:candidate.headStamp,observedAttributes:candidate.observedAttributes});
       reportRegroup(candidate,'accepted');
     }
 
@@ -388,18 +409,82 @@
       inspectSuccessor(candidate,false,records);
     }
 
+    function precedingWrites(head,records) {
+      return records.filter(r => head.contains(r.target) || [...r.removedNodes].some(node => node.contains(head)));
+    }
+    function stopPreceding(candidate) {
+      if (candidate.paint) observer.observe(candidate.head,{attributes:true,attributeFilter:[]});
+    }
+
+    // Never authorize a delivery on the strength of its final values. Only
+    // one observed paint write may touch this group. Check both endpoints
+    // against the pinned leaf, then independently reread the live bindings.
+    function verifyPaint(candidate,record,checks,records) {
+      const {target,attributeName,attributeNamespace,oldValue} = record;
+      if (record.type !== 'attributes') return 'preceding structure or text';
+      if (attributeName !== 'style' || attributeNamespace !== null) return 'preceding evidence attribute';
+      const prior = candidate.paint.get(target);
+      if (!prior) return 'unverified paint target';
+      if (prior.value !== oldValue) return 'paint history mismatch';
+      checks.scope = 'conflicting';
+      checkScope();
+      checks.scope = 'matched';
+      checks.successor = 'conflicting';
+      const saved = candidate.successor || candidate.host;
+      const live = d.reviewedHost(saved,bound);
+      const head = d.rowInfo(live.authorRow,bound);
+      const proof = head && d.discoveryHeading(head,bound,!!candidate.successor);
+      const pinned = candidate.proof || saved.headingProof;
+      if (!proof?.nestedTime || head.stamp !== candidate.headStamp ||
+          proof.heading !== pinned.heading || proof.avatar !== pinned.avatar ||
+          proof.parent !== pinned.parent || live.groupPath?.length !== 0 ||
+          (!filter.everything && !ReviewFilters.inDateRange(live.time,filter))) return 'successor proof changed';
+      if (proof.loading && candidate.avatarReady) return 'avatar readiness lost';
+      if (!proof.loading && candidate.successor) candidate.avatarReady = true;
+      checks.successor = proof.loading ? 'avatar pending' : 'matched';
+      const next = d.precedingPaint(head).get(target);
+      if (!next || next.kind !== prior.kind) return 'unsupported paint or placement';
+      if (prior.chip && chipDifference(prior.chip,next.chip)) return 'preceding reaction changed';
+      checks.inventory = 'conflicting';
+      const issue = inventoryFailure(candidate,d.reactions(live));
+      if (issue) {
+        // Only the established review verifier may interpret temporary
+        // artwork. Leave the complete delivery and its deadlines intact.
+        if (state !== 'review' || !(suspension || records.some(r => candidate.strip.contains(r.target)))) return issue;
+        checks.inventory = 'review verification';
+      } else checks.inventory = 'matched';
+      if (candidate.successor) {
+        if (performance.now() >= candidate.until) return 'stabilization expired';
+        candidate.firstReady = null;
+        candidate.stable = false;
+      }
+      candidate.paint.set(target,next);
+      checks.paint = prior.kind;
+    }
+
     function guardSuccessor(candidate,records) {
       const {host,head,strip} = candidate;
-      const conflict = contextConflict(candidate,records);
-      if (conflict) return conflict;
+      const writes = precedingWrites(head,records);
+      let issue = contextConflict(candidate,records);
       for (const r of records) {
-        if (head.contains(r.target)) return 'preceding group mutation';
         if (r.target === bound.list && (r.nextSibling === host.row || r.previousSibling === head)) {
-          return 'group boundary mutation';
+          issue ??= 'group boundary mutation';
         }
         // Established animations use the normal complete strip verifier.
         if (state === 'review' && strip.contains(r.target)) continue;
-        if (host.row.contains(r.target)) return strip.contains(r.target) ? 'reaction mutation' : 'row mutation';
+        if (host.row.contains(r.target)) issue ??= strip.contains(r.target) ? 'reaction mutation' : 'row mutation';
+      }
+      if (!writes.length) return issue;
+      const checks = {scope:'untested',successor:'untested',inventory:'untested'};
+      try {
+        if (writes.length !== 1) issue ??= 'multiple preceding writes';
+        issue ??= verifyPaint(candidate,writes[0],checks,records);
+        return issue;
+      } catch (error) {
+        issue = (error instanceof d.EvidenceError && error.comparison) || 'preceding verification unavailable';
+        throw error;
+      } finally {
+        trace?.record('preceding',candidate,writes,observation?.stage || state,issue,checks);
       }
     }
 
@@ -530,6 +615,16 @@
       const trial = observation?.trial;
       if (observation) sampleFocus();
       if (observation) trace?.record('headingMutations',records,observation.stage);
+      try {
+        for (const candidate of observation?.quarantine || []) {
+          candidate.conflict = guardSuccessor(candidate,records);
+          if (candidate.conflict) rejectRegroup(candidate,candidate.conflict);
+        }
+        for (const candidate of recovered) {
+          const issue = guardSuccessor(candidate,records);
+          if (issue) d.reject('Regrouped peer evidence changed. Scan again.',issue,candidate.host.row);
+        }
+      } catch (error) { return expireError(error); }
       let evidenceRecords = records;
       if (trial && !trial.invalidation) {
         const comparisons = observation.waitingNav && observation.focusDeadline && !trial.pin ?
@@ -607,14 +702,6 @@
         return;
       }
       try {
-        for (const candidate of observation?.quarantine || []) {
-          candidate.conflict = guardSuccessor(candidate,records);
-          if (candidate.conflict) rejectRegroup(candidate,candidate.conflict);
-        }
-        for (const candidate of recovered) {
-          const issue = guardSuccessor(candidate,records);
-          if (issue) d.reject('Regrouped peer evidence changed. Scan again.',issue,candidate.host.row);
-        }
         if (observation) for (const candidate of observation.headings) inspectHeading(candidate,records,removed,rewrites);
       } catch (error) { return expireError(error); }
       // Keep the same original identity anchors through both passes,
@@ -1103,6 +1190,7 @@
     }
     const matchesChip = (...args) => !chipDifference(...args);
     function releaseReview() {
+      for (const candidate of recovered) stopPreceding(candidate);
       recovered.clear();
       for (const row of reviewStrips.keys()) forgetStrip(row);
       suspension = null;
@@ -1416,7 +1504,10 @@
     function excludeUnstableRows(pending) {
       const reason = 'Reaction artwork did not stabilize during review.';
       for (const row of pending) {
-        for (const candidate of recovered) if (candidate.host.row === row) recovered.delete(candidate);
+        for (const candidate of recovered) if (candidate.host.row === row) {
+          stopPreceding(candidate);
+          recovered.delete(candidate);
+        }
         forgetStrip(row);
         log('reaction excluded', () => ({row:trace.ref(row),reason}));
       }
@@ -1639,8 +1730,13 @@
         reactionExclusions,recognized,excludedReactions:recognized-reactions,
         eligible:targets.length,messages,reactions,held:heldCount,admitted:targets.length-heldCount,
         admittedReactions:reactions-heldCount,hitTestable:targets.filter(t => t.controlState === 'available').length});
-      if (initial && recovered.size && observer.takeRecords().length) {
-        d.reject('Evidence changed during review publication. Scan again.','pending publication mutation');
+      if (initial && recovered.size) {
+        const pending = observer.takeRecords();
+        if (pending.length) {
+          for (const candidate of recovered) trace?.record('preceding',candidate,
+            precedingWrites(candidate.head,pending),'finalization','pending publication mutation');
+          d.reject('Evidence changed during review publication. Scan again.','pending publication mutation');
+        }
       }
       if (trace) {
         trace.report.review = counts;

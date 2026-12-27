@@ -382,6 +382,42 @@
         stamp.dateTime !== original.stamp.dateTime || live.time !== time) return {failure:'sent time evidence'};
     return {live,proof};
   }
+  // Only these pre-existing, non-interactive leaves have a paint-only
+  // transition. Match the entire serialized style, including the old value.
+  // CSS parsing alone would discard duplicates and malformed declarations.
+  function precedingPaint(head) {
+    const paint = new Map();
+    const {wrapper,id} = head;
+    const text = single(all(wrapper,':scope > div[id="message-content-' + id + '"]'));
+    if (text && uniqueId(text) && shown(text) && getComputedStyle(text).position === 'static' &&
+        text.childNodes.length === 1 &&
+        text.firstChild.nodeType === Node.TEXT_NODE && !text.isContentEditable &&
+        text.getAttributeNames().every(name => ['id','class','style'].includes(name)) &&
+        [...text.classList].every(name => /^(?:markup|messageContent)_/.test(name)) &&
+        wrapper.getAttribute('aria-labelledby').split(/\s+/).includes(text.id)) {
+      const value = text.getAttribute('style');
+      if (!value || (/^color: rgb\(\d{1,3}, \d{1,3}, \d{1,3}\);$/.test(value) && text.style.cssText === value)) {
+        paint.set(text,{kind:'content color',value});
+      }
+    }
+    // Reading another row supplies no selections to discovery. Even a glow
+    // must belong to a complete, independently verified unselected Super chip.
+    const reading = reactions(head);
+    if (!reading.boundStrip || reading.reasons.size || reading.verified.length !== reading.readings.size) return paint;
+    for (const chip of reading.verified) {
+      if (!chip.enabled || !chip.countedLabel || chip.variant !== 'super' || chip.mine ||
+          chip.pressed !== 'false' || chip.strip !== reading.boundStrip) continue;
+      const glow = single(all(chip.control,':scope > div[class^="burstGlow_"][aria-hidden="true"]'));
+      if (!glow || glow.classList.length !== 1 || glow.childNodes.length || glow.isContentEditable ||
+          !glow.getAttributeNames().every(name => ['class','aria-hidden','style'].includes(name)) ||
+          getComputedStyle(glow).pointerEvents !== 'none' || getComputedStyle(glow).position !== 'static') continue;
+      const value = glow.getAttribute('style');
+      if (!value || (/^opacity: (?:0(?:\.\d+)?|1);$/.test(value) && glow.style.cssText === value)) {
+        paint.set(glow,{kind:'reaction glow',value,chip});
+      }
+    }
+    return paint;
+  }
   function reviewedHost(t,bound) {
     const fail = comparison => reject('Reviewed row, author or timestamp changed. Scan again.',comparison,t.row);
     const matches = all(bound.list,'[id="' + t.rowId + '"]');
@@ -1462,7 +1498,7 @@
     return visible(surface, selector).filter(el => !el.closest(content + ',' + rows) && el.closest(surfaces) === surface);
   }
   globalThis.DiscordWiperDOM = Object.freeze({rows, surfaces, all, single, shown, enabled, visible, label, reject,
-    scope, sameScope, rowInfo, discoveryHeading, regroupedPeer, reviewedHost, reactions, exactChip, prepareReaction, reactionMutation, reactionReason, inspectMore, clickability, reactionHit, uniqueId, menuEvidence, boundToRow, surfaceControls, feedback,
+    scope, sameScope, rowInfo, discoveryHeading, regroupedPeer, precedingPaint, reviewedHost, reactions, exactChip, prepareReaction, reactionMutation, reactionReason, inspectMore, clickability, reactionHit, uniqueId, menuEvidence, boundToRow, surfaceControls, feedback,
     EvidenceError, account, currentAccount, accountPanels, profileControls, activeRoute, selectedLinks, writableComposers,
     accountSources, rowSelectors, readRow, matchesGroupHead, groupStart, avatarSelector,
     headerSelector, toolbarSelector, headerRegions, dmHeaderEvidence, channelIconNames, reactionPlacement, controls,
