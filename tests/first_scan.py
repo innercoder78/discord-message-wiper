@@ -488,7 +488,7 @@ def first_scan_checks(browser):
 
         # The mutation arrives 270 or 260 ms after real nearest-edge positioning.
         # The partial view already has the last three interactive selections.
-        def expanded(partial, change, record=True, before=""):
+        def expanded_start(partial, change, record, before):
             setup = """
                 if (PARTIAL) {
                     promotePeer(peers[2],2);
@@ -503,6 +503,9 @@ def first_scan_checks(browser):
             """.replace("PARTIAL", str(partial).lower())
             start(record=record, span=dict(change=change, offset=1679 if partial else 2467,
                                           height=610, setup=setup+before))
+
+        def expanded(partial, change, record=True, before=""):
+            expanded_start(partial,change,record,before)
             page.clock.run_for(295)
             assert page.evaluate("!requests.length && port.scrollTop===before")
             focus()
@@ -644,6 +647,270 @@ def first_scan_checks(browser):
             loss, = retained["headingLosses"]
             conflict, = [e for e in retained["scopeConflicts"] if e["row"]==loss["row"]]
             return conflict
+
+        def focus_case(first=271, gap=12, end=810, root=False, record=True, change="", partial=False, setup="",
+                       late="regroup()", decode=True, waiting=None):
+            init = setup_scope + """
+                window.photo=link.querySelector('img');
+                document.documentElement.className='private-class';
+                window.paint=()=>{photo.src+='?size=64'};
+                window.noise=document.createElement('span');
+                document.body.append(noise);
+            """
+            expanded_start(partial,late,record,init+setup+";return photo.decode()")
+            page.clock.run_for(first-1)
+            focus()
+            page.clock.run_for(1)
+            page.evaluate("""()=>{
+                for(let i=0;i<6;i++) noise.setAttribute('data-noise'+i,'');
+                paint();
+                noise.setAttribute('data-noise','');
+            }""")
+            if decode:
+                page.evaluate("photo.decode().catch(()=>{})")
+            page.clock.run_for(gap)
+            if root:
+                page.evaluate("document.documentElement.className='private-value'")
+            if change:
+                page.evaluate(change)
+            assert page.evaluate("!requests.length && port.scrollTop===before")
+            # Deliver the next timer late, preserving all four normal readings.
+            page.clock.fast_forward(end-(260 if partial else 270)-150-first-gap)
+            if waiting:
+                waiting()
+            page.clock.run_for(4200)
+            return timeline()
+
+        def handoff_report():
+            return scope_report()["executionDiagnostics"]["retained"]["handoff"]
+
+        # The two schedules, attribute names and delivery positions are
+        # observations. The resource, class values and noise are invented.
+        for first, gap, end in ((271,12,810),(252,10,787)):
+            focus_case(first,gap,end,root=True)
+            span_review(4)
+            entry = scope_entry()
+            image, root = (handoff_report()[key] for key in ("image","root"))
+            src = image["first"]
+            assert (src["ms"],src["index"],src["records"])==(first,6,8)
+            assert src["stage"]=="handoff" and src["source"]=="observer"
+            assert src["history"] and src["samePeer"] and src["sameAsset"] and image["decision"]=="accepted"
+            assert root["ms"]==first+gap and root["documentRoot"] and root["history"]
+            assert root["added"]==root["removed"]==1 and root["unknown"]
+            assert root["decision"]=="rejected" and root["reason"]=="unknown class effects"
+            assert root["checks"]["scope"]==root["checks"]["writable"]=="matched"
+            assert entry["first"]["mutation"]["target"]["tag"]=="html"
+            assert entry["first"]["ms"]==first+gap and entry["first"]["mutation"]["branch"]=="attribute ancestor"
+            assert entry["outcome"]==dict(stage="recognition",ms=end,delayMs=end-first-gap,
+                attempts=0,stored=True,decision="rejected",reason="scope mutation")
+            counts = check_totals()
+            assert counts["recognized"]==6 and counts["excludedReactions"]==2
+            assert not focus_case(first,gap,end,root=True,record=False)
+            assert check_totals()==counts
+            done(f"first remaining root veto · {first} ms, parity")
+
+        for partial in (False,True):
+            events = focus_case(partial=partial)
+            counts = check_totals()
+            assert (counts["loaded"],counts["recognized"],counts["reactions"],counts["held"],
+                    counts["admittedReactions"],counts["excludedReactions"])==(10,6,6,3 if partial else 6,3 if partial else 0,0)
+            assert sum(e["type"]=="recognition positioning requested" for e in events)==1
+            assert page.evaluate("list.children.length===12 && !sent.at(-1).targets.some(t=>[older,extra].some(el=>el.id.endsWith(t.id)))")
+            result = successor()["recovery"]
+            assert result["quarantined"] and result["attempts"]>=2 and result["held"] and result["monitored"]
+            assert result["decision"]==handoff_report()["image"]["decision"]=="accepted"
+            targets = page.evaluate("sent.at(-1).targets")
+            assert not focus_case(partial=partial,record=False)
+            assert check_totals()==counts and page.evaluate("sent.at(-1).targets")==targets
+            done(f"same avatar rendition · partial {partial}, parity")
+
+        for label, setup, expected in (
+            ("asset", "paint=()=>photo.src=photo.src.replace('abcd','beef')", "different resource"),
+            ("origin", "paint=()=>photo.src=photo.src.replace('cdn.discordapp.com','media.discordapp.net')", "different resource"),
+            ("fragment", "paint=()=>photo.src+='#private-value'", "unsupported resource"),
+            ("port", "paint=()=>photo.setAttribute('src',photo.src.replace('.com/','.com:443/'))", "unsupported resource"),
+            ("query", "paint=()=>photo.src+='?size=32&size=64'", "unsupported resource"),
+            ("normalized", "paint=()=>photo.setAttribute('src',photo.src.replace('/avatars/','/other/../avatars/'))", "unsupported resource"),
+            ("missing history", """MutationObserver.prototype.observe=function(node,options){
+                if(node===photo && options.attributeOldValue) return;
+                return observe.call(this,node,options)}""", "missing source history"),
+            ("competing image", "paint=()=>{photo.src+='?size=64';link.append(photo.cloneNode())}", "ambiguous navigation image"),
+            ("picture", "const p=document.createElement('picture');link.prepend(p);p.append(photo)", "responsive image"),
+            ("srcset", "paint=()=>{photo.src+='?size=64';photo.srcset=photo.src}", "responsive image"),
+            ("srcset reversal", "paint=()=>{photo.src+='?size=64';photo.srcset=photo.src;photo.removeAttribute('srcset')}", "responsive image"),
+            ("reparent", "paint=()=>{photo.src+='?size=64';const s=document.createElement('span');link.append(s);s.append(photo)}",
+             "ambiguous navigation image"),
+            ("synchronous restoration", "paint=()=>{const old=photo.src;photo.src+='?size=64';photo.src=old}", "repeated source"),
+            ("peer", f"paint=()=>photo.src=photo.src.replace('{PEER}','{ACCOUNT}')", "different peer"),
+            ("default", "paint=()=>photo.src='https://cdn.discordapp.com/embed/avatars/1.png'", "unsupported resource"),
+            ("account", f"paint=()=>{{photo.src+='?size=64';panel.firstElementChild.href='/users/{PEER}'}}", "operator unavailable or changed"),
+            ("selection", "paint=()=>{photo.src+='?size=64';link.removeAttribute('aria-current')}", "navigation changed"),
+            ("destination", "paint=()=>{photo.src+='?size=64';link.href+='/other'}", "navigation changed"),
+            ("permission", "paint=()=>{photo.src+='?size=64';box.ariaDisabled='true'}", "access changed"),
+            ("readonly", "paint=()=>{photo.src+='?size=64';box.setAttribute('aria-readonly','true')}", "access changed"),
+        ):
+            focus_case(setup=setup)
+            image = handoff_report()["image"]
+            assert image["decision"]=="rejected" and image["rejected"]["reason"]==expected, (label,image)
+            if label=="synchronous restoration":
+                assert image["first"]["reversal"] and image["first"]["repeated"]
+            if page.evaluate("sent.at(-1).state==='review'"):
+                span_review(4)
+                assert scope_entry()["outcome"]["attempts"]==0
+            else:
+                assert page.evaluate("sent.at(-1).state==='ended' && !sent.some(m=>m.state==='review')")
+            done("handoff rejects "+label)
+
+        for label, setup, change, tag in (
+            ("root mixed", "paint=()=>{photo.src+='?size=64';document.documentElement.className='private-value'}", "", "html"),
+            ("root reversal", "", """()=>{document.documentElement.className='private-value';
+                 document.documentElement.className='private-class'}""", "html"),
+            ("late restoration", "", "photo.src=photo.src.split('?')[0]", "img"),
+            ("late replacement", "", "readyReplace(link.querySelector('img'))", "a"),
+            ("detached change", "", "()=>{link.removeChild(photo);photo.alt='private-value';link.prepend(photo)}", "a"),
+            ("prior veto", "const old=paint;paint=()=>{bar.className='private-value';old()}", "", "header"),
+            ("beyond sample", """const old=paint;paint=()=>{old();for(let i=0;i<120;i++)noise.className='';
+                bar.className='private-value'}""", "", "header"),
+            ("after acceptance", "", "setTimeout(()=>bar.className='private-value',390)", "header"),
+        ):
+            focus_case(setup=setup,change=change)
+            span_review(4)
+            item = scope_entry()
+            assert item["first"]["mutation"]["target"]["tag"]==tag and item["outcome"]["attempts"]==0, (label,item)
+            info = handoff_report()
+            if label=="root reversal":
+                assert info["root"]["reversal"] and info["root"]["writes"]==2
+            elif label=="late restoration":
+                assert info["image"]["repeated"]["reversal"]
+            elif label=="after acceptance":
+                assert info["image"]["accepted"]["ms"]<item["first"]["ms"]
+                page.evaluate("()=>{for(let i=0;i<3300;i++)session.command({cmd:'start',revision:-1})}")
+                assert scope_report()["executionDiagnostics"]["omitted"] and info==handoff_report() and item==scope_entry()
+            done("handoff preserves independent veto · "+label)
+
+        for mode in ("ready","broken","unresolved"):
+            routes = []
+            pattern = "**/abcd.png?size=64"
+            page.route(pattern,lambda route: routes.append(route))
+
+            def resolve():
+                assert len(routes)==1 and page.evaluate("!photo.complete && !requests.length")
+                page.clock.run_for(100)
+                if mode=="ready":
+                    routes[0].fulfill(body='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"/>',
+                                      content_type="image/svg+xml")
+                    page.evaluate("photo.decode()")
+                elif mode=="broken":
+                    routes[0].abort()
+                    page.evaluate("photo.decode().catch(()=>{})")
+
+            focus_case(decode=False,waiting=resolve)
+            if mode=="unresolved":
+                routes[0].abort()
+            page.unroute(pattern)
+            image = handoff_report()["image"]
+            assert image["pending"]["reason"]=="awaiting image"
+            if mode=="ready":
+                span_review(6)
+                assert image["decision"]=="accepted" and image["accepted"]["checks"]["ready"]
+            else:
+                span_review(4)
+                assert image["rejected"]["reason"]==("image unresolved at handoff" if mode=="unresolved" else "broken or mismatched image")
+                assert successor()["recovery"]["attempts"]==0
+            done("bounded handoff image · "+mode)
+
+        # No pointer activity. A separate spontaneous artwork change during
+        # preparation must still invalidate the unopened review.
+        focus_case(late="""regroup();setTimeout(()=>{
+            peers[1].querySelector('[aria-pressed] img').classList.add('hideEmoji_fixture')
+        },400)""")
+        assert handoff_report()["image"]["decision"]=="accepted"
+        assert page.evaluate("sent.at(-1).state==='ended' && !sent.some(m=>m.state==='review')")
+        assert scope_report()["executionDiagnostics"]["retained"]["invalidation"]["stage"]=="rebinding"
+        done("verified handoff cannot bypass spontaneous preparation animation")
+
+        focus_case(setup="link.append(photo.cloneNode())")
+        span_review(4)
+        assert handoff_report()["image"]["rejected"]["reason"]=="no unique monitored image"
+        done("no unique peer image at launch")
+
+        for label, change in (
+            ("hidden composer","[contenteditable]{display:none}"),
+            ("obstruction","body::after{content:'';position:fixed;inset:0;z-index:10}"),
+        ):
+            focus_case(root=True,setup="""const style=document.createElement('style');
+                style.textContent="html.private-value "+""" + json.dumps(change) + """;
+                document.head.append(style)""")
+            assert handoff_report()["root"]["decision"]=="rejected"
+            if label=="hidden composer":
+                assert page.evaluate("sent.at(-1).state==='ended'")
+                assert handoff_report()["root"]["checks"]["writable"]=="absent"
+            else:
+                span_review(4)
+                assert scope_entry()["outcome"]["attempts"]==0
+            done("root cannot authorize "+label)
+
+        for label, change in (
+            ("history","port.replaceWith(port.cloneNode(true))"),
+            ("root","document.documentElement.replaceWith(document.documentElement.cloneNode(true))"),
+            ("navigation","window.dispatchEvent(new Event('popstate'))"),
+            ("close","session.close()"),
+        ):
+            start(span=dict(setup=setup_scope))
+            page.evaluate("link.querySelector('img').src+='?size=64'")
+            page.evaluate(change)
+            page.clock.run_for(2000)
+            assert page.evaluate("!sent.some(m=>m.state==='review') && !requests.length")
+            assert handoff_report()["image"]["decision"]!="pending"
+            done("interrupted avatar handoff · "+label)
+
+        focus_case(change="""()=>{const copy=link.cloneNode(true);
+            link.after(copy);copy.remove()}""")
+        span_review(4)
+        assert scope_entry()["first"]["mutation"]["branch"]=="navigation context"
+        done("transient competing navigation destination")
+
+        # Use the normal preloaded path. No provisional heading or handoff
+        # exception may be needed for already interactive controls.
+        start(span=dict(preloaded=True,offset=1650))
+        focus()
+        page.clock.run_for(4200)
+        span_review(6,12,False)
+        counts = check_totals()
+        assert counts["recognized"]==counts["admittedReactions"]==6 and not counts["held"]
+        assert page.evaluate("!requests.length")
+        done("preloaded inventory stays admitted")
+
+        focus_case()
+        page.evaluate("""()=>{const current=sent.at(-1);
+            photo.src=photo.src.split('?')[0];
+            session.command({cmd:'start',revision:current.revision,ack:true,typed:'DELETE',
+                keys:current.targets.filter(t=>!t.held).map(t=>t.key)})}""")
+        assert page.evaluate("sent.at(-1).state==='ended' && !sent.some(m=>m.state==='running')")
+        assert scope_entry()["first"]["source"]=="start drain"
+        assert handoff_report()["image"]["decision"]=="accepted"
+        done("pending navigation mutation after acceptance before Start")
+
+        focus_case(setup="""photo.src=photo.src.replace('abcd.png','a_abcd.webp');
+            paint=()=>photo.src=photo.src.replace('.webp','.gif')""")
+        span_review(6)
+        image = handoff_report()["image"]
+        assert image["first"]["animated"] and image["first"]["priorFormat"]=="webp"
+        assert image["first"]["currentFormat"]=="gif" and image["decision"]=="accepted"
+        done("same animated avatar asset across formats")
+
+        focus_case(setup="""paint=()=>{
+            photo.src+='?size=64';
+            let i=0;
+            const stream=setInterval(()=>{
+                photo.src=photo.src.split('?')[0]+'?size='+(i++%2?64:32);
+                if(i===30)clearInterval(stream)
+            },14)
+        }""")
+        span_review(4)
+        assert handoff_report()["image"]["rejected"]["reason"]=="repeated source"
+        assert scope_entry()["outcome"]["ms"]==810
+        done("repeated avatar changes do not extend discovery")
 
         for partial in (False,True):
             for delay in (10,160):

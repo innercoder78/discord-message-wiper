@@ -96,6 +96,7 @@ def run():
                     "https://cdn.discordapp.com/emojis/100000000000000001.png",
                     f"https://cdn.discordapp.com/avatars/{ACCOUNT}/abcd.png",
                     f"https://cdn.discordapp.com/avatars/{PEER}/abcd.png",
+                    f"https://cdn.discordapp.com/avatars/{PEER}/abcd.png?size=64",
                 ):
                     route.fulfill(body='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"/>', content_type="image/svg+xml")
                 else:
@@ -608,16 +609,23 @@ def run():
             ui.click("Close review")
             print("PASS  installed first review with delayed history movement and three execution holds")
 
-            for case in ("removal","regrouping","preloaded"):
+            for case in ("removal","regrouping","avatar","preloaded"):
                 page.goto(url)
                 simplified_dm(page)
                 preloaded = case=="preloaded"
-                change = "regroup()" if case=="regrouping" else "heading.remove()"
+                change = "regroup()" if case in ("regrouping","avatar") else "heading.remove()"
                 span_history(page, change=change, height=560, preloaded=preloaded, native=True)
                 page.evaluate("""window.focusEvents=[];
                     for (const type of ['blur','focus']) window.addEventListener(type,event=>{
                         if(event.isTrusted) focusEvents.push([type,document.hasFocus()]);
                     });""")
+                if case=="avatar":
+                    page.evaluate("""()=>window.addEventListener('focus',event=>{
+                        if (!event.isTrusted || !document.hasFocus()) return;
+                        window.avatarAtFocus=document.querySelector('nav img');
+                        window.beforePositioning=!requests.length;
+                        avatarAtFocus.src+='?size=64';
+                    },{once:true})""")
                 reopen()
                 launch("one-to-one", both=True, record=True)
                 ui.wait("Peer heading changed during discovery" if case=="removal" else "Reactions: 6 eligible")
@@ -628,7 +636,10 @@ def run():
                     assert "Messages: 6 eligible" in text and "Reactions: 6 eligible" in text
                     assert "Rows: 12 inspected" in text
                     assert page.evaluate("!heading && !requests.length")
-                elif case=="regrouping":
+                elif case in ("regrouping","avatar"):
+                    if case=="avatar":
+                        assert page.evaluate("""beforePositioning && avatarAtFocus===document.querySelector('nav img') &&
+                            avatarAtFocus.complete && avatarAtFocus.naturalWidth && avatarAtFocus.currentSrc.endsWith('?size=64')""")
                     assert "Messages: 6 eligible" in text and "Reactions: 6 eligible" in text
                     assert "6 held" in text and "Rows: 10 inspected" in text
                     assert page.evaluate("""requests.length>0 && list.children.length===12 && row.isConnected &&
@@ -661,7 +672,7 @@ def run():
             assert not unexpected, unexpected
             print("PASS  installed popup focus handoff and direct recorded export after panel closure")
             browser.send("Browser.close")
-            print("26 installed checks, 0 failures")
+            print("27 installed checks, 0 failures")
 
 
 if __name__ == "__main__":
