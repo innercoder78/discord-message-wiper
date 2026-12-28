@@ -1170,11 +1170,23 @@
     // stored in report data, even when a collection step throws.
     const handlers = {
       observe,comparison,failedVisit,review,event,duration,
-      initialAnimation(row,stage,outcome,reason) {
-        const item = {row:ref(row),stage,ms:elapsed(),outcome,reason};
+      initialAnimation(row,{stage,owner,start,deadline,since},outcome,reason,currentStage) {
+        const now = performance.now();
+        const item = {row:ref(row),stage,currentStage,owner,ms:elapsed(),outcome,reason,
+          elapsedMs:Math.round(now-start),budgetMs:Math.round(deadline-start),
+          separationMs:since == null ? null : Math.round(now-since)};
         const info = retained.initialAnimation ??= {first:item};
         info[outcome] ??= item;
         info.outcome = outcome;
+        const r = rowFor(row);
+        if (!r) return;
+        const activity = r.initialAnimation ??= {onsets:0,recoveries:0};
+        if (outcome === 'pending') {
+          activity.onsets++;
+          activity.latest = {pending:item};
+        }
+        if (outcome === 'verified') activity.recoveries++;
+        if (activity.latest) activity.latest[outcome] ??= item;
       },
       headingWatch(candidates,nodes,bound,filter) {
         headings.watch(candidates,nodes,bound,filter);
@@ -1328,7 +1340,10 @@
       },
       host(host,bound) {
         const r = rowFor(host.row);
-        if (r) r.documentRow = correlate?.([bound.operator,bound.guild,bound.channel,host.id].join('/'));
+        if (r) {
+          r.author = host.author === bound.operator ? 'own' : bound.peer && host.author === bound.peer ? 'peer' : 'other';
+          r.documentRow = correlate?.([bound.operator,bound.guild,bound.channel,host.id].join('/'));
+        }
       },
       chip(node,data) {
         const c = byControl.get(ref(node));

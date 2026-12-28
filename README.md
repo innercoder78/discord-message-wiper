@@ -25,7 +25,9 @@ Review may reposition the message list to check already loaded reactions. Rows t
 
 When focus returns from the toolbar, the extension can verify a new rendition of the selected peer’s [same avatar](docs/live-compatibility.md#dm-avatar-changes-during-focus-return). A single addition to the page’s root classes can also pass if the original conversation, controls and reactions stay independently verifiable. Ambiguous images and conflicting changes still block regrouping.
 
-If a verified Super Reaction starts animating before review opens, the extension can [wait for two complete readings](docs/live-compatibility.md#first-scan-continuity). The wait is bounded. An unsettled strip can be excluded while the other rows remain in review. A changed identity, owner or selection can still stop the scan. These paths have offline Chromium coverage. Signed-in Brave behavior remains unverified.
+If a verified Super Reaction starts animating before review opens, the extension [checks the affected strip twice](docs/live-compatibility.md#first-scan-continuity) while the scan continues on other rows. This includes a peer’s Super Reaction beside your selected reaction. A strip that cannot settle in time stays excluded. A changed identity, owner or selection can still stop the scan.
+
+When one of your messages qualifies for deletion, the extension reviews that row once as a message. It creates no separate reaction actions for that row. Another person’s reaction artwork can change while the message remains eligible. The original message, author, date, conversation and deletion controls still need to pass their own checks. These paths have offline Chromium coverage. Signed-in Brave behavior remains unverified.
 
 Discord only loads part of a conversation at a time. The extension can only scan and wipe messages or reactions that Discord has loaded into the page.
 

@@ -65,6 +65,21 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 
 ## Recorded validation
 
+### Recovery timing and reaction ownership
+
+**Browser reproduction at `46437eb2a9105a97ecad640ce10ed1fad3c2750f`.** The intercepted DM promotes three strips. Five additional simplified hosts stay unresolved and unrelated held controls lack a usable hit point. This exercises the ordinary recognition and preparation budgets. An unselected Super Reaction beside two selected normal reactions animated at 230 ms and cleared at 355 ms. The original strip was intact and scanning was still in progress at 5,240 ms. The old implementation first sampled at 5,814 ms and excluded the strip. The corrected sampler verifies a fresh pair during recognition, before 530 ms, and all six selected reactions remain held.
+
+The clock cases cover two overlapping strips, a late onset near the first strip’s old deadline, a permanent burst, repeated activity after recovery, and a delayed second reading. Ending and restarting activity after expiration cannot restore the strip. Closure, lost focus, navigation, peer ownership or selection changes, changed operator selection or identity, and an ambiguous variant interrupt the pair. Recorded and unrecorded runs compare complete targets and counts.
+
+**Authorship and selection are independent.** The original `SUPER_CHIP` case represents an operator selection on a peer message. The separate `unselected(SUPER_CHIP)` fixture removes the operator marker, clears the pressed state and changes the action instruction. It runs alone, beside a different selected emoji and beside the same selected emoji in its normal variant. Only the selected normal variant can enter review. Both Super fixtures also run through the headed installed extension with trusted focus return and intercepted artwork changes.
+
+**Message precedence.** The first-scan cases animate a peer reaction on an eligible own message during recognition and preparation. The live adapter cases isolate one eligible message by local day with both operations selected. The fixture exercises the acknowledgment, typed confirmation, paced controls, menu, dialog and row-bound receipt. It records only the three expected message clicks. Tests cover both reaction owners, insertion after review and immediately before preparation, and removal. Negative cases change the message, date, route, author, account, More control, menu binding or dialog binding. A wrong dialog after the delete-menu choice retains the unresolved action. All receipts and operations are local fixture behavior.
+
+**Windows validation.** Python 3.13.17 and Playwright 1.66.0 used sandboxed Chrome for Testing 160.0.8195.19 with disposable offline profiles. Each process set `CHROMIUM` to Playwright’s full executable path. The shared-chip confirmation fixture pauses the test clock around the 740 ms and 751 ms readings so browser calls cannot consume the margin around 750 ms.
+
+- `python -X utf8 tests/run.py` passed 2,137 checks with zero failures and exit code 0. This includes 534 live adapter checks, 478 first-scan checks, 339 established-review animation checks and 96 lifecycle checks. All 108 intercepted production scenarios recorded zero automated clicks.
+- `python -X utf8 tests/installed.py` passed 29 headed checks with zero failures and exit code 0. Signed-in Brave remains unverified.
+
 ### First scan continuity
 
 **Control at `858f06aa0a5148aedeabb04a651cd0c1d2dbd093`.** The intercepted ten-row DM uses an open profile sidebar and a selected navigation link with three nested divs, an SVG and a foreignObject containing an HTML image. The parent reported as “other” could have a different live type. The assets, class values, extra sibling and CSS effects are synthetic. The test uses actual browser mutation deliveries and a controlled clock. Six unrelated records precede the image and one follows.
@@ -81,7 +96,7 @@ The combined cases place a Super burst during recognition, settlement or rebindi
 
 The additional headed case uses the installed extension and trusted toolbar focus transfer. Its page supplies the masked avatar, root addition, promotion, expansion and Super animation. It requires six held reactions and zero fixture actions. The test does not simulate native focus or exercise a signed-in client.
 
-**Windows validation.** Python 3.13.17, Playwright 1.66.0 and sandboxed Chrome for Testing 160.0.8195.19 ran with disposable offline profiles. Each process used Playwright’s full Chromium executable path.
+**Earlier Windows validation at `46437eb`.** Python 3.13.17, Playwright 1.66.0 and sandboxed Chrome for Testing 160.0.8195.19 ran with disposable offline profiles. Each process used Playwright’s full Chromium executable path.
 
 - `python -X utf8 tests/run.py` passed 2,083 checks, including 448 first-scan checks, 339 established-review animation checks and 96 lifecycle checks. The 108 intercepted production scenarios recorded zero automated clicks.
 - The final focused run passed 453 first-scan checks. Five additional cases cover the second immediate schedule, recognition onset with recording on and off, and repeated animation through a pending Start. The shipped code was identical in both runs.

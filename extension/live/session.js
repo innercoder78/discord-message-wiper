@@ -110,8 +110,10 @@
     }
     function finishObservation(stage = 'interrupted') {
       stopAvatarWatch();
+      clearTimeout(observation?.artworkTimer);
       for (const [row,status] of observation?.checking || []) {
-        trace?.record('initialAnimation',row,status.stage,'invalidated','verification interrupted');
+        trace?.record('initialAnimation',row,status,'invalidated','verification interrupted',
+          observation.finish ? 'finalization' : observation.stage);
       }
       for (const {strip} of observation?.artwork.values() || []) {
         observer.observe(strip,{attributes:true,attributeFilter:[]});
@@ -1441,7 +1443,7 @@
       const trial = observation.trial;
       // Never transfer an inspection pin across an uncertain reading. Other
       // rows may still receive their normal independent preparation visits.
-      if (observation.checking.has(t.row)) {
+      if (observation.checking.has(t.row) || observation.timedOut.has(t.row)) {
         trial.pin?.close();
         observation.trial = null;
         return true;
@@ -1969,23 +1971,50 @@
           !chips.every(c => c.enabled && c.countedLabel && c.strip === strip)) return;
       observation.artwork.set(row,stripBaseline(strip,chips));
     }
+    // One sampling clock for all unsettled strips. A visit can be asleep for
+    // longer than a clean pair, and can reschedule itself during mutation
+    // delivery. Neither its timers nor its readings count as artwork samples.
+    function scheduleArtwork(pass) {
+      if (!pass.checking.size || pass.artworkTimer != null) return;
+      pass.artworkTimer = setTimeout(() => {
+        if (observation !== pass || state !== 'scanning') return;
+        try {
+          // Keep the timer marked busy while draining synchronous changes.
+          if (!drainDiscovery('artwork drain')) return;
+          checkScope();
+          if ((!pass.focusDeadline && !document.hasFocus()) || historyScroller() !== pass.scroller ||
+              d.visible(document,d.surfaces).length) {
+            d.reject('The message viewport or active surface changed. Scan again.');
+          }
+          verifyInitialArtwork([],true);
+          pass.artworkTimer = null;
+          if (pass.checking.size) scheduleArtwork(pass);
+          else if (pass.finish) pass.finish();
+        } catch (error) { expireError(error); }
+      },sampleMs);
+    }
     function verifyInitialArtwork(records,sample = false) {
       const {artwork,checking} = observation;
+      const stage = observation.finish ? 'finalization' : observation.stage;
       for (const [row,prior] of artwork) {
+        if (observation.timedOut.has(row)) continue;
         let status = checking.get(row);
-        if (!status && (sample || !records.some(r => prior.strip.contains(r.target)) ||
-            !prior.chips.some(c => c.variant === 'super' && d.temporaryGroupShape(c.group,records)))) continue;
+        if (!status) {
+          if (sample || !records.some(r => prior.strip.contains(r.target))) continue;
+          const burst = prior.chips.filter(c => c.variant === 'super' && d.temporaryGroupShape(c.group,records));
+          if (!burst.length) continue;
+          const start = performance.now();
+          status = {marked:new Set(),stage,start,
+            owner:burst.every(c => c.mine) ? 'own' : burst.every(c => !c.mine) ? 'peer' : 'mixed',
+            deadline:Math.min(start + 5000,observation.artworkLimit)};
+          checking.set(row,status);
+          trace?.record('initialAnimation',row,status,'pending',undefined,stage);
+        }
         const targets = plan.filter(t => t.row === row && t.kind === 'reaction');
         if (!targets.length) {
-          if (status) trace?.record('initialAnimation',row,status.stage,'excluded','original inventory retired');
+          trace?.record('initialAnimation',row,status,'excluded','original inventory retired',stage);
           checking.delete(row);
           continue;
-        }
-        if (!status) {
-          observation.artworkUntil ??= performance.now() + 5000;
-          status = {marked:new Set(),stage:observation.stage};
-          checking.set(row,status);
-          trace?.record('initialAnimation',row,status.stage,'pending');
         }
         const reading = d.reactions(hostFor(targets[0]));
         const changed = records.filter(r => prior.strip.contains(r.target));
@@ -2007,10 +2036,15 @@
         if (active.size || changed.length) status.since = null;
         if (!sample) continue;
         const now = performance.now();
-        if (now >= Math.min(observation.artworkUntil,status.until ?? Infinity)) {
-          trace?.record('initialAnimation',row,status.stage,'excluded','deadline');
+        // A fresh, live burst can interrupt a clean pair. It can never
+        // renew the absolute strip deadline or either discovery pass.
+        if (active.size) status.until = null;
+        if (now >= Math.min(status.deadline,status.until ?? Infinity)) {
+          trace?.record('initialAnimation',row,status,'excluded',
+            now >= status.deadline ? 'deadline' : 'stabilization deadline',stage);
           observation.timedOut.add(row);
           for (const t of targets) observation.excluded.add(t);
+          plan = plan.filter(t => t.row !== row || t.kind !== 'reaction');
           for (const candidate of recovered) if (candidate.host.row === row) {
             stopPreceding(candidate);
             recovered.delete(candidate);
@@ -2018,13 +2052,17 @@
           checking.delete(row);
         } else if (!active.size) {
           status.until ??= now + recoveryMs;
-          status.since ??= now;
+          if (status.since == null) {
+            status.since = now;
+            trace?.record('initialAnimation',row,status,'clean',undefined,stage);
+          }
           if (now-status.since >= sampleMs) {
-            trace?.record('initialAnimation',row,status.stage,'verified','complete pair');
+            trace?.record('initialAnimation',row,status,'verified','complete pair',stage);
             checking.delete(row);
           }
         }
       }
+      if (!sample) scheduleArtwork(observation);
     }
     function checkAnimation(records, sample = false) {
       const activeRows = new Set();
@@ -2380,19 +2418,8 @@
         if (observation) {
           if (!drainDiscovery('finalization drain')) return;
           if (observation.checking.size) {
-            checkScope();
-            if (!document.hasFocus() || historyScroller() !== scroller || d.visible(document,d.surfaces).length) {
-              d.reject('The message viewport or active surface changed. Scan again.');
-            }
-            verifyInitialArtwork([],true);
-            if (observation.checking.size) {
-              const pass = observation;
-              timer = setTimeout(() => {
-                if (observation !== pass || state !== 'scanning') return;
-                try { finish(); } catch (error) { expireError(error); }
-              },sampleMs);
-              return;
-            }
+            observation.finish = finish;
+            return;
           }
           const readings = new Map();
           for (const host of reactionHosts) {
@@ -2406,10 +2433,12 @@
           }
           for (const t of plan) {
             hostFor(t);
-            if (t.kind === 'reaction' && !observation.timedOut.has(t.row)) refreshBinding(t,readings.get(t.row));
+            if (t.kind === 'reaction') refreshBinding(t,readings.get(t.row));
           }
           for (const t of observation.excluded) {
-            reasonsByHost.get(t.row).add('An initially verified reaction control changed during scanning.');
+            reasonsByHost.get(t.row).add(observation.timedOut.has(t.row) ?
+              'Reaction controls did not stabilize within the observation budget.' :
+              'An initially verified reaction control changed during scanning.');
           }
           plan = plan.filter(t => !observation.excluded.has(t));
           if (recovered.size) {
@@ -2605,7 +2634,8 @@
         reasonsByHost.set(host.row,new Set(['Peer heading changed during discovery. Reactions excluded.']));
       }
       observation = {rows,hosts,provisional,onlyAnimation,trial:null,excluded:new Set(),stage:'recognition',discover,peerImage,retired,retire,
-        artwork:new Map(),checking:new Map(),timedOut:new Set(),
+        // The two five-second passes also bound late or repeated artwork.
+        scroller,artworkLimit:performance.now()+10000,artwork:new Map(),checking:new Map(),timedOut:new Set(),
         headings,headers:new Map(),confirmed,reactionHosts,loaded:new Set(nodes),ids,quarantine:new Set()};
       for (const [row,reading] of initialReadings) monitorInitial(row,reading);
       update('Checking reaction controls on already-loaded messages. Close review to cancel.');
