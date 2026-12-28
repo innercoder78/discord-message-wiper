@@ -185,7 +185,7 @@ def heading_history(page, offset, height, zoom, mutation, native=False):
 
 
 def span_history(page, change="heading.remove()", offset=None, height=773, preloaded=False,
-                 setup="", native=False):
+                 setup="", native=False, super_peer=False):
     """Separate peer group starts. Only the preloaded case begins with a peer continuation."""
     thumb = NORMAL_CHIP.replace("👀", "👍").replace("eyes,", "thumb,")
     custom = (NORMAL_CHIP.replace('data-name="👀"', 'data-id="100000000000000001"')
@@ -283,7 +283,8 @@ def span_history(page, change="heading.remove()", offset=None, height=773, prelo
             setTimeout(()=>{port.scrollTop=603;late()},258);
         };
     }""", [grouped_markup(CONTINUATION, CONTINUATION, False), CONTINUATION, ACCOUNT, PEER,
-           [NORMAL_CHIP + thumb, NORMAL_CHIP, NORMAL_CHIP + thumb + custom], offset, height, preloaded])
+           [NORMAL_CHIP + thumb, SUPER_CHIP if super_peer else NORMAL_CHIP, NORMAL_CHIP + thumb + custom],
+           offset, height, preloaded])
     page.evaluate("() => {window.late=()=>{" + change + "};" + setup + "}")
     if native:
         page.evaluate("""async () => {
@@ -488,7 +489,7 @@ def first_scan_checks(browser):
 
         # The mutation arrives 270 or 260 ms after real nearest-edge positioning.
         # The partial view already has the last three interactive selections.
-        def expanded_start(partial, change, record, before):
+        def expanded_start(partial, change, record, before, super_peer=False):
             setup = """
                 if (PARTIAL) {
                     promotePeer(peers[2],2);
@@ -502,7 +503,7 @@ def first_scan_checks(browser):
                 };
             """.replace("PARTIAL", str(partial).lower())
             start(record=record, span=dict(change=change, offset=1679 if partial else 2467,
-                                          height=610, setup=setup+before))
+                                          height=610, setup=setup+before, super_peer=super_peer))
 
         def expanded(partial, change, record=True, before=""):
             expanded_start(partial,change,record,before)
@@ -649,7 +650,7 @@ def first_scan_checks(browser):
             return conflict
 
         def focus_case(first=271, gap=12, end=810, root=False, record=True, change="", partial=False, setup="",
-                       late="regroup()", decode=True, waiting=None):
+                       late="regroup()", decode=True, waiting=None, super_peer=False):
             init = setup_scope + """
                 window.photo=link.querySelector('img');
                 document.documentElement.className='private-class';
@@ -657,7 +658,7 @@ def first_scan_checks(browser):
                 window.noise=document.createElement('span');
                 document.body.append(noise);
             """
-            expanded_start(partial,late,record,init+setup+";return photo.decode()")
+            expanded_start(partial,late,record,init+setup+";return photo.decode()",super_peer)
             page.clock.run_for(first-1)
             focus()
             page.clock.run_for(1)
@@ -683,6 +684,159 @@ def first_scan_checks(browser):
 
         def handoff_report():
             return scope_report()["executionDiagnostics"]["retained"]["handoff"]
+
+        # The observed parent was categorized as "other". foreignObject is
+        # one synthetic possibility. Source, class and sibling values are invented.
+        masked = """
+            const mask=document.createElement('div');
+            mask.innerHTML='<div><div><svg width="32" height="32">'+
+                '<foreignObject width="32" height="32"></foreignObject></svg></div></div>';
+            link.prepend(mask);
+            mask.querySelector('foreignObject').append(photo);
+        """
+        additive = "document.documentElement.classList.add('private-value','private-tag')"
+        animate = """
+            window.animateChip=(host,ms)=>{
+                const img=host.querySelector('[aria-pressed] img');
+                img.classList.add('hideEmoji_fixture');
+                if(ms) setTimeout(()=>img.classList.remove('hideEmoji_fixture'),ms);
+            };
+        """
+        focus_case(setup=masked+"""
+            const other=photo.cloneNode();
+            other.hidden=true;
+            photo.after(other);
+            paint=()=>other.src+='?size=64';
+        """, change=additive)
+        span_review(4)
+        assert scope_entry()["first"]["mutation"]["target"]["tag"]=="img"
+        mismatch = handoff_report()["image"]
+        assert mismatch["first"]["monitored"] and not mismatch["first"]["matched"]
+        assert mismatch["rejected"]["reason"]=="unmonitored navigation image"
+        done("different navigation image under the selected link")
+
+        for first, end, partial in ((271,754,False),(264,789,False),(264,789,True)):
+            for record in (True,False):
+                focus_case(first,10,end,change=additive,setup=masked,partial=partial,record=record)
+                counts = check_totals()
+                assert (counts["loaded"],counts["reactions"],counts["held"])==(10,6,3 if partial else 6), counts
+                assert page.evaluate("list.children.length===12 && !sent.at(-1).targets.some(t=>[older,extra].some(el=>el.id.endsWith(t.id)))")
+                if record:
+                    info=handoff_report()
+                    src=info["image"]["first"]
+                    assert (src["ms"],src["index"],src["records"])==(first,6,8)
+                    assert src["matched"] and src["sameAsset"] and info["image"]["decision"]=="accepted"
+                    root=info["root"]
+                    assert root["ms"]==first+10 and root["added"]==2 and not root["removed"]
+                    assert root["decision"]=="accepted" and root["verified"]
+                    assert successor()["ms"]==end and successor()["recovery"]["held"]
+                    baseline=counts
+                else:
+                    assert counts==baseline
+                done(f"masked avatar and independently verified root · {first}, partial {partial}, recording {record}")
+
+        def burst(delay, duration=125, record=True, extra=""):
+            focus_case(setup=masked+animate, change=additive, super_peer=True, record=record,
+                       late=f"regroup();setTimeout(()=>{{animateChip(peers[1],{duration});{extra}}},{delay})")
+
+        for delay in (0,50,400,650):
+            for record in (True,False):
+                burst(delay,record=record)
+                assert check_totals()["held"]==6
+                assert page.evaluate("sent.at(-1).targets.filter(t=>t.held && t.variant==='super').length===1")
+                if record:
+                    retained=scope_report()["executionDiagnostics"]["retained"]
+                    activity=retained["initialAnimation"]
+                    assert activity["outcome"]=="verified"
+                    assert activity["first"]["stage"]=={0:"recognition",50:"settling"}.get(delay,"rebinding"), activity
+                    assert activity["verified"]["ms"]-activity["first"]["ms"]>=175
+                    targets=page.evaluate("sent.at(-1).targets")
+                    page.evaluate("()=>{for(let i=0;i<3300;i++)session.command({cmd:'start',revision:-1})}")
+                    report=scope_report()["executionDiagnostics"]
+                    assert report["omitted"] and all(report["retained"][key]==retained[key]
+                        for key in ("initialAnimation","handoff"))
+                else:
+                    assert page.evaluate("sent.at(-1).targets")==targets
+                done(f"transient initial Super animation at {delay}, recording {record}")
+
+        # A second burst on the same strip after review. Drain its onset
+        # synchronously at Start. The blur and focus events are synthetic.
+        burst(400,extra="setTimeout(()=>animateChip(peers[1],150),170)")
+        assert check_totals()["held"]==6
+        page.evaluate("""()=>{
+            const review=sent.at(-1);
+            window.stale={cmd:'start',revision:review.revision,typed:'DELETE',ack:true,
+                keys:review.targets.filter(t=>!t.held).map(t=>t.key)};
+            animateChip(peers[1],4126);
+            session.command(stale);
+            focused=false;
+            window.dispatchEvent(new Event('blur'));
+        }""")
+        assert page.evaluate("sent.at(-1).suspended")
+        page.clock.run_for(3450)
+        focus()
+        page.clock.run_for(950)
+        page.evaluate("session.command(stale)")
+        assert page.evaluate("sent.at(-1).state==='review' && !sent.at(-1).suspended && !sent.some(m=>m.state==='running')")
+        attempt=scope_report()["executionDiagnostics"]
+        assert attempt["retained"]["initialAnimation"]["outcome"]=="verified"
+        assert attempt["animation"]["renewals"]>=3 and attempt["animation"]["recoveries"]==1
+        done("repeated initial artwork, pending Start and independent review recovery")
+
+        for label, mutation in (
+            ("selection reversal","c.ariaPressed='false';c.ariaPressed='true'"),
+            ("owner reversal","g.classList.remove('reactionMe_fixture');g.classList.add('reactionMe_fixture')"),
+            ("normal variant","c.ariaLabel=c.ariaLabel.replaceAll('super ','')"),
+            ("identity","c.querySelector('img').alt='👍'"),
+            ("extra control","g.append(document.createElement('button'))"),
+            ("unsafe layer","g.append(document.createElement('iframe'))"),
+            ("control replacement","c.replaceWith(c.cloneNode(true))"),
+            ("strip replacement","s.replaceWith(s.cloneNode(true))"),
+            ("navigation","window.dispatchEvent(new Event('popstate'))"),
+            ("closure","session.close()"),
+        ):
+            burst(400,extra="""setTimeout(()=>{
+                const c=peers[1].querySelector('[aria-pressed]'),g=c.parentElement,s=c.closest('[role=group]');
+            """ + mutation + "},30)")
+            assert page.evaluate("!sent.some(m=>m.state==='review'||m.state==='running')"), label
+            if label!="closure":
+                assert page.evaluate("sent.at(-1).state==='ended'")
+            assert scope_report()["executionDiagnostics"]["retained"]["initialAnimation"]["outcome"]=="invalidated"
+            done("early animation refuses "+label)
+
+        for duration in (4126,0):
+            burst(400,duration)
+            assert page.evaluate("sent.at(-1).state==='scanning'")
+            page.clock.run_for(2400)
+            counts=check_totals()
+            assert counts["held"]==(6 if duration else 5) and counts["messages"]==6
+            activity=scope_report()["executionDiagnostics"]["retained"]["initialAnimation"]
+            assert activity["outcome"]==("verified" if duration else "excluded")
+            assert counts["excludedReactions"]==int(not duration)
+            done(f"bounded initial animation · {duration}")
+
+        for label, css in (
+            ("obstructed","body::after{content:'';position:fixed;inset:0;z-index:10}"),
+            ("disabled","[contenteditable]{pointer-events:none}"),
+            ("hidden","[contenteditable]{display:none}"),
+            ("reaction","[role=group]{pointer-events:none}"),
+            ("selection","nav a{visibility:hidden}"),
+        ):
+            focus_case(setup=masked+"""const style=document.createElement('style');
+                style.textContent="html.private-value "+""" + json.dumps(css) + """;
+                document.head.append(style)""",change=additive)
+            root=handoff_report()["root"]
+            assert root["attempted"] and root["decision"]=="rejected" and not root["verified"], root
+            if page.evaluate("sent.at(-1).state==='review'"):
+                span_review(4)
+            else:
+                assert page.evaluate("sent.at(-1).state==='ended'")
+            done("additive root fails closed · "+label)
+
+        focus_case(setup=masked,change=additive+";setTimeout(()=>document.documentElement.className='private-class',25)")
+        span_review(4)
+        assert handoff_report()["root"]["reason"]=="repeated root class"
+        done("root reversal across deliveries")
 
         # The two schedules, attribute names and delivery positions are
         # observations. The resource, class values and noise are invented.
@@ -831,6 +985,7 @@ def first_scan_checks(browser):
 
         focus_case(setup="link.append(photo.cloneNode())")
         span_review(4)
+        assert not handoff_report()["watch"]["available"] and handoff_report()["watch"]["selection"]=="multiple candidates"
         assert handoff_report()["image"]["rejected"]["reason"]=="no unique monitored image"
         done("no unique peer image at launch")
 

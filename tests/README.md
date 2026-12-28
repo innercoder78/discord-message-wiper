@@ -65,6 +65,29 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 
 ## Recorded validation
 
+### First scan continuity
+
+**Control at `858f06aa0a5148aedeabb04a651cd0c1d2dbd093`.** The intercepted ten-row DM uses an open profile sidebar and a selected navigation link with three nested divs, an SVG and a foreignObject containing an HTML image. The parent reported as “other” could have a different live type. The assets, class values, extra sibling and CSS effects are synthetic. The test uses actual browser mutation deliveries and a controlled clock. Six unrelated records precede the image and one follows.
+
+| Isolated change | Unmodified extension | Candidate |
+| --- | --- | --- |
+| Change the source on a second, hidden image | First image conflict with no retained image decision | Explicit mismatch, still blocked |
+| Change only the loaded rendition, then append two root classes separately | Image accepted, root veto, zero successor attempts, four reactions | Independent verification, successful regrouping, six reactions |
+| Start a 125 ms Super animation 400 ms after regrouping | Scan ends during rebinding | Original strip verified twice, six holds |
+
+The source, root and heading-loss schedules are 271 / 281 / 754 ms and 264 / 274 / 789 ms. Both run without manual preload. The second also runs with a partial preload. The expanded history contains twelve rows. Ten supply the frozen candidate universe, six own messages qualify, and the two new rows supply no targets. Immediate launch retains six held selections. Partial preload retains three held and three initially admitted selections. The existing preloaded test starts with twelve rows and needs no regrouping. Recording modes agree.
+
+The combined cases place a Super burst during recognition, settlement or rebinding. They cover repeated paint, 4,126 ms of activity, permanent uncertainty, early closure, navigation, unsafe nodes, changes to controls, ownership, variant and selection, and retained evidence after event eviction. A separate post-publication burst is pending at Start and spans a synthetic screenshot-like blur and return. The old revision stays unusable. The new recognition and recovery cases require zero destructive dispatches. The earlier negative cases for a marker on an ordinary reaction remain in place.
+
+The additional headed case uses the installed extension and trusted toolbar focus transfer. Its page supplies the masked avatar, root addition, promotion, expansion and Super animation. It requires six held reactions and zero fixture actions. The test does not simulate native focus or exercise a signed-in client.
+
+**Windows validation.** Python 3.13.17, Playwright 1.66.0 and sandboxed Chrome for Testing 160.0.8195.19 ran with disposable offline profiles. Each process used Playwright’s full Chromium executable path.
+
+- `python -X utf8 tests/run.py` passed 2,083 checks, including 448 first-scan checks, 339 established-review animation checks and 96 lifecycle checks. The 108 intercepted production scenarios recorded zero automated clicks.
+- The final focused run passed 453 first-scan checks. Five additional cases cover the second immediate schedule, recognition onset with recording on and off, and repeated animation through a pending Start. The shipped code was identical in both runs.
+- `python -X utf8 tests/installed.py` passed 28 headed checks. All three runs exited successfully.
+- Syntax passed for 17 JavaScript and 10 Python files. JSON, MV3 permissions, local storage and network review, the 16-file package inventory and bytes, the MIT license, five PNG dimensions and checksums, and Git whitespace checks passed. No repository workflows were present.
+
 ### Focus handoff regression
 
 **Unchanged baseline.** Before production edits, two intercepted probes against `4895984803698022d13ee078d30dd2a503217d5e` used real Chromium MutationObserver deliveries and the expanded DM fixture. The controlled clock put a changed navigation image source at index 6 of eight records during handoff. Six unrelated attributes preceded it and one followed. A changed HTML class arrived separately. The avatar size query, class strings, noise and DOM fixture are synthetic. Neither live resource nor class meaning was known.

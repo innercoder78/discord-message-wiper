@@ -408,12 +408,20 @@
       (retained.handoff ??= {}).root = {...handoff(records,r),documentRoot:true,history:!!observation,
         added:observation?.added,removed:observation?.removed,unknown,writes:count(writes.length),
         reversal:observation?.reversal,checks:read(() => compare(candidate,bound,'handoff')),
-        decision:'rejected',reason:!observation ? 'missing class history' : writes.length > 1 ?
-          'repeated root class' : unknown ? 'unknown class effects' : 'unverified class serialization'};
+        decision:'pending'};
+    }
+    function rootDecision(reason,final,attempted) {
+      const info = retained.handoff?.root;
+      if (!info || info.decision === 'rejected') return;
+      info.attempted ||= attempted;
+      info.verified = final && !reason;
+      info.decision = reason ? 'rejected' : final ? 'accepted' : 'pending';
+      info.reason = reason || (final ? 'verified interaction continuity' : 'checking interaction continuity');
+      info.checkedMs = elapsed();
     }
     function avatarWrite(records,r,checks) {
       const info = (retained.handoff ??= {}).image ??= {};
-      const item = {...handoff(records,r),...checks};
+      const item = {...handoff(records,r),target:ref(r.target),...checks};
       if (!info.first) info.first = item;
       else info.repeated ??= item;
     }
@@ -436,6 +444,7 @@
       entry.atRejection = read(() => compare(candidate,bound,stage));
     }
     function finish(stage,decision,reason) {
+      if (retained.handoff?.root?.decision === 'pending') rootDecision('handoff interrupted',false,false);
       if (retained.handoff?.image?.decision === 'pending') avatarDecision('rejected','handoff interrupted');
       for (const entry of retained.scopeConflicts || []) {
         const actual = entry.first.source === 'publication drain' || entry.first.source === 'finalization drain' ?
@@ -443,7 +452,7 @@
         outcome(entry,actual,decision,reason);
       }
     }
-    return {watch,batch,conflict,regroup,finish,rootWrite,avatarWrite,avatarDecision};
+    return {watch,batch,conflict,regroup,finish,rootWrite,rootDecision,avatarWrite,avatarDecision};
   }
 
   // Short-lived discovery evidence only. Never rebind a retired row or add a
@@ -1161,12 +1170,23 @@
     // stored in report data, even when a collection step throws.
     const handlers = {
       observe,comparison,failedVisit,review,event,duration,
+      initialAnimation(row,stage,outcome,reason) {
+        const item = {row:ref(row),stage,ms:elapsed(),outcome,reason};
+        const info = retained.initialAnimation ??= {first:item};
+        info[outcome] ??= item;
+        info.outcome = outcome;
+      },
       headingWatch(candidates,nodes,bound,filter) {
         headings.watch(candidates,nodes,bound,filter);
         scopeEvidence.watch(candidates,bound);
       },
       scopeBatch:scopeEvidence.batch,scopeConflict:scopeEvidence.conflict,
-      rootWrite:scopeEvidence.rootWrite,avatarWrite:scopeEvidence.avatarWrite,avatarDecision:scopeEvidence.avatarDecision,
+      avatarWatch(image,selection,candidates) {
+        (retained.handoff ??= {}).watch = {ms:elapsed(),available:!!image,selected:ref(image),
+          selection,candidates:Math.min(candidates,65535)};
+      },
+      rootWrite:scopeEvidence.rootWrite,rootDecision:scopeEvidence.rootDecision,
+      avatarWrite:scopeEvidence.avatarWrite,avatarDecision:scopeEvidence.avatarDecision,
       headingMutations:headings.mutations,headingCheck:headings.check,
       headingFinish(stage) {
         scopeEvidence.finish(stage,'watch ended','no regrouping rejection');
