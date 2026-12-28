@@ -101,7 +101,7 @@
       outstanding = null;
     }
     // The same observer keeps its document-wide registration throughout.
-    // Request old values only on the selected link during the first focus wait.
+    // Preparation compares the selected link independently of discovery.
     function stopNavigationComparison() {
       if (observation?.waitingNav) {
         observer.observe(observation.waitingNav,{attributes:true,attributeFilter:[]});
@@ -109,6 +109,7 @@
       }
     }
     function finishObservation(stage = 'interrupted') {
+      stopAvatarWatch();
       if (observation) trace?.record('headingFinish',stage);
       for (const candidate of observation?.quarantine || []) stopPreceding(candidate);
       stopNavigationComparison();
@@ -214,6 +215,133 @@
       }
       return comparisons;
     }
+    // Only the initial, unfocused DM discovery pass can open this window.
+    // Only a loaded source on the exact original node can supply the baseline.
+    function watchAvatar(pass) {
+      const image = pass.peerImage;
+      const candidate = pass.headings.find(c => c.nestedTime);
+      if (!candidate || !image) return;
+      observer.observe(image,{attributes:true,attributeOldValue:true,attributeFilter:['src']});
+      const before = image.getAttribute('src');
+      const watch = pass.avatarWatch = {image,before,prior:d.avatarResource(before),
+        navigation:bound.nav.closest('nav,[role="navigation"]'),
+        headers:candidate.scope.slice(3),parent:image.parentElement};
+      watch.initial = avatarChecks(watch);
+    }
+    function stopAvatarWatch() {
+      const watch = observation?.avatarWatch;
+      if (!watch) return;
+      observer.observe(watch.image,{attributes:true,attributeFilter:[]});
+      observation.avatarWatch = null;
+    }
+    function avatarChecks({image,parent,headers,navigation}) {
+      const {nav,peer,composer,main,list,operator} = bound;
+      const regions = d.headerRegions(main,list);
+      const selected = d.visible(navigation,'a[href^="/channels/"]').filter(link =>
+        link.closest('[aria-current="page"],[aria-selected="true"],[class*="modeSelected_"],[class*="selected_"]'));
+      const checks = {
+        node:image.isConnected && image.parentElement === parent && nav.contains(image),
+        unique:d.single(d.all(nav,'img,image,a[href]')) === image,
+        responsive:!!image.closest('picture') || image.hasAttribute('srcset') || image.hasAttribute('sizes'),
+        destination:nav.getAttribute('href') === '/channels/@me/' + bound.channel && location.href === bound.url,
+        selected:d.single(selected) === nav && d.single(d.selectedLinks(bound.guild,bound.channel,main)) === nav,
+        header:headers.length === regions.length && headers.every(el => regions.includes(el)),
+        access:d.enabled(composer) && d.single(d.writableComposers(main)) === composer &&
+          !composer.closest('[aria-readonly="true"],[readonly],[disabled],[aria-hidden="true"]'),
+        visible:d.enabled(nav) && d.enabled(image) && d.enabled(bound.self) && !d.visible(document,d.surfaces).length,
+        ready:image.complete && image.naturalWidth > 0 && image.currentSrc === image.src,
+        peer:d.account(image) === peer,account:false,scope:false
+      };
+      try {
+        const current = d.currentAccount();
+        checks.account = current.operator === operator && current.self === bound.self && current.panel === bound.panel;
+        checks.scope = d.sameScope(bound,d.scope('one-to-one'));
+      } catch (error) {
+        if (!(error instanceof d.EvidenceError)) throw error;
+      }
+      return checks;
+    }
+    function avatarFailure(c) {
+      if (!c.node || !c.unique) return 'ambiguous navigation image';
+      if (c.responsive) return 'responsive image';
+      if (!c.destination || !c.selected) return 'navigation changed';
+      if (!c.account) return 'operator unavailable or changed';
+      if (!c.access) return 'access changed';
+      if (!c.peer) return 'peer unavailable or changed';
+      if (!c.header || !c.visible || !c.scope) return 'protected scope unavailable';
+    }
+    function avatarDecision(watch,checks,reason,final = false) {
+      if (!reason && !checks.ready) {
+        if (watch.image.complete) reason = 'broken or mismatched image';
+        else if (final) reason = 'image unresolved at handoff';
+      }
+      watch.decision = reason ? 'rejected' : checks.ready ? 'accepted' : 'pending';
+      trace?.record('avatarDecision',watch.decision,reason || (checks.ready ? 'same peer rendition' : 'awaiting image'),checks);
+      return !reason;
+    }
+    function handoffWrite(records) {
+      const watch = observation.avatarWatch;
+      if (!watch) {
+        if (trace && observation.headings.some(c => c.nestedTime)) {
+          const other = records.find(r => r.attributeName === 'src' && bound.nav.contains(r.target));
+          if (other) {
+            trace.record('avatarWrite',records,other,{history:false,monitored:false});
+            trace.record('avatarDecision','rejected','no unique monitored image');
+          }
+        }
+        return;
+      }
+      const {image,prior,before,initial} = watch;
+      const writes = records.filter(r => r.target === image && r.attributeName === 'src');
+      if (!watch.after && records.some(r => competingNavigation(watch,r))) watch.competing = true;
+      if (!writes.length) return;
+      const [r] = writes;
+      const after = image.getAttribute('src'), next = d.avatarResource(after);
+      const checks = avatarChecks(watch);
+      const history = writes.every(item => item.attributeNamespace === null && typeof item.oldValue === 'string');
+      const baseline = r.oldValue === before;
+      const samePeer = !!prior && !!next && prior.id === bound.peer && next.id === bound.peer;
+      const sameAsset = samePeer && prior.origin === next.origin && prior.key === next.key &&
+        (prior.format === next.format || prior.animated);
+      const repeated = !!watch.decision || writes.length > 1;
+      const responsive = records.some(item => item.target === image && ['srcset','sizes'].includes(item.attributeName));
+      trace?.record('avatarWrite',records,r,{history,baseline,monitored:true,repeated,initial,
+        prior:!!prior,current:!!next,samePeer,sameAsset,priorFormat:prior?.format,currentFormat:next?.format,
+        animated:next?.animated ?? null,responsive,reversal:history ? repeated && after === before &&
+          (watch.after !== undefined || writes.some(item => item.oldValue !== before)) : null});
+      const reason = repeated ? 'repeated source' : !history || !baseline ? 'missing source history' :
+        responsive ? 'responsive image' : !prior || !next ? 'unsupported resource' :
+        !samePeer ? 'different peer' : !sameAsset ? 'different resource' :
+        before === after ? 'unchanged write' : !initial.ready ? 'original image not ready' :
+        avatarFailure(initial) || avatarFailure(checks) || (watch.competing ? 'competing navigation' : null);
+      if (!avatarDecision(watch,checks,reason)) return;
+      watch.after = after;
+      return r;
+    }
+    function finishAvatar(pass) {
+      const watch = pass.avatarWatch;
+      if (!watch) return;
+      if (watch.after && watch.decision !== 'rejected') {
+        const checks = avatarChecks(watch);
+        const reason = watch.image.getAttribute('src') !== watch.after ? 'source changed' : avatarFailure(checks);
+        const verified = avatarDecision(watch,checks,reason,true);
+        for (const candidate of pass.headings) {
+          if (!candidate.nestedTime || candidate.conflict) continue;
+          if (!verified) candidate.conflict = 'navigation image verification';
+          else {
+            const {image,parent,headers,navigation,after} = watch;
+            candidate.rendition = {image,parent,headers,navigation,after};
+          }
+        }
+      }
+      stopAvatarWatch();
+    }
+    function renditionIntact(candidate) {
+      const watch = candidate.rendition;
+      if (!watch) return true;
+      const checks = avatarChecks(watch);
+      return !avatarFailure(checks) && checks.ready && watch.image.getAttribute('src') === watch.after;
+    }
     // A complete promotion fixes the control inventory. No later presentation
     // replacement, even one accepted by ordinary discovery, can refresh it.
     function capturePromotion(candidate,reading) {
@@ -278,16 +406,30 @@
         observation?.stage || state,observation?.confirmed.has(candidate.host) || recovered.has(candidate),
         observation?.quarantine.has(candidate) || false,recovered.has(candidate));
     }
+    function competingNavigation(watch,r) {
+      if (!watch?.navigation.contains(r.target) || bound.nav.contains(r.target)) return false;
+      if (r.type === 'childList') {
+        return [...r.addedNodes,...r.removedNodes].some(node => node instanceof Element &&
+          (node.matches('a') || node.querySelector('a')));
+      }
+      return ['aria-current','aria-selected','class','href'].includes(r.attributeName) &&
+        (r.target.matches('a') || !!r.target.querySelector('a'));
+    }
     // Inspect the entire delivery, including removed roots and id values
     // overwritten again before delivery. No diagnostic sampling limits apply.
-    function contextConflict(candidate,records,replacement) {
+    function contextConflict(candidate,records,replacement,avatarWrite) {
       const {scope,identities,host} = candidate;
+      const watch = candidate.rendition || observation?.avatarWatch;
       for (const r of records) {
+        if (r === avatarWrite) continue;
         const region = scope.find(el => el.contains(r.target));
         const ancestor = !region && r.type === 'attributes' &&
           [bound.nav,bound.composer,bound.self,bound.list].find(el => r.target.contains(el));
-        if (region || ancestor) {
-          if (trace) recordScope(candidate,records,r,region ? 'region' : 'attribute ancestor',region || ancestor);
+        // A competing selection can disappear again before a live read.
+        const competing = watch?.after && competingNavigation(watch,r);
+        if (region || ancestor || competing) {
+          if (trace) recordScope(candidate,records,r,region ? 'region' : ancestor ? 'attribute ancestor' : 'navigation context',
+            region || ancestor || bound.nav);
           return 'scope mutation';
         }
         if (r.attributeName === 'id' && (identities.has(r.oldValue) || identities.has(r.target.id))) {
@@ -357,6 +499,7 @@
     }
     function inspectSuccessor(candidate,final = false,delivery) {
       const {host,parent,original,targets} = candidate;
+      if (!renditionIntact(candidate)) return rejectRegroup(candidate,'navigation image verification');
       candidate.attempts++;
       const {live,proof,failure} = d.regroupedPeer(host,bound,parent);
       if (failure) return rejectRegroup(candidate,failure);
@@ -432,7 +575,7 @@
       observation.quarantine.delete(candidate);
       const {strip,head,scope,identities} = candidate;
       identities.delete(host.header.id);
-      recovered.add({host:successor,original,strip,head,scope,identities,paint:candidate.paint,
+      recovered.add({host:successor,original,strip,head,scope,identities,paint:candidate.paint,rendition:candidate.rendition,
         headStamp:candidate.headStamp,observedAttributes:candidate.observedAttributes});
       reportRegroup(candidate,'accepted');
     }
@@ -541,7 +684,7 @@
 
     // A heading is provisional only for an originally simplified peer group.
     // No inspection pin or authorization exists at this boundary.
-    function inspectHeading(candidate,records,removed,rewrites) {
+    function inspectHeading(candidate,records,removed,rewrites,avatarWrite) {
       const {host,avatar,parent,heading} = candidate;
       const {row,header} = host;
       function conflict(reason) {
@@ -562,7 +705,7 @@
           recordScope(candidate,records,null,'stored',null);
         }
         if (!loss && !candidate.conflict) {
-          candidate.conflict = contextConflict(candidate,records);
+          candidate.conflict = contextConflict(candidate,records,undefined,avatarWrite);
           for (const r of records) {
             if (!row.contains(r.target)) continue;
             if (!candidate.original && r.type === 'childList' && r.target === candidate.strip &&
@@ -674,7 +817,12 @@
       const trial = observation?.trial;
       if (observation) sampleFocus();
       if (observation) trace?.record('headingMutations',records,observation.stage);
+      let avatarWrite;
       try {
+        if (observation?.stage === 'handoff') {
+          trace?.record('rootWrite',records,observation.headings,bound);
+          avatarWrite = handoffWrite(records);
+        }
         for (const candidate of observation?.quarantine || []) {
           candidate.conflict = guardSuccessor(candidate,records);
           if (candidate.conflict) rejectRegroup(candidate,candidate.conflict);
@@ -770,7 +918,7 @@
         return;
       }
       try {
-        if (observation) for (const candidate of observation.headings) inspectHeading(candidate,records,removed,rewrites);
+        if (observation) for (const candidate of observation.headings) inspectHeading(candidate,records,removed,rewrites,avatarWrite);
       } catch (error) { return expireError(error); }
       // Keep the same original identity anchors through both passes,
       // including grouped messages and hosts without a reaction target.
@@ -853,7 +1001,7 @@
     }
     const observer = new MutationObserver(records => mutations(records));
     observer.observe(document.documentElement, {subtree:true, childList:true, attributes:true, characterData:true});
-    observer.observe(document,{subtree:true,attributes:true,attributeFilter:['id'],attributeOldValue:true});
+    observer.observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:['id'],attributeOldValue:true});
     function navigation() { if (bound) expire('Conversation or tab changed. Scan again.','navigation or visibility change'); }
     window.navigation?.addEventListener('navigate', navigation, {signal:signal.signal});
     window.addEventListener('popstate', navigation, {signal:signal.signal});
@@ -873,6 +1021,9 @@
         trace?.record('invalidateScope');
         d.reject('Conversation, account or access changed. Scan again.',
           current && current.operator !== bound.operator ? 'account or ownership mismatch' : 'scope mismatch');
+      }
+      for (const candidate of recovered) {
+        if (!renditionIntact(candidate)) d.reject('The verified navigation image changed. Scan again.','navigation image verification');
       }
       if (Intl.DateTimeFormat().resolvedOptions().timeZone !== filter.zone || (!filter.everything &&
           (ReviewFilters.boundary(filter.fromDate,false) !== filter.from || ReviewFilters.boundary(filter.toDate,true) !== filter.to))) d.reject('Local date rules changed. Scan again.');
@@ -962,6 +1113,7 @@
       if (handoff) {
         pass.stage = 'handoff';
         pass.focusDeadline = performance.now() + 1000;
+        watchAvatar(pass);
         update('Waiting for Discord to regain focus. Close review to cancel.');
         log('focus readiness waiting', () => ({stage:pass.stage,documentFocus:false,pinned:false,
           row:trace.ref(hosts[0].row),historyScroll:trace.scrollport(scroller)}));
@@ -1005,6 +1157,8 @@
               timer = setTimeout(() => inspect(true),50);
               return;
             }
+            if (!drainDiscovery('handoff drain')) return;
+            finishAvatar(pass);
             for (const host of pass.hosts) hostFor(host);
             log('recognition viewport stable', () => ({samples,row:trace.ref(row),historyScroll:trace.scrollport(scroller)}));
             pass.stage = 'recognition';

@@ -23,6 +23,8 @@ It is made for one-on-one DMs. Other conversation types are available for inspec
 
 Review may reposition the message list to check already loaded reactions. Rows that appear during positioning cannot join that scan. In a one-on-one DM, an immediately preceding row that just loaded can verify the author when Discord groups two messages together. If the original message, sent time and complete reaction strip pass the [regrouping checks](docs/live-compatibility.md#verified-peer-regrouping), the same selected reactions stay in review as **held**. Start cannot remove them. You do not need to scroll, hover or scan again.
 
+When focus returns from the toolbar, a size change or an animated format change on the selected peer’s [same verified avatar](docs/live-compatibility.md#dm-avatar-changes-during-focus-return) can pass the regrouping check. A changed page-root class still blocks recovery. Its effect on visible controls is unknown. The separate issue with artwork animating before review opens remains under investigation.
+
 Discord only loads part of a conversation at a time. The extension can only scan and wipe messages or reactions that Discord has loaded into the page.
 
 Deleted messages and undone reactions cannot be restored by this extension.
@@ -35,7 +37,7 @@ End-to-end deletion in a signed-in client remains unverified. Platform authoriza
 
 Check Enable Debug Mode first. The diagnostic controls appear only while that checkbox is on. Then check Record Diagnostics before opening a review. Close the panel, reopen the toolbar in the same tab, and click Export Diagnostic Report. The report is a local JSON file. It omits names, message text, Discord IDs, and private URLs.
 
-For a first scan that excludes reactions during DM regrouping, [check the first scope conflict](docs/reaction-diagnostics.md#scope-conflicts-during-regrouping). Record one untouched review with both operations and Everything currently loaded. Leave confirmation blank, close without starting or retrying and export in that tab. The report can show which visible element changed before the heading disappeared and why recovery never started. Scope changes still block recovery.
+For a first scan that excludes reactions during DM regrouping, [check the focus handoff and first scope conflict](docs/reaction-diagnostics.md#focus-handoff-decisions). Record one untouched review with both operations and Everything currently loaded. Leave confirmation blank, close without starting or retrying and export in that tab. The report separates an accepted avatar change from any later reason that recovery could not start.
 
 When Discord removes a peer heading and its nested timestamp during discovery, the [heading-loss record](docs/reaction-diagnostics.md#nested-peer-heading-loss) shows whether the new group qualified, which reactions stayed held and what prevented recovery. Missing or conflicting evidence still causes exclusion or stops review. The record also identifies the first change seen on the preceding message and any rejected change. A verified text color change or a decorative fade on an unrelated Super Reaction can pass a fresh check. Unknown changes still block recovery or stop review. Recording does not affect these decisions.
 

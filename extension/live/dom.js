@@ -40,6 +40,22 @@
       return /^\/(?:avatars\/|guilds\/\d{15,22}\/users\/)(\d{15,22})\/(?:avatars\/)?(?:a_)?[a-f\d]+\.(?:webp|png|gif|jpe?g)$/i.exec(url.pathname)?.[1];
     }
   }
+  // A much smaller language than account(): canonical global avatar URLs
+  // only. Reject normalization, credentials, ports, fragments and unreviewed
+  // parameters. Keep origin, account and the entire asset key together.
+  function avatarResource(src) {
+    if (!src || !URL.canParse(src)) return;
+    const url = new URL(src);
+    if (!['https://cdn.discordapp.com','https://media.discordapp.net'].includes(url.origin) ||
+        src !== url.origin + url.pathname + url.search ||
+        (url.search && !/^\?size=(?:16|32|64|128|256|512|1024|2048|4096)$/.test(url.search))) return;
+    const match = /^\/avatars\/(\d{15,22})\/((?:a_)?[a-f\d]+)\.(webp|png|gif)$/.exec(url.pathname);
+    if (!match) return;
+    const [,id,key,format] = match;
+    const animated = key.startsWith('a_');
+    if (format === 'gif' && !animated) return;
+    return {id,key,animated,format,origin:url.origin};
+  }
   function identity(elements) {
     const ids = new Set(elements.map(account).filter(Boolean));
     if (ids.size > 1) reject('Conflicting account identities in the visible UI. Scan stopped.');
@@ -1499,7 +1515,7 @@
   }
   globalThis.DiscordWiperDOM = Object.freeze({rows, surfaces, all, single, shown, enabled, visible, label, reject,
     scope, sameScope, rowInfo, discoveryHeading, regroupedPeer, precedingPaint, reviewedHost, reactions, exactChip, prepareReaction, reactionMutation, reactionReason, inspectMore, clickability, reactionHit, uniqueId, menuEvidence, boundToRow, surfaceControls, feedback,
-    EvidenceError, account, currentAccount, accountPanels, profileControls, activeRoute, selectedLinks, writableComposers,
+    EvidenceError, account, avatarResource, currentAccount, accountPanels, profileControls, activeRoute, selectedLinks, writableComposers,
     accountSources, rowSelectors, readRow, matchesGroupHead, groupStart, avatarSelector,
     headerSelector, toolbarSelector, headerRegions, dmHeaderEvidence, channelIconNames, reactionPlacement, controls,
     rowId, nested, historySelector, panelSelector, stripSelector, profileSelector, settingsSelector, wrapperSelector,

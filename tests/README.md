@@ -65,6 +65,36 @@ The menu and dialog openers in this fixture only present controls. Each opener i
 
 ## Recorded validation
 
+### Focus handoff regression
+
+**Unchanged baseline.** Before production edits, two intercepted probes against `4895984803698022d13ee078d30dd2a503217d5e` used real Chromium MutationObserver deliveries and the expanded DM fixture. The controlled clock put a changed navigation image source at index 6 of eight records during handoff. Six unrelated attributes preceded it and one followed. A changed HTML class arrived separately. The avatar size query, class strings, noise and DOM fixture are synthetic. Neither live resource nor class meaning was known.
+
+| Source (ms) | Root class (ms) | Recognition rejection (ms) | Baseline delay (ms) | First remaining veto with verified rendition |
+| ---: | ---: | ---: | ---: | --- |
+| 271 | 283 | 810 | 539 | Root class at 283 ms |
+| 252 | 262 | 787 | 535 | Root class at 262 ms |
+
+Both probes promoted the original controls, expanded from 10 rows to 12, removed the nested heading and converted the original row. Both stored the navigation veto, took zero recovery attempts and excluded two of six recognized reactions. These fixtures isolate scope. They omit the first Brave scan's separate preparation failure. The new paired cases still reject at zero attempts on the independent class write, with recording on and off.
+
+**Qualifying image only.** A single verified size or animated format change now leaves the full [regrouping checks](../docs/live-compatibility.md#verified-peer-regrouping) available. All three views preserve the same six eligible messages. The preloaded view has no provisional transition. The earlier author supplies no targets.
+
+| Initial view | Recognized | Reviewed | Held | Admitted reactions | Excluded reactions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Immediate | 6 | 6 | 6 | 0 | 0 |
+| Partially scrolled | 6 | 6 | 3 | 3 | 0 |
+| Fully preloaded | 6 | 6 | 0 | 6 | 0 |
+
+The first-scan checks compare complete targets and totals across recording modes. The intercepted image can finish during existing viewport samples, fail to load or remain unresolved. Cases cover conflicting peer, asset, origin, URL structure, operator, selection, destination, access, competing links, responsive sources, absent history, replacement, reparenting, detached writes, reversals and continuous writes. Mixed deliveries preserve unrelated vetoes beyond the diagnostic sample. Root changes include hidden controls and a covering layer. The recorder retains an accepted image and a later veto through event eviction. Pending Start, root and history replacement, interruption and spontaneous animation before review remain guarded. No prior test expectation changed.
+
+The additional headed case changes the selected image on the trusted focus event after an actual toolbar launch, checks that positioning has not started, verifies the loaded image and requires the six held reactions after regrouping. It uses no focus override. These fixtures make no live Discord requests and establish no signed-in Brave result.
+
+**Windows validation.** Python 3.13.17, Playwright 1.66.0 and sandboxed Chrome for Testing 160.0.8195.19 used disposable offline profiles. Each command set `CHROMIUM` from Python Playwright's full `chromium.executable_path` for that process.
+
+- `python -X utf8 tests/run.py` completed with 2,054 checks and zero failures, up from 2,006. The 48 new cases bring first-scan coverage from 371 to 419. All 339 review-animation and 96 lifecycle cases passed. The 108 intercepted production scenarios recorded zero automated clicks.
+- `python -X utf8 tests/installed.py` completed with 27 headed checks and zero failures, up from 26. The first headed run passed 27 cases but printed the former fixed total. The final run confirmed the corrected summary.
+- Two focused development attempts stopped on fixture assumptions. One added a competing image before capture, leaving no unique node to monitor. Separate tests now cover ambiguity at launch and after capture. The other expected a navigation tag outside the recorder allowlist. The assertion now checks the actual competing-navigation predicate. Four supplemental probes outside the totals passed with a nested SVG foreignObject image with and without the root change, a pre-focus source change and an immediately pending source change before publication.
+- Syntax passed for 17 JavaScript and 10 Python files. JSON, permissions, local resource and privacy checks, 16-file package allowlist and bytes, five PNG dimensions and checksums, MIT license and Git whitespace checks passed. No repository workflows were present.
+
 ### First scope conflict
 
 **Baseline reproduction.** Four probes ran against the unchanged extension at `94f28c837a69cad2869861f6ffa76fe62102987c`. The intercepted expanded-history DM used real Chromium observer deliveries, a controlled clock, the profile sidebar, Everything and both operations. A single synthetic header attribute write was scheduled 10 or 160 ms after first positioning. Promotion was scheduled at 30 ms. History expanded from 10 to 12 rows. Each run kept six eligible messages, reviewed four reactions, excluded two and dispatched nothing.

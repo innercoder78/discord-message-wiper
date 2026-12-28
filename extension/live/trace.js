@@ -241,7 +241,16 @@
           if (seen.has(after)) reversal = true;
           return before === null ? 'added' : after === null ? 'removed' : 'changed';
         });
-        for (const [i,r] of writes.entries()) history.set(r,{change:changes[i],restored,reversal});
+        for (const [i,r] of writes.entries()) {
+          const evidence = {change:changes[i],restored,reversal};
+          if (target === document.documentElement && name === 'class' && i === 0) {
+            const tokens = value => new Set((value || '').split(/[\t\n\f\r ]+/).filter(Boolean));
+            const before = tokens(old[0]), after = tokens(old.length > 1 ? old[1] : current);
+            evidence.added = count([...after].filter(t => !before.has(t)).length);
+            evidence.removed = count([...before].filter(t => !after.has(t)).length);
+          }
+          history.set(r,evidence);
+        }
       }
     }
     function node(el) {
@@ -385,6 +394,35 @@
       observation.checks = read(() => compare(candidate,bound,stage,resolved));
       observation.mutation = structure(r,records,branch,anchor,all,resolved);
     }
+    function handoff(records,r) {
+      return {ms:elapsed(),stage:'handoff',source,delivery,index:count(records.indexOf(r)),records:count(records.length)};
+    }
+    function rootWrite(records,headings,bound) {
+      const candidate = headings.find(c => c.nestedTime);
+      if (!candidate || retained.handoff?.root) return;
+      const writes = records.filter(r => r.target === document.documentElement && r.attributeName === 'class');
+      if (!writes.length) return;
+      const [r] = writes;
+      const observation = history?.get(r);
+      const unknown = observation ? !!(observation.added || observation.removed) : null;
+      (retained.handoff ??= {}).root = {...handoff(records,r),documentRoot:true,history:!!observation,
+        added:observation?.added,removed:observation?.removed,unknown,writes:count(writes.length),
+        reversal:observation?.reversal,checks:read(() => compare(candidate,bound,'handoff')),
+        decision:'rejected',reason:!observation ? 'missing class history' : writes.length > 1 ?
+          'repeated root class' : unknown ? 'unknown class effects' : 'unverified class serialization'};
+    }
+    function avatarWrite(records,r,checks) {
+      const info = (retained.handoff ??= {}).image ??= {};
+      const item = {...handoff(records,r),...checks};
+      if (!info.first) info.first = item;
+      else info.repeated ??= item;
+    }
+    function avatarDecision(decision,reason,checks) {
+      const info = retained.handoff?.image;
+      if (!info) return;
+      info[decision] ??= {ms:elapsed(),reason,checks};
+      info.decision = decision;
+    }
     function outcome(entry,stage,decision,reason,attempts) {
       if (entry.outcome) return;
       const ms = elapsed();
@@ -398,13 +436,14 @@
       entry.atRejection = read(() => compare(candidate,bound,stage));
     }
     function finish(stage,decision,reason) {
+      if (retained.handoff?.image?.decision === 'pending') avatarDecision('rejected','handoff interrupted');
       for (const entry of retained.scopeConflicts || []) {
         const actual = entry.first.source === 'publication drain' || entry.first.source === 'finalization drain' ?
           'finalization' : stage;
         outcome(entry,actual,decision,reason);
       }
     }
-    return {watch,batch,conflict,regroup,finish};
+    return {watch,batch,conflict,regroup,finish,rootWrite,avatarWrite,avatarDecision};
   }
 
   // Short-lived discovery evidence only. Never rebind a retired row or add a
@@ -1127,6 +1166,7 @@
         scopeEvidence.watch(candidates,bound);
       },
       scopeBatch:scopeEvidence.batch,scopeConflict:scopeEvidence.conflict,
+      rootWrite:scopeEvidence.rootWrite,avatarWrite:scopeEvidence.avatarWrite,avatarDecision:scopeEvidence.avatarDecision,
       headingMutations:headings.mutations,headingCheck:headings.check,
       headingFinish(stage) {
         scopeEvidence.finish(stage,'watch ended','no regrouping rejection');
