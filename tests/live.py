@@ -401,6 +401,88 @@ def live_checks(browser):
 
     reaction = OTHER + "/👍/normal"
     continuation = str(int(OTHER) + 11)
+
+    # Exercise the real message planner and confirmation path. Only the
+    # intercepted page supplies a menu, dialog and synthetic deletion receipt.
+    def deletion_scene(chips, mode="receipt", recording=True):
+        scene(True,"mouseover")
+        wire_delete(page,mode)
+        page.evaluate("""([id,chips,peer])=>{
+            window.ownRow=document.querySelector('li');
+            window.more=ownRow.querySelector('[aria-label=More]');
+            const wrapper=ownRow.firstElementChild;
+            wrapper.setAttribute('aria-describedby','message-reactions-'+id);
+            wrapper.querySelector('.reaction_test').outerHTML=
+                '<div id="message-accessories-'+id+'"><div id="message-reactions-'+id+
+                '" role="group" class="reactions_fixture">'+chips+'</div></div>';
+            window.strip=wrapper.querySelector('.reactions_fixture');
+            window.addPeer=()=>strip.insertAdjacentHTML('beforeend',peer);
+            window.burst=()=>strip.querySelector('img').classList.add('hideEmoji_fixture');
+        }""",[OWN,chips,unselected(SUPER_CHIP)])
+        page.clock.pause_at(page.evaluate("new Date(Date.now()+1000).toISOString()"))
+        review=scan_day(OWN,recordDiagnostics=recording)
+        assert review["state"]=="review" and [(t["kind"],t["key"]) for t in review["targets"]]==[("message",OWN)]
+        assert review["counts"]["admitted"]==1 and review["counts"]["recognized"]==0
+        if recording:
+            attempt=page.evaluate("discordWiperDiagnostics.latest().executionDiagnostics")
+            own,=[r for r in attempt["rows"] if r.get("skipped")=="message deletion"]
+            assert own["author"]=="own" and not own["monitored"] and not attempt["inventory"]
+
+    peer_super=unselected(SUPER_CHIP)
+    for label,chips,after_review,before_controls in (
+        ("peer Super",peer_super,"burst()",""),
+        ("own Super",SUPER_CHIP,"burst()",""),
+        ("both owners",peer_super+NORMAL_CHIP,"burst()",""),
+        ("peer adds after review","","addPeer();burst()",""),
+        ("peer adds just before preparation",NORMAL_CHIP,"","addPeer()"),
+        ("peer removes",peer_super+NORMAL_CHIP,"","strip.firstElementChild.remove()"),
+    ):
+        for recording in (True,False):
+            deletion_scene(chips,recording=recording)
+            if after_review:
+                page.evaluate("()=>{"+after_review+"}")
+            assert page.evaluate("sent.at(-1).state==='review' && !sent.at(-1).suspended")
+            start([OWN])
+            page.clock.run_for(999)
+            assert page.evaluate("sent.at(-1).state==='running' && !gestures.length")
+            if before_controls:
+                page.evaluate("()=>{"+before_controls+"}")
+            page.clock.run_for(6000)
+            last=page.evaluate("sent.at(-1)")
+            assert page.evaluate("gestures")==["More","Delete Message","Delete"]
+            assert last["results"]==[{"key":OWN,"outcome":"Confirmed"}]
+            if recording:
+                assert page.evaluate("!discordWiperDiagnostics.latest().executionDiagnostics.retained.initialAnimation")
+            page.clock.resume()
+            check(f"message precedence · {label}, recording {recording}",last["state"]=="ended")
+
+    for label,change,mode,clicks in (
+        ("row replacement","ownRow.replaceWith(ownRow.cloneNode(true))","receipt",0),
+        ("author",f"ownRow.querySelector('h3 a').href='/users/{PEER}'","receipt",0),
+        ("operator",f"document.querySelector('aside a').href='/users/{PEER}'","receipt",0),
+        ("timestamp","ownRow.querySelector('time').dateTime='2026-11-12T14:00:00Z'","receipt",0),
+        ("outside date","ownRow.querySelector('time').dateTime='2026-11-13T00:00:00Z'","receipt",0),
+        ("channel","document.querySelector('nav a').href+='/other'","receipt",0),
+        ("missing More","more.remove()","receipt",0),
+        ("ambiguous More","more.after(more.cloneNode(true))","receipt",0),
+        ("hidden More","more.hidden=true","receipt",0),
+        ("covered More","ownRow.insertAdjacentHTML('beforeend','<div style=\"position:fixed;inset:0;z-index:5\"></div>')","receipt",0),
+        ("menu relationship","","unlinked",1),
+        ("dialog relationship","","wrong dialog",2),
+    ):
+        deletion_scene(peer_super+NORMAL_CHIP,mode)
+        start([OWN])
+        page.clock.run_for(999)
+        page.evaluate("()=>{burst();"+change+"}")
+        page.clock.run_for(6000)
+        assert page.evaluate("gestures")==["More","Delete Message"][:clicks], label
+        last=page.evaluate("sent.at(-1)")
+        assert not any(r["outcome"]=="Confirmed" for r in last["results"])
+        if clicks==2:
+            assert last["results"]==[{"key":OWN,"outcome":"Unknown"}] and last["unresolved"]
+        page.clock.resume()
+        check("peer artwork cannot bypass message safeguards · "+label,last["state"]=="ended")
+
     scene()
     page.locator("aside").evaluate("(el,html) => el.outerHTML = html", masked_account_markup())
     strip = page.locator(".container_fixture")
@@ -1510,6 +1592,9 @@ def live_checks(browser):
         remember_reaction(target,emoji,variant)
         chip.first.evaluate("el=>readyReplace(el)")
         assert page.evaluate("sent.at(-1).targets.length===1 && sent.at(-1).targets[0].held")
+        # Keep browser round trips out of the 10 ms margin below. Only
+        # run_for advances time between the two confirmation boundaries.
+        page.clock.pause_at(page.evaluate("new Date(Date.now()+1000).toISOString()"))
         assert page.evaluate("""() => {
             window.pin=prepare();
             if (!pin?.claim()) return false;
@@ -1532,6 +1617,7 @@ def live_checks(browser):
         page.clock.run_for(11)
         check("same rebound shared chip requires sustained ownership loss after resume: " + variant,
               page.evaluate("pin.confirmed() && !pin.claim() && simulated===1 && !gestures.length"))
+        page.clock.resume()
 
     for label,mutation in (
         ("cancel or skip before dispatch","pin.close()"),

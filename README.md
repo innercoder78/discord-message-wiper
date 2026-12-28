@@ -23,7 +23,11 @@ It is made for one-on-one DMs. Other conversation types are available for inspec
 
 Review may reposition the message list to check already loaded reactions. Rows that appear during positioning cannot join that scan. In a one-on-one DM, an immediately preceding row that just loaded can verify the author when Discord groups two messages together. If the original message, sent time and complete reaction strip pass the [regrouping checks](docs/live-compatibility.md#verified-peer-regrouping), the same selected reactions stay in review as **held**. Start cannot remove them. You do not need to scroll, hover or scan again.
 
-When focus returns from the toolbar, a size change or an animated format change on the selected peer’s [same verified avatar](docs/live-compatibility.md#dm-avatar-changes-during-focus-return) can pass the regrouping check. A changed page-root class still blocks recovery. Its effect on visible controls is unknown. The separate issue with artwork animating before review opens remains under investigation.
+When focus returns from the toolbar, the extension can verify a new rendition of the selected peer’s [same avatar](docs/live-compatibility.md#dm-avatar-changes-during-focus-return). A single addition to the page’s root classes can also pass if the original conversation, controls and reactions stay independently verifiable. Ambiguous images and conflicting changes still block regrouping.
+
+If a verified Super Reaction starts animating before review opens, the extension [checks the affected strip twice](docs/live-compatibility.md#first-scan-continuity) while the scan continues on other rows. This includes a peer’s Super Reaction beside your selected reaction. A strip that cannot settle in time stays excluded. A changed identity, owner or selection can still stop the scan.
+
+When one of your messages qualifies for deletion, the extension reviews that row once as a message. It creates no separate reaction actions for that row. Another person’s reaction artwork can change while the message remains eligible. The original message, author, date, conversation and deletion controls still need to pass their own checks. These paths have offline Chromium coverage. Signed-in Brave behavior remains unverified.
 
 Discord only loads part of a conversation at a time. The extension can only scan and wipe messages or reactions that Discord has loaded into the page.
 
