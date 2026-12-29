@@ -56,6 +56,12 @@
     if (format === 'gif' && !animated) return;
     return {id,key,animated,format,origin:url.origin};
   }
+  // A decoration never supplies an account. Only size may vary on the
+  // exact same canonical preset, with separate presentation proof in the DOM.
+  function decorationResource(src) {
+    const match = /^https:\/\/cdn\.discordapp\.com\/avatar-decoration-presets\/((?:a_)?[a-f\d]+)\.png(?:\?size=(?:16|32|64|128|256|512|1024|2048|4096))?$/.exec(src);
+    return match && {key:match[1],format:'png'};
+  }
   function identity(elements) {
     const ids = new Set(elements.map(account).filter(Boolean));
     if (ids.size > 1) reject('Conflicting account identities in the visible UI. Scan stopped.');
@@ -1515,7 +1521,7 @@
   }
   globalThis.DiscordWiperDOM = Object.freeze({rows, surfaces, all, single, shown, enabled, visible, label, reject,
     scope, sameScope, rowInfo, discoveryHeading, regroupedPeer, precedingPaint, reviewedHost, reactions, exactChip, prepareReaction, reactionMutation, reactionReason, inspectMore, clickability, reactionHit, uniqueId, menuEvidence, boundToRow, surfaceControls, feedback,
-    EvidenceError, account, avatarResource, currentAccount, accountPanels, profileControls, activeRoute, selectedLinks, writableComposers,
+    EvidenceError, account, avatarResource, decorationResource, currentAccount, accountPanels, profileControls, activeRoute, selectedLinks, writableComposers,
     accountSources, rowSelectors, readRow, matchesGroupHead, groupStart, avatarSelector,
     headerSelector, toolbarSelector, headerRegions, dmHeaderEvidence, channelIconNames, reactionPlacement, controls,
     rowId, nested, historySelector, panelSelector, stripSelector, profileSelector, settingsSelector, wrapperSelector,
