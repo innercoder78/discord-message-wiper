@@ -397,7 +397,7 @@
     function handoff(records,r) {
       return {ms:elapsed(),stage:'handoff',source,delivery,index:count(records.indexOf(r)),records:count(records.length)};
     }
-    function rootWrite(records,headings,bound) {
+    function rootWrite(records,headings,bound,change) {
       const candidate = headings.find(c => c.nestedTime);
       if (!candidate || retained.handoff?.root) return;
       const writes = records.filter(r => r.target === document.documentElement && r.attributeName === 'class');
@@ -405,7 +405,7 @@
       const [r] = writes;
       const observation = history?.get(r);
       const unknown = observation ? !!(observation.added || observation.removed) : null;
-      (retained.handoff ??= {}).root = {...handoff(records,r),documentRoot:true,history:!!observation,
+      (retained.handoff ??= {}).root = {...handoff(records,r),...change,documentRoot:true,history:!!observation,
         added:observation?.added,removed:observation?.removed,unknown,writes:count(writes.length),
         reversal:observation?.reversal,checks:read(() => compare(candidate,bound,'handoff')),
         decision:'pending'};

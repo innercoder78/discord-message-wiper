@@ -816,6 +816,7 @@ def first_scan_checks(browser):
         def scope_report():
             data = page.evaluate("JSON.stringify(discordWiperDiagnostics.latest())")
             assert not any(word in data for word in SECRETS + (
+                "a_cafe","avatar-decoration-presets","size=64","private-value private-tag",
                 "Same name", "https://", "<div", CONTINUATION, "100000000000000001", "private-tag",
                 "private-class", "data-private", "private-value", "💙", "👍"))
             report = json.loads(data)
@@ -832,7 +833,7 @@ def first_scan_checks(browser):
             return conflict
 
         def focus_case(first=271, gap=12, end=810, root=False, record=True, change="", partial=False, setup="",
-                       late="regroup()", decode=True, waiting=None, middle_chips=NORMAL_CHIP):
+                       late="regroup()", decode=True, waiting=None, middle_chips=NORMAL_CHIP, isolated=False):
             init = setup_scope + """
                 window.photo=link.querySelector('img');
                 document.documentElement.className='private-class';
@@ -840,11 +841,13 @@ def first_scan_checks(browser):
                 window.noise=document.createElement('span');
                 document.body.append(noise);
             """
-            expanded_start(partial,late,record,init+setup+";return photo.decode()",middle_chips)
+            expanded_start(partial,late,record,init+setup+"""
+                ;return Promise.all([...link.querySelectorAll('img')].map(i=>i.decode()))
+            """,middle_chips)
             page.clock.run_for(first-1)
             focus()
             page.clock.run_for(1)
-            page.evaluate("""()=>{
+            page.evaluate("paint()" if isolated else """()=>{
                 for(let i=0;i<6;i++) noise.setAttribute('data-noise'+i,'');
                 paint();
                 noise.setAttribute('data-noise','');
@@ -856,6 +859,8 @@ def first_scan_checks(browser):
                 page.evaluate("document.documentElement.className='private-value'")
             if change:
                 page.evaluate(change)
+            if decode and page.evaluate("!!window.secondary"):
+                page.evaluate("secondary.decode().catch(()=>{})")
             assert page.evaluate("!requests.length && port.scrollTop===before")
             # Deliver the next timer late, preserving all four normal readings.
             page.clock.fast_forward(end-(260 if partial else 270)-150-first-gap)
@@ -895,7 +900,200 @@ def first_scan_checks(browser):
         mismatch = handoff_report()["image"]
         assert mismatch["first"]["monitored"] and not mismatch["first"]["matched"]
         assert mismatch["rejected"]["reason"]=="unmonitored navigation image"
+        assert mismatch["first"]["inventory"] and mismatch["first"]["history"] and not mismatch["first"]["visible"]
         done("different navigation image under the selected link")
+
+        # Invented resource and markers. Neither SVG ancestry nor a second
+        # candidate establishes that the observed write was decorative.
+        secondary = masked + """
+            window.secondary=photo.cloneNode();
+            secondary.alt='';
+            secondary.ariaHidden='true';
+            secondary.style.pointerEvents='none';
+            secondary.src='https://cdn.discordapp.com/avatar-decoration-presets/a_cafe.png?size=32';
+            photo.after(secondary);
+            window.resizeArt=()=>secondary.src=secondary.src.replace('size=32','size=64');
+            paint=resizeArt;
+            document.documentElement.className='private-class base';
+        """
+        prepend = "document.documentElement.className='private-value private-tag private-class base'"
+        for label, first, gap, setup, change, partial, isolated in (
+            ("separate",298,15,"",prepend,False,False),
+            ("reverse",265,30,"paint=()=>{"+prepend+"}", "resizeArt()",True,True),
+            ("combined",240,10,"paint=()=>{resizeArt();"+prepend+"}", "",False,True),
+            ("anchor",270,10,"paint=()=>photo.src+='?size=64'",prepend,False,False),
+            ("rendition",270,10,"secondary.src=photo.src+'?size=32'",prepend,False,False),
+            ("three",270,10,"link.append(secondary.cloneNode())",prepend,True,False),
+        ):
+            for record in (True,False):
+                # The 300 ms timer runs between the two writes in the first schedule.
+                focus_case(first,gap,943 if first==298 else 830,setup=secondary+setup,change=change,
+                           partial=partial,record=record,isolated=isolated,middle_chips=PEER_SUPER+THUMB)
+                counts=check_totals()
+                assert (counts["loaded"],counts["recognized"],counts["reactions"],counts["excludedReactions"],
+                        counts["held"])==(10,6,6,0,3 if partial else 6), (label,counts)
+                targets=page.evaluate("sent.at(-1).targets")
+                assert page.evaluate("""list.children.length===12 && !sent.at(-1).targets.some(t=>
+                    [older,extra].some(el=>el.id.endsWith(t.id)) || t.variant==='super')""")
+                assert len([t for t in targets if t["id"]==CONTINUATION and t["held"]])==2
+                if record:
+                    info=handoff_report()
+                    src=info["image"]["first"]
+                    assert info["watch"]["candidates"]==(3 if label=="three" else 2)
+                    assert src["history"] and src["inventory"] and src["sameAsset"] and src["visible"]
+                    assert src["svg"] and src["foreignObject"] and src["inLink"] and not src["interactive"]
+                    assert (src["target"]==info["watch"]["selected"])==src["matched"]==(label=="anchor")
+                    assert src["role"]=={"anchor":"anchor","rendition":"rendition"}.get(label,"decoration")
+                    assert info["image"]["accepted"]["checks"]["peer"] and info["root"]["verified"]
+                    assert not info["root"]["prefix"] and info["root"]["preserved"]
+                    result=successor()
+                    assert result["recovery"]["held"] and result["recovery"]["attempts"]>=2
+                    if label=="separate":
+                        assert (src["ms"],src["index"],src["records"],info["root"]["ms"],result["ms"])==(298,6,8,313,893)
+                    baseline=counts,targets
+                else:
+                    assert (counts,targets)==baseline
+                if label=="separate":
+                    page.evaluate("""()=>{const art=peers[1].querySelector('[aria-pressed=false] img');
+                        art.classList.add('hideEmoji_fixture');
+                        setTimeout(()=>art.classList.remove('hideEmoji_fixture'),4138)}""")
+                    assert page.evaluate("sent.at(-1).suspended")
+                    page.clock.run_for(4450)
+                    assert page.evaluate("!sent.at(-1).suspended && sent.at(-1).state==='review'")
+                    assert page.evaluate("sent.at(-1).targets")==targets
+                    if record:
+                        page.evaluate("()=>{for(let i=0;i<3300;i++)session.command({cmd:'start',revision:-1})}")
+                        attempt=scope_report()["executionDiagnostics"]
+                        assert attempt["omitted"] and handoff_report()==info and successor()==result
+                        assert attempt["animation"]["recoveries"]==1 and attempt["animation"]["renewals"]>=3
+                done(f"navigation resources and additive root · {label}, recording {record}")
+
+        focus_case(setup=secondary)
+        span_review(6)
+        assert "root" not in handoff_report() and handoff_report()["image"]["decision"]=="accepted"
+        done("secondary presentation without root change")
+
+        focus_case(setup=secondary+"paint=()=>{}",change=prepend)
+        span_review(6)
+        assert "image" not in handoff_report() and handoff_report()["root"]["verified"]
+        done("non-prefix addition with an unchanged navigation inventory")
+
+        focus_case(setup=secondary+"""
+            const style=document.createElement('style');
+            style.textContent='html:has(nav img[src$="size=64"]) h3 {opacity:.5}';
+            document.head.append(style);
+        """)
+        span_review(4)
+        assert handoff_report()["image"]["rejected"]["reason"]=="interaction state changed"
+        done("secondary source selector changes grouping presentation")
+
+        for label, setup, change in (
+            ("unmarked","secondary.removeAttribute('aria-hidden')",""),
+            ("interactive","secondary.tabIndex=0",""),
+            ("other asset","secondary.src=photo.src.replace('abcd','beef')+'?size=32'",""),
+            ("different preset","paint=()=>secondary.src=secondary.src.replace('cafe','feed')",""),
+            ("unsupported","secondary.src='/assets/media.svg?size=32'",""),
+            ("too many","for(let i=0;i<8;i++)link.append(secondary.cloneNode())",""),
+            ("missing history","""MutationObserver.prototype.observe=function(node,options){
+                if(node!==secondary || !options.attributeOldValue) return observe.call(this,node,options);
+            }""",""),
+            ("responsive","paint=()=>{resizeArt();secondary.sizes='16px';secondary.removeAttribute('sizes')}",""),
+            ("two sources","paint=()=>{resizeArt();photo.src+='?size=64'}",""),
+            ("reverted","paint=()=>{const src=secondary.src;resizeArt();secondary.src=src}",""),
+            ("account reversal",f"""paint=()=>{{const src=secondary.src;
+                secondary.src=photo.src.replace('{PEER}','{ACCOUNT}');secondary.src=src}}""",""),
+            ("removed","","secondary.remove()"),
+            ("replaced","","secondary.replaceWith(secondary.cloneNode())"),
+            ("reparented","","link.append(secondary)"),
+            ("inserted","","photo.after(photo.cloneNode())"),
+            ("late write","","photo.src+='?size=64'"),
+            ("earlier veto","bar.className='initial';paint=()=>{bar.className='changed';resizeArt()}",""),
+            ("concurrent veto","paint=()=>{resizeArt();"+prepend+";box.ariaDisabled='false'}",""),
+            ("destination reversal","","()=>{const url=link.href;link.href+='/other';link.href=url}"),
+            ("operator reversal","",f"""()=>{{const a=panel.firstElementChild,url=a.href;
+                a.href='/users/{PEER}';a.href=url}}"""),
+        ):
+            focus_case(setup=secondary+setup,change=change or ("" if label=="concurrent veto" else prepend))
+            info=handoff_report()
+            if label=="missing history":
+                assert not info["image"]["first"]["history"]
+                assert info["image"]["rejected"]["reason"]=="missing source history"
+            if label=="account reversal":
+                assert info["image"]["first"]["reversal"]
+            if page.evaluate("sent.at(-1).state==='review'"):
+                span_review(4)
+                assert successor()["recovery"]["attempts"]==0, label
+            else:
+                assert page.evaluate("sent.at(-1).state==='ended' && !sent.some(m=>m.state==='review')")
+            done("independent navigation veto · "+label)
+
+        for label, before, after, accept in (
+            ("append","a b","a b c d",True),
+            ("prepend","a b","c d a b",True),
+            ("insert","a b","a c d b",True),
+            ("reorder","a b","b d a c",True),
+            ("normalize"," a\t b  ","c a b d",True),
+            ("duplicate","a b","a b c c",False),
+            ("existing duplicate","a a b","a b c",False),
+            ("remove","a b","a c d",False),
+            ("reorder alone","a b","b a",False),
+            ("nonbreaking space","a b","a\u00a0b c",False),
+        ):
+            focus_case(setup=secondary+"document.documentElement.className="+json.dumps(before),
+                       change="document.documentElement.className="+json.dumps(after))
+            root=handoff_report()["root"]
+            assert root["attempted"]==root["verified"]==accept, (label,root)
+            if accept:
+                assert root["added"]==2 and not root["removed"] and root["preserved"]
+                assert root["reordered"]==(label=="reorder") and root["whitespace"]==(label=="normalize")
+            span_review(6 if accept else 4)
+            done("class serialization · "+label)
+
+        for label, rule in (
+            ("account","aside[aria-label] {opacity:.5}"),
+            ("group","h3 {transform:translateX(1px)}"),
+            ("reaction","[role=group] {pointer-events:none}"),
+            ("composer","[contenteditable] {visibility:hidden}"),
+            ("overlay","body::after {content:'';position:fixed;inset:0;z-index:999}"),
+            ("destination","nav a {pointer-events:none}"),
+        ):
+            css='html[class="private-value private-tag private-class base"] '+rule
+            focus_case(setup=secondary+"const style=document.createElement('style');style.textContent="+
+                       json.dumps(css)+";document.head.append(style)",change=prepend)
+            root=handoff_report()["root"]
+            assert root["attempted"] and root["decision"]=="rejected", (label,root)
+            if page.evaluate("sent.at(-1).state==='review'"):
+                span_review(4)
+            else:
+                assert page.evaluate("sent.at(-1).state==='ended'")
+            done("exact class selector · "+label)
+
+        focus_case(setup=secondary+"""
+            MutationObserver.prototype.observe=function(node,options){
+                if(node===document && options.attributeFilter?.includes('class')) return;
+                return observe.call(this,node,options);
+            }
+        """,change=prepend)
+        span_review(4)
+        root=handoff_report()["root"]
+        assert not root["baseline"] and not root["attempted"] and root["reason"]=="missing class history"
+        done("diagnostic history cannot substitute for missing production class history")
+
+        for label, interrupt in (
+            ("close","session.close()"),
+            ("navigation","window.dispatchEvent(new Event('popstate'))"),
+            ("focus loss","focused=false;window.dispatchEvent(new Event('blur'))"),
+        ):
+            start(span=dict(setup=setup_scope+"window.photo=link.querySelector('img');"+secondary+
+                            "return Promise.all([photo.decode(),secondary.decode()])"))
+            focus()
+            page.evaluate("resizeArt()")
+            page.evaluate(prepend)
+            page.evaluate(interrupt)
+            page.clock.run_for(2000)
+            assert page.evaluate("!requests.length && !sent.some(m=>m.state==='review'||m.state==='running')")
+            assert handoff_report()["root"]["decision"]=="rejected"
+            done("interrupted combined handoff · "+label)
 
         for first, end, partial in ((271,754,False),(264,789,False),(264,789,True)):
             for record in (True,False):

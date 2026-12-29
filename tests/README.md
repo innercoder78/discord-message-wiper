@@ -80,6 +80,16 @@ The clock cases cover two overlapping strips, a late onset near the first strip�
 - `python -X utf8 tests/run.py` passed 2,137 checks with zero failures and exit code 0. This includes 534 live adapter checks, 478 first-scan checks, 339 established-review animation checks and 96 lifecycle checks. All 108 intercepted production scenarios recorded zero automated clicks.
 - `python -X utf8 tests/installed.py` passed 29 headed checks with zero failures and exit code 0. Signed-in Brave remains unverified.
 
+### Multiple navigation resources and class serialization
+
+Disposable probes on merged `ced625b` used a changed secondary image at 298 ms, a separate non-prefix class addition at 313 ms and regrouping at 893 ms. The second image alone, the non-prefix addition with an otherwise accepted avatar resize, and the combined sequence each left four of six reactions with zero recovery attempts. The marked decoration, avatar variants, mask, class strings and CSS are synthetic. The timings and different target motivate the cases but do not identify the live artwork or CSS.
+
+The revised fixture checks the original anchor, an explicitly decorative rendition of its avatar and a separate decoration preset. It varies candidate count, delivery order, timing and partial preload. Recording on and off must produce identical targets and counts. Ten original rows supply six eligible messages and six selected reactions even when twelve rows are present. Recovered targets remain held. A separate unselected peer Super Reaction animates for 4,138 ms after review. The original totals and retained evidence survive recovery and event eviction.
+
+Negative cases cover unsupported and hidden sources, unmarked competing avatars, interactive descendants, resource and account switches, missing production history, node changes, responsive sources, repeated writes, independent vetoes and interruption. Root cases distinguish inserted, reordered or normalized additions from removals, duplicate tokens, plain reordering and reversals. Exact attribute selectors change account presentation, grouping, reaction interaction, navigation, composer visibility or obstruction. A source selector also changes grouping without a root write.
+
+The installed multiple-image case uses trusted toolbar focus return to change the second rendered image and insert classes around the original token. It requires six held reactions, no targets from the expanded history and zero fixture actions. These tests cannot establish signed-in Brave behavior.
+
 ### First scan continuity
 
 **Control at `858f06aa0a5148aedeabb04a651cd0c1d2dbd093`.** The intercepted ten-row DM uses an open profile sidebar and a selected navigation link with three nested divs, an SVG and a foreignObject containing an HTML image. The parent reported as “other” could have a different live type. The assets, class values, extra sibling and CSS effects are synthetic. The test uses actual browser mutation deliveries and a controlled clock. Six unrelated records precede the image and one follows.

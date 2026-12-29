@@ -609,11 +609,11 @@ def run():
             ui.click("Close review")
             print("PASS  installed first review with delayed history movement and three execution holds")
 
-            for case in ("removal","regrouping","avatar","combined","peer burst","preloaded"):
+            for case in ("removal","regrouping","avatar","combined","peer burst","multiple","preloaded"):
                 page.goto(url)
                 simplified_dm(page)
                 preloaded = case=="preloaded"
-                combined = case in ("combined","peer burst")
+                combined = case in ("combined","peer burst","multiple")
                 change = "regroup()" if combined or case in ("regrouping","avatar") else "heading.remove()"
                 if combined:
                     change += """;setTimeout(()=>{
@@ -637,13 +637,28 @@ def run():
                         document.querySelector('nav foreignObject').append(photo);
                         await photo.decode();
                     }""")
+                if case=="multiple":
+                    page.evaluate("""async ()=>{
+                        const original=document.querySelector('nav img');
+                        for(const element of document.querySelectorAll('nav svg,nav foreignObject'))
+                            element.setAttribute('width','40');
+                        window.secondary=original.cloneNode();
+                        secondary.alt='';
+                        secondary.ariaHidden='true';
+                        secondary.style.pointerEvents='none';
+                        original.after(secondary);
+                        await secondary.decode();
+                    }""")
                 if case=="avatar" or combined:
                     page.evaluate("""combined=>window.addEventListener('focus',event=>{
                         if (!event.isTrusted || !document.hasFocus()) return;
-                        window.avatarAtFocus=document.querySelector('nav img');
+                        window.avatarAtFocus=window.secondary || document.querySelector('nav img');
                         window.beforePositioning=!requests.length;
                         avatarAtFocus.src+='?size=64';
-                        if(combined) setTimeout(()=>document.documentElement.classList.add('first_fixture','second_fixture'),10);
+                        if(window.secondary) setTimeout(()=>{
+                            document.documentElement.className='first_fixture initial_fixture second_fixture';
+                        },15);
+                        else if(combined) setTimeout(()=>document.documentElement.classList.add('first_fixture','second_fixture'),10);
                     },{once:true})""",combined)
                 reopen()
                 launch("one-to-one", both=True, record=True)
@@ -661,7 +676,13 @@ def run():
                         assert page.evaluate("peers[1].querySelector('[aria-pressed]').ariaPressed")==(
                             "false" if case=="peer burst" else "true")
                     if case=="avatar" or combined:
-                        assert page.evaluate("""beforePositioning && avatarAtFocus===document.querySelector('nav img') &&
+                        if case=="multiple":
+                            assert page.evaluate("""document.querySelectorAll('nav img').length===2 &&
+                                avatarAtFocus===secondary && !document.querySelector('nav img').src.includes('?') &&
+                                document.documentElement.className.startsWith('first_fixture ')""")
+                        else:
+                            assert page.evaluate("avatarAtFocus===document.querySelector('nav img')")
+                        assert page.evaluate("""beforePositioning &&
                             avatarAtFocus.complete && avatarAtFocus.naturalWidth && avatarAtFocus.currentSrc.endsWith('?size=64')""")
                     assert "Messages: 6 eligible" in text and "Reactions: 6 eligible" in text
                     assert "6 held" in text and "Rows: 10 inspected" in text
@@ -695,7 +716,7 @@ def run():
             assert not unexpected, unexpected
             print("PASS  installed popup focus handoff and direct recorded export after panel closure")
             browser.send("Browser.close")
-            print("29 installed checks, 0 failures")
+            print("30 installed checks, 0 failures")
 
 
 if __name__ == "__main__":
