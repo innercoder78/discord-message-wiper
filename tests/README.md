@@ -80,6 +80,14 @@ The clock cases cover two overlapping strips, a late onset near the first stripâ
 - `python -X utf8 tests/run.py` passed 2,137 checks with zero failures and exit code 0. This includes 534 live adapter checks, 478 first-scan checks, 339 established-review animation checks and 96 lifecycle checks. All 108 intercepted production scenarios recorded zero automated clicks.
 - `python -X utf8 tests/installed.py` passed 29 headed checks with zero failures and exit code 0. Signed-in Brave remains unverified.
 
+### Provisional Super Reactions
+
+On merged `34791e0` the combined offline probe changed a synthetic secondary WebP at 277 ms and inserted two document classes at 292 ms. The image was unsupported, root verification was prevented and regrouping had zero attempts. The separate five-control strip timed out after 1,000 ms. Six messages and one held reaction remained, with three reactions recognized and two excluded. This reproduces the mechanisms without identifying the actual image or measuring the original animation.
+
+The regression runs one immediate scan with ten original rows, three simplified strips and twelve rows after expansion. It checks regrouping at 804 ms and automatic unselected Super artwork from 951 ms for 4,138 ms. Six messages and six distinct held normal selections survive with zero reaction exclusions, new-row targets, peer targets or dispatches. Recording parity and retained decisions after event eviction are asserted. The headed package case requires trusted toolbar focus return, a loaded secondary sibling, a non-prefix root addition and a long burst before confirmation.
+
+Partial preload, fully preloaded controls, 4,126 ms, short, simultaneous, staggered, interrupted and permanent bursts exercise the independent clocks. Deadline cases require a complete pair before expiry and preserve the ordinary one-second cutoff. Negative cases change the role, asset, origin, scheme, account, accessibility, CSS, selection, owner, variant, control order, strip, row, author, date, focus and navigation. Existing confirmed-strip, established-review, pointer, message precedence and cancellation cases remain in the suites. All resources are synthetic. Chromium cannot establish signed-in Brave compatibility.
+
 ### Multiple navigation resources and class serialization
 
 Disposable probes on merged `ced625b` used a changed secondary image at 298 ms, a separate non-prefix class addition at 313 ms and regrouping at 893 ms. The second image alone, the non-prefix addition with an otherwise accepted avatar resize, and the combined sequence each left four of six reactions with zero recovery attempts. The marked decoration, avatar variants, mask, class strings and CSS are synthetic. The timings and different target motivate the cases but do not identify the live artwork or CSS.

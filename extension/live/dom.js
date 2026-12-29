@@ -62,6 +62,12 @@
     const match = /^https:\/\/cdn\.discordapp\.com\/avatar-decoration-presets\/((?:a_)?[a-f\d]+)\.png(?:\?size=(?:16|32|64|128|256|512|1024|2048|4096))?$/.exec(src);
     return match && {key:match[1],format:'png'};
   }
+  // Only the rendering size may vary. Require byte-for-byte canonical
+  // spelling before considering either of these presentation families.
+  function presentationResource(src) {
+    const match = /^(https:\/\/(?:(?:cdn\.discordapp\.com|media\.discordapp\.net)\/avatar-decoration-presets\/(?:a_)?[a-f\d]+\.(?:png|webp)|discord\.com\/assets\/[a-f\d]{16,64}\.webp))(?:\?size=(?:16|32|64|128|256|512|1024|2048|4096))?$/.exec(src);
+    return match?.[1];
+  }
   function identity(elements) {
     const ids = new Set(elements.map(account).filter(Boolean));
     if (ids.size > 1) reject('Conflicting account identities in the visible UI. Scan stopped.');
@@ -1051,12 +1057,15 @@
     return img.currentSrc === img.src && img.dataset.name === name &&
       (!unicodeEmoji.test(description) || description === name);
   }
+  const countedInstruction = /^([^,\r\n]+), ([1-9]\d*) (super )?(reactions?), press to (remove your (?:super )?reaction|(?:super )?react)$/;
   function reactionIdentity(control, group, pressed) {
-    if (animationObserved(group,[])) {
-      return {reason:reactionReason.animation, animating:true};
-    }
     const label = control.getAttribute('aria-label') || '';
-    const counted = /^([^,\r\n]+), ([1-9]\d*) (super )?(reactions?), press to (remove your (?:super )?reaction|(?:super )?react)$/.exec(label);
+    const counted = countedInstruction.exec(label);
+    if (animationObserved(group,[])) {
+      // A hint can reserve observation time only. Identity and ownership
+      // still depend on the full settled reading below.
+      return {reason:reactionReason.animation, animating:true, superHint:!!counted?.[3]};
+    }
     const img = single(all(control, 'img'));
     if (!shown(img) || control.hasAttribute('aria-labelledby') || img.closest('button,[role="button"]') !== control ||
         control.querySelector('svg,canvas,video,picture,object,[role="img"]:not(img)') || img.hasAttribute('srcset')) {
@@ -1521,7 +1530,7 @@
   }
   globalThis.DiscordWiperDOM = Object.freeze({rows, surfaces, all, single, shown, enabled, visible, label, reject,
     scope, sameScope, rowInfo, discoveryHeading, regroupedPeer, precedingPaint, reviewedHost, reactions, exactChip, prepareReaction, reactionMutation, reactionReason, inspectMore, clickability, reactionHit, uniqueId, menuEvidence, boundToRow, surfaceControls, feedback,
-    EvidenceError, account, avatarResource, decorationResource, currentAccount, accountPanels, profileControls, activeRoute, selectedLinks, writableComposers,
+    EvidenceError, account, avatarResource, decorationResource, presentationResource, currentAccount, accountPanels, profileControls, activeRoute, selectedLinks, writableComposers,
     accountSources, rowSelectors, readRow, matchesGroupHead, groupStart, avatarSelector,
     headerSelector, toolbarSelector, headerRegions, dmHeaderEvidence, channelIconNames, reactionPlacement, controls,
     rowId, nested, historySelector, panelSelector, stripSelector, profileSelector, settingsSelector, wrapperSelector,

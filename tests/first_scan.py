@@ -186,10 +186,28 @@ def heading_history(page, offset, height, zoom, mutation, native=False):
 
 PEER_SUPER = unselected(SUPER_CHIP)
 THUMB = NORMAL_CHIP.replace("👀", "👍").replace("eyes,", "thumb,")
+FIVE = (PEER_SUPER + NORMAL_CHIP + THUMB +
+        NORMAL_CHIP.replace("👀", "🌊").replace("eyes,", "wave,") +
+        unselected(NORMAL_CHIP.replace("👀", "🌞").replace("eyes,", "sun,")))
+
+# The final simplified strip promotes directly into an automatic burst.
+EARLY = """
+    const render=promotePeer;
+    window.promote=()=>{
+        peers.slice(0,2).forEach(render);
+        setTimeout(()=>{
+            render(peers[2],2);
+            window.art=peers[2].querySelector('[aria-pressed=false] img');
+            window.burstStarted=performance.now();
+            art.classList.add('hideEmoji_fixture');
+            setTimeout(()=>art.classList.remove('hideEmoji_fixture'),4138);
+        },387);
+    };
+"""
 
 
 def span_history(page, change="heading.remove()", offset=None, height=773, preloaded=False,
-                 setup="", native=False, middle_chips=NORMAL_CHIP, first_extra=""):
+                 setup="", native=False, middle_chips=NORMAL_CHIP, first_extra="", last_chips=None):
     """Separate peer group starts. Only the preloaded case begins with a peer continuation."""
     thumb = NORMAL_CHIP.replace("👀", "👍").replace("eyes,", "thumb,")
     custom = (NORMAL_CHIP.replace('data-name="👀"', 'data-id="100000000000000001"')
@@ -287,7 +305,7 @@ def span_history(page, change="heading.remove()", offset=None, height=773, prelo
             setTimeout(()=>{port.scrollTop=603;late()},258);
         };
     }""", [grouped_markup(CONTINUATION, CONTINUATION, False), CONTINUATION, ACCOUNT, PEER,
-           [first_extra + NORMAL_CHIP + thumb, middle_chips, NORMAL_CHIP + thumb + custom],
+           [first_extra + NORMAL_CHIP + thumb, middle_chips, last_chips or NORMAL_CHIP + thumb + custom],
            offset, height, preloaded])
     page.evaluate("() => {window.late=()=>{" + change + "};" + setup + "}")
     if native:
@@ -671,7 +689,7 @@ def first_scan_checks(browser):
 
         # The mutation arrives 270 or 260 ms after real nearest-edge positioning.
         # The partial view already has the last three interactive selections.
-        def expanded_start(partial, change, record, before, middle_chips=NORMAL_CHIP):
+        def expanded_start(partial, change, record, before, middle_chips=NORMAL_CHIP, last_chips=None):
             setup = """
                 if (PARTIAL) {
                     promotePeer(peers[2],2);
@@ -685,7 +703,8 @@ def first_scan_checks(browser):
                 };
             """.replace("PARTIAL", str(partial).lower())
             start(record=record, span=dict(change=change, offset=1679 if partial else 2467,
-                                          height=610, setup=setup+before, middle_chips=middle_chips))
+                                          height=610, setup=setup+before, middle_chips=middle_chips,
+                                          last_chips=last_chips))
 
         def expanded(partial, change, record=True, before=""):
             expanded_start(partial,change,record,before)
@@ -833,7 +852,8 @@ def first_scan_checks(browser):
             return conflict
 
         def focus_case(first=271, gap=12, end=810, root=False, record=True, change="", partial=False, setup="",
-                       late="regroup()", decode=True, waiting=None, middle_chips=NORMAL_CHIP, isolated=False):
+                       late="regroup()", decode=True, waiting=None, middle_chips=NORMAL_CHIP, isolated=False,
+                       last_chips=None):
             init = setup_scope + """
                 window.photo=link.querySelector('img');
                 document.documentElement.className='private-class';
@@ -843,7 +863,7 @@ def first_scan_checks(browser):
             """
             expanded_start(partial,late,record,init+setup+"""
                 ;return Promise.all([...link.querySelectorAll('img')].map(i=>i.decode()))
-            """,middle_chips)
+            """,middle_chips,last_chips)
             page.clock.run_for(first-1)
             focus()
             page.clock.run_for(1)
@@ -917,6 +937,188 @@ def first_scan_checks(browser):
             document.documentElement.className='private-class base';
         """
         prepend = "document.documentElement.className='private-value private-tag private-class base'"
+        # Synthetic size-only resize. Neither the real resource nor its
+        # accessibility markers are known. The sibling is explicitly presentational.
+        presentation = secondary + """
+            secondary.removeAttribute('aria-hidden');
+            secondary.role='presentation';
+            secondary.src='https://media.discordapp.net/avatar-decoration-presets/a_cafe.webp?size=32';
+        """
+        for record in (True,False):
+            focus_case(277,15,804,setup=presentation+EARLY,change=prepend,record=record,last_chips=FIVE)
+            assert page.evaluate("sent.at(-1).state==='scanning' && !sent.some(m=>m.state==='review')")
+            page.clock.run_for(3500)
+            counts=check_totals()
+            targets=page.evaluate("sent.at(-1).targets")
+            assert (counts["loaded"],counts["recognized"],counts["reactions"],counts["excludedReactions"],
+                    counts["held"])==(10,6,6,0,6), counts
+            assert page.evaluate("list.children.length===12 && !sent.at(-1).targets.some(t=>[older,extra].some(el=>el.id.endsWith(t.id)) || t.variant==='super')")
+            assert len({t["key"] for t in targets})==12
+            if record:
+                retained=scope_report()["executionDiagnostics"]["retained"]
+                image=retained["handoff"]["image"]
+                root=retained["handoff"]["root"]
+                src=image["first"]
+                assert image["classification"]=="presentation only" and image["continuity"]
+                assert not src["decorative"] and src["markers"]["presentational"] and not src["markers"]["hidden"]
+                assert src["sameOrigin"] and src["sameAsset"] and src["sibling"] and not src["identitySource"]
+                assert root["verified"] and root["attempted"] and not root["prefix"] and root["added"]==2
+                activity,=retained["provisionalArtwork"]
+                assert (src["ms"],root["ms"],successor()["ms"],activity["observedMs"])==(277,292,804,951)
+                assert not activity["baseline"] and not activity["priorSample"] and activity["controls"]==5
+                assert activity["visitMs"]==1000 and activity["cleanMs"]>=951+4138
+                assert activity["verifiedMs"]-activity["cleanMs"]>=50
+                assert activity["checked"]==activity["reviewed"]==3 and not activity["admitted"]
+                page.evaluate("()=>{for(let i=0;i<3300;i++)session.command({cmd:'start',revision:-1})}")
+                evicted=scope_report()["executionDiagnostics"]
+                assert evicted["omitted"] and all(evicted["retained"][key]==retained[key]
+                    for key in ("provisionalArtwork","handoff","headingLosses"))
+                baseline=counts,targets
+            else:
+                assert (counts,targets)==baseline
+            done(f"first scan with secondary artwork and unconfirmed peer Super, recording {record}")
+
+        static = presentation + "secondary.src='https://discord.com/assets/abcdefabcdefabcd.webp?size=32';"
+        for label,setup,change in (
+            ("root first",static+"paint=()=>{"+prepend+"}","resizeArt()"),
+            ("same delivery",static+"paint=()=>{resizeArt();"+prepend+"}",""),
+        ):
+            focus_case(setup=setup,change=change,isolated=True,partial=True)
+            assert check_totals()["reactions"]==6 and handoff_report()["root"]["verified"]
+            assert "abcdefabcdefabcd" not in str(scope_report())
+            done("subordinate static artwork · "+label)
+
+        for label,setup,reason in (
+            ("unknown path","secondary.src='https://discord.com/assets/media.svg?size=32'","unverified asset family or parameters"),
+            ("no role","secondary.removeAttribute('role')","missing presentation evidence"),
+            ("named","secondary.title='private-value'","missing presentation evidence"),
+            ("different parent","link.append(secondary)","missing presentation evidence"),
+            ("external","secondary.src='https://example.invalid/abcdef.webp?size=32'","untrusted resource origin"),
+            ("scheme","secondary.src='data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E#size=32'","unsafe or unknown scheme"),
+            ("changed asset","paint=()=>secondary.src=secondary.src.replace('cafe','feed')","different resource"),
+            ("account path",f"paint=()=>secondary.src=photo.src.replace('{PEER}','{ACCOUNT}')","different peer"),
+        ):
+            focus_case(setup=presentation+setup,change=prepend)
+            info=handoff_report()
+            assert info["image"]["rejected"]["reason"]==reason, (label,info)
+            if label=="account path":
+                assert info["image"]["classification"]=="material" and page.evaluate("sent.at(-1).state==='ended'")
+            else:
+                assert not info["root"]["attempted"]
+            if page.evaluate("sent.at(-1).state==='review'"):
+                span_review(4)
+            else:
+                assert page.evaluate("sent.at(-1).state==='ended'")
+            done("secondary rejects "+label)
+
+        focus_case(setup=presentation+"""
+            const css=document.createElement('style');
+            css.textContent='html[class="private-value private-tag private-class base"] nav {opacity:.6}';
+            document.head.append(css);
+        """,change=prepend)
+        span_review(4)
+        assert handoff_report()["root"]["attempted"] and not handoff_report()["root"]["verified"]
+        done("independent class failure after presentation resize")
+
+        def early_activity():
+            return scope_report()["executionDiagnostics"]["retained"]["provisionalArtwork"]
+
+        def prepaint():
+            start(focused=True,span=dict(preloaded=True,offset=1650,
+                  middle_chips=FIVE,setup="""
+                window.strip=peers[1].querySelector('[role=group]');
+                window.c=strip.querySelector('[aria-pressed=false]');
+                window.mine=strip.querySelector('[aria-pressed=true]');
+                window.art=c.querySelector('img');
+                window.paint=()=>art.classList.add('hideEmoji_fixture');
+                window.clean=()=>art.classList.remove('hideEmoji_fixture');
+                paint();
+            """))
+
+        for duration,expected in ((125,3),(4126,3),(4900,3),(4990,0),(0,0)):
+            prepaint()
+            if duration:
+                # Clear before the sample at the same clock tick.
+                page.evaluate("ms=>setTimeout(clean,ms)",duration)
+            page.clock.run_for(8000)
+            counts=check_totals()
+            entry,=early_activity()
+            assert counts["loaded"]==12 and counts["reactions"]==5+expected and counts["held"]==expected, (counts,entry)
+            assert entry["outcome"]==("verified" if expected else "excluded"), entry
+            assert entry["reviewed"]==expected and not entry["admitted"]
+            assert page.evaluate("!sent.at(-1).targets.some(t=>t.variant==='super'||t.emoji==='🌞')")
+            if not expected:
+                page.evaluate("clean();paint();clean()")
+                page.clock.run_for(300)
+                assert check_totals()==counts
+            done(f"preloaded unconfirmed Super · {duration} ms")
+
+        for stagger in (0,250):
+            start(focused=True,span=dict(change="",first_extra=PEER_SUPER,middle_chips=PEER_SUPER+THUMB,
+                setup="""
+                    window.promote=()=>{
+                        promotePeer(row,0);
+                        promotePeer(peers[2],2);
+                        const burst=host=>{
+                            const img=host.querySelector('[aria-pressed=false] img');
+                            img.classList.add('hideEmoji_fixture');
+                            setTimeout(()=>img.classList.remove('hideEmoji_fixture'),4138);
+                        };
+                        burst(row);
+                        const second=()=>{promotePeer(peers[1],1);burst(peers[1])};
+                        if(STAGGER) setTimeout(second,STAGGER);
+                        else second();
+                    };
+                """.replace("STAGGER",str(stagger))))
+            page.clock.run_for(1850)
+            assert page.evaluate("sent.at(-1).state==='scanning'")
+            assert any(e["type"]=="interactive reactions observed" for e in timeline())
+            page.clock.run_for(5600)
+            assert check_totals()["held"]==6
+            a,b=early_activity()
+            assert a["otherVisits"] and b["observedMs"]-a["observedMs"]==stagger, (a,b)
+            assert all(e["verifiedMs"]-e["cleanMs"]>=50 and e["budgetMs"]==5000 for e in (a,b))
+            done(f"parallel provisional recovery · stagger {stagger}")
+
+        start(focused=True,span=dict(change="",middle_chips=FIVE))
+        page.clock.run_for(40)
+        page.evaluate("""()=>{
+            window.art=peers[1].querySelector('[aria-pressed=false] img');
+            art.classList.add('hideEmoji_fixture');
+        }""")
+        page.clock.run_for(4000)
+        page.evaluate("art.classList.remove('hideEmoji_fixture')")
+        page.clock.run_for(55)
+        page.evaluate("art.classList.add('hideEmoji_fixture')")
+        page.clock.run_for(300)
+        page.evaluate("art.classList.remove('hideEmoji_fixture')")
+        page.clock.run_for(3500)
+        entry,=early_activity()
+        assert entry["priorSample"] and entry["verifiedMs"]>=4445 and check_totals()["held"]==8
+        done("burst between readings and interrupted clean pair")
+
+        for label,change in (
+            ("selection","mine.ariaPressed='false'"),
+            ("owner reversal","mine.parentElement.classList.remove('reactionMe_fixture');mine.parentElement.classList.add('reactionMe_fixture')"),
+            ("variant","c.ariaLabel=c.ariaLabel.replaceAll('super ','')"),
+            ("identity","art.alt='🌊'"),
+            ("order","strip.append(c.parentElement.parentElement)"),
+            ("strip","strip.replaceWith(strip.cloneNode(true))"),
+            ("row","peers[1].replaceWith(peers[1].cloneNode(true))"),
+            ("author","peers[1].querySelector('h3').remove()"),
+            ("date","peers[1].querySelector('time').dateTime='2026-11-12T14:00:00Z'"),
+            ("navigation","window.dispatchEvent(new Event('popstate'))"),
+            ("focus","window.dispatchEvent(new Event('blur'))"),
+            ("close","session.close()"),
+        ):
+            prepaint()
+            page.clock.run_for(1850)
+            page.evaluate("()=>{"+change+";clean()}")
+            page.clock.run_for(5200)
+            assert not page.evaluate("sent.some(m=>m.state==='review'||m.state==='running')"), label
+            assert early_activity()[0]["outcome"]=="invalidated"
+            done("provisional recovery interrupted · "+label)
+
         for label, first, gap, setup, change, partial, isolated in (
             ("separate",298,15,"",prepend,False,False),
             ("reverse",265,30,"paint=()=>{"+prepend+"}", "resizeArt()",True,True),
