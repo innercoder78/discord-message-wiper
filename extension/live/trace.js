@@ -430,6 +430,13 @@
       if (!info) return;
       info[decision] ??= {ms:elapsed(),reason,checks};
       info.decision = decision;
+      info.continuity = !!(checks?.account && checks.peer && checks.selected && checks.destination &&
+        checks.scope && checks.header && checks.access);
+      info.classification = decision === 'pending' ? 'unresolved' :
+        decision === 'accepted' ? info.first.matched ? 'identity anchor' : 'presentation only' :
+        ['unsafe or unknown scheme','untrusted resource origin','unresolved account path',
+          'missing presentation evidence','unverified asset family or parameters','unsupported resource',
+          'image unresolved at handoff'].includes(reason) ? 'unresolved' : 'material';
     }
     function outcome(entry,stage,decision,reason,attempts) {
       if (entry.outcome) return;
@@ -962,6 +969,11 @@
         result.monitored = members.some(t => !!strips.get(t.row)?.strip);
         result.held = !!members.length && members.every(t => targets[plan.indexOf(t)].held);
       }
+      for (const entry of retained.provisionalArtwork || []) {
+        const members = targets.filter((_,i) => plan[i].kind === 'reaction' && ref(plan[i].row) === entry.row);
+        entry.reviewed = members.length;
+        entry.admitted = members.filter(t => !t.held).length;
+      }
       const blocks = [];
       if (counts.suspended) blocks.push('animation');
       if (!counts.admitted) blocks.push('zero admitted');
@@ -1170,6 +1182,31 @@
     // stored in report data, even when a collection step throws.
     const handlers = {
       observe,comparison,failedVisit,review,event,duration,
+      earlyPreparation(row,ready) {
+        const item = retained.provisionalArtwork?.find(e => e.row === ref(row));
+        if (item) {
+          item.checked++;
+          if (ready) item.prepared++;
+        }
+      },
+      earlyArtwork(row,status,outcome,reason,visited,plan) {
+        const entries = retained.provisionalArtwork ??= [];
+        const id = ref(row);
+        let item = entries.find(e => e.row === id);
+        if (!item && entries.length < 8) {
+          item = {row:id,strip:ref(status.strip),stage:status.stage,baseline:false,
+            priorSample:status.priorSample,controls:status.chips.length,simplified:status.simplified,
+            budgetMs:Math.round(status.deadline-status.start),checked:0,prepared:0};
+          entries.push(item);
+        }
+        if (!item || item.outcome === 'invalidated') return;
+        item[outcome+'Ms'] ??= elapsed();
+        item.visitMs = status.visitBudget;
+        if (visited != null) item.otherVisits = visited > status.otherVisits;
+        if (outcome === 'verified') item.recognized = plan.filter(t => t.kind === 'reaction' && t.row === row).length;
+        item.outcome = outcome;
+        item.reason = reason;
+      },
       initialAnimation(row,{stage,owner,start,deadline,since},outcome,reason,currentStage) {
         const now = performance.now();
         const item = {row:ref(row),stage,currentStage,owner,ms:elapsed(),outcome,reason,

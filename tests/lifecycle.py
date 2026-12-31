@@ -127,6 +127,8 @@ def lifecycle_checks(browser):
 
         start(setup="paint()")
         advance(1200)
+        assert ev("sent.at(-1).state==='scanning' && !attempt().inventory.some(c=>c.admitted)")
+        advance(4000)
         failed = ev("attempt().retained.firstStabilization")
         assert failed["usable"] == 0 and "animating" in failed["reason"] and failed["scheduledRan"]
         assert not failed["last"]["comparisonRan"] and not ev("attempt().stripFailure")
@@ -135,16 +137,19 @@ def lifecycle_checks(browser):
         start()
         ev("paint();scan()")
         advance(1100)
+        assert ev("sent.at(-1).state==='scanning' && !attempt().inventory.some(c=>c.admitted)")
+        advance(4100)
         assert ev("report().summary.retry.previouslyAffectedExcluded>0 && report().summary.retry.monitoringChanged")
         assert ev("report().summary.retry.changes.some(c=>c.animationAgain && !c.monitoredNow)")
         finish("previously monitored strip excluded on rescan")
 
-        start(setup="paint();setTimeout(clearPaint,1000)")
-        advance(1500)
-        late = ev("attempt().retained.firstStabilization")
-        assert late["reason"] == "late first sample" and not late["last"]["priorUsable"]
-        assert not late["last"]["reserveEligible"] and not ev("attempt().inventory.some(c=>c.admitted)")
-        finish("first usable reading at the cutoff")
+        for chips,limit in ((unselected(NORMAL_CHIP)+normal,1000),(mixed,5000)):
+            start(chips,setup=f"paint();setTimeout(clearPaint,{limit})")
+            advance(limit+500)
+            late = ev("attempt().retained.firstStabilization")
+            assert late["reason"] == "late first sample" and not late["last"]["priorUsable"]
+            assert not late["last"]["reserveEligible"] and not ev("attempt().inventory.some(c=>c.admitted)")
+            finish(f"first usable reading at the {limit} ms cutoff")
 
         start(setup="paint()")
         advance(350)
@@ -232,7 +237,7 @@ def lifecycle_checks(browser):
         start()
         ev("""reopen();const layer=document.createElement('div');layer.className='effectsWrapper_privateValue';
             layer.ariaHidden='true';controls[0].append(layer);scan()""")
-        advance(1200)
+        advance(5200)
         active, other = compare(0, 2, 0, True, True, True, unreadable=2)
         check(active, effectAtRetry=True, rowEffectAtRetry=True, animationAgain=True, monitoredNow=False)
         check(other, effectAtRetry=False, rowEffectAtRetry=True, animationAgain=None, monitoredNow=False)

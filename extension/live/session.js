@@ -111,6 +111,10 @@
     function finishObservation(stage = 'interrupted') {
       stopAvatarWatch();
       clearTimeout(observation?.artworkTimer);
+      for (const [host,status] of observation?.early || []) {
+        trace?.record('earlyArtwork',host.row,status,'invalidated','observation interrupted');
+        observer.observe(status.strip,{attributes:true,attributeFilter:[]});
+      }
       for (const [row,status] of observation?.checking || []) {
         trace?.record('initialAnimation',row,status,'invalidated','verification interrupted',
           observation.finish ? 'finalization' : observation.stage);
@@ -226,9 +230,24 @@
     // Handoff evidence is narrower than ordinary account identification.
     // A second visible account source cannot choose the anchor by DOM order.
     const navigationLimit = 8;
-    const decorative = el => el.getAttribute('alt') === '' && el.getAttribute('aria-hidden') === 'true' &&
-      !el.matches('[aria-label],[aria-labelledby],[title],[aria-controls],[aria-haspopup]') &&
-      getComputedStyle(el).pointerEvents === 'none';
+    function markers(el) {
+      return {emptyAlt:el.getAttribute('alt') === '',hidden:el.getAttribute('aria-hidden') === 'true',
+        presentational:el.matches('[role="presentation"],[role="none"]') && !el.hasAttribute('aria-hidden'),
+        unnamed:!el.matches('[aria-label],[aria-labelledby],[title],[aria-controls],[aria-haspopup],[aria-describedby]'),
+        passive:getComputedStyle(el).pointerEvents === 'none'};
+    }
+    const decorative = ({emptyAlt,hidden,unnamed,passive}) => emptyAlt && hidden && unnamed && passive;
+    function resourceFacts(src) {
+      if (!src || !URL.canParse(src,location.href)) return {scheme:'unknown',origin:'unknown'};
+      const url = new URL(src,location.href);
+      const origin = url.origin === location.origin ? 'page' : url.origin === 'https://cdn.discordapp.com' ?
+        'cdn' : url.origin === 'https://media.discordapp.net' ? 'media' : 'external';
+      const accountPath = /^\/(?:avatars|users|guilds)\//i.test(url.pathname);
+      const family = accountPath ? 'account path' : url.pathname.startsWith('/avatar-decoration-presets/') ?
+        'preset' : url.pathname.startsWith('/assets/') ? 'asset' : 'unknown';
+      return {scheme:url.protocol === 'https:' ? 'https' : 'other',origin,family,accountPath,
+        canonical:!!(d.avatarResource(src) || d.presentationResource(src))};
+    }
     const interactive = 'a,button,input,select,textarea,summary,iframe,object,embed,[tabindex],[contenteditable],' +
       '[onclick],[onpointerdown],[onmousedown],[usemap],[ismap],[role]:not([role="img"],[role="none"],[role="presentation"])';
     function sameAvatar(a,b) {
@@ -240,14 +259,20 @@
       const avatar = d.avatarResource(before);
       const preset = d.decorationResource(before);
       const visible = d.shown(node);
-      const marked = decorative(node);
+      const flags = markers(node);
+      const marked = decorative(flags);
+      const resource = d.presentationResource(before);
+      const sibling = !!image && node !== image && image.parentElement === node.parentElement;
+      const subordinate = sibling && !!anchor && anchor.id === bound.peer && !d.account(node) &&
+        flags.emptyAlt && flags.unnamed && flags.passive && (flags.hidden || flags.presentational);
       const role = !(node instanceof HTMLImageElement) ? 'unsupported' :
         !visible ? 'hidden' : node === image && avatar ? 'anchor' :
         avatar && avatar.id !== bound.peer ? 'competing account' :
         marked && sameAvatar(anchor,avatar) ? 'rendition' : marked && preset ? 'decoration' :
-        avatar ? 'ambiguous avatar' : 'unsupported';
+        avatar ? 'ambiguous avatar' : resource && subordinate ? 'presentation' :
+        resource ? 'missing presentation evidence' : 'unsupported';
       const control = node.closest(interactive);
-      return {node,before,parent:node.parentElement,avatar,preset,role,visible,marked,
+      return {node,before,parent:node.parentElement,avatar,preset,role,visible,marked,flags,resource,sibling,
         interactive:!!control && control !== bound.nav,svg:!!node.closest('svg'),foreignObject:!!node.closest('foreignObject')};
     }
     function watchAvatar(pass) {
@@ -256,7 +281,7 @@
       const images = d.all(bound.nav,'img,image');
       const overflow = images.length > navigationLimit;
       const image = overflow ? null : pass.peerImage || d.single(images.filter(el =>
-        el instanceof HTMLImageElement && d.shown(el) && d.account(el) === bound.peer && !decorative(el)));
+        el instanceof HTMLImageElement && d.shown(el) && d.account(el) === bound.peer && !decorative(markers(el))));
       const selected = overflow ? 'inventory limit' : image ? 'visible peer' : images.length > 1 ? 'multiple candidates' :
         !images.length ? 'no image' : !d.shown(images[0]) ? 'hidden image' : 'no visible peer image';
       trace?.record('avatarWatch',image || null,selected,images.length);
@@ -290,9 +315,13 @@
         unique:images.length === inventory.length && inventory.every(({node},i) => images[i] === node),
         interactive:!!nav.querySelector(interactive),
         responsive:!!nav.querySelector('picture,source,[srcset],[sizes]'),
-        unsupported:inventory.find(item => !['anchor','rendition','decoration'].includes(item.role))?.role,
-        sources:inventory.every(({node,before,marked}) => node.getAttribute('src') === (node === changed ? after : before) &&
-          d.enabled(node) && decorative(node) === marked),
+        unsupported:inventory.find(item => !['anchor','rendition','decoration','presentation'].includes(item.role))?.role,
+        sources:inventory.every(({node,before,flags,role}) => {
+          const current = markers(node);
+          return node.getAttribute('src') === (node === changed ? after : before) && d.enabled(node) &&
+            Object.keys(flags).every(key => current[key] === flags[key]) &&
+            (role !== 'presentation' || !d.account(node));
+        }),
         ready:inventory.every(({node}) => node.complete && node.naturalWidth > 0 && node.currentSrc === node.src),
         destination:nav.getAttribute('href') === '/channels/@me/' + bound.channel && location.href === bound.url,
         selected:d.single(selected) === nav && d.single(d.selectedLinks(bound.guild,bound.channel,main)) === nav,
@@ -329,7 +358,8 @@
         else if (final) reason = 'image unresolved at handoff';
       }
       watch.decision = reason ? 'rejected' : checks.ready ? 'accepted' : 'pending';
-      const success = watch.decoration ? 'same decorative preset' : 'same peer rendition';
+      const success = watch.presentation ? 'same presentation asset' :
+        watch.decoration ? 'same decorative preset' : 'same peer rendition';
       trace?.record('avatarDecision',watch.decision,reason || (checks.ready ? success : 'awaiting image'),checks);
       return !reason;
     }
@@ -348,16 +378,22 @@
       const after = target.getAttribute('src');
       const prior = item?.avatar, next = d.avatarResource(after);
       const preset = d.decorationResource(after);
+      const resource = d.presentationResource(after);
+      const original = resourceFacts(item?.before), current = resourceFacts(after);
+      const presentation = item?.role === 'presentation';
       const history = writes.every(write => write.attributeNamespace === null && typeof write.oldValue === 'string');
       const baseline = !!item && r.oldValue === item.before;
       const samePeer = prior && next ? prior.id === bound.peer && next.id === bound.peer : null;
-      const sameAsset = prior && next ? sameAvatar(prior,next) :
+      const sameAsset = presentation && resource ? resource === item.resource : prior && next ? sameAvatar(prior,next) :
         item?.preset && preset ? item.preset.key === preset.key : null;
       const repeated = !!watch.decision || writes.length > 1;
       const responsive = records.some(record => bound.nav.contains(record.target) &&
         ['srcset','sizes'].includes(record.attributeName));
       trace?.record('avatarWrite',records,r,{history,baseline,monitored:!!image,matched:target === image,
         inventory:!!item,visible:item?.visible,decorative:item?.marked,role:item?.role || 'outside inventory',
+        markers:item?.flags,sibling:item?.sibling,original,requested:current,
+        identityAnchor:target === image,identitySource:!!prior || !!item && !!d.account(target),
+        sameOrigin:original.origin === 'external' || original.origin === 'unknown' ? null : original.origin === current.origin,
         interactive:item?.interactive,identityBearing:!!prior,inLink:bound.nav.contains(target),
         svg:item?.svg,foreignObject:item?.foreignObject,repeated,initial,
         prior:!!prior,current:!!next,samePeer,sameAsset,priorFormat:prior?.format,currentFormat:next?.format,
@@ -373,13 +409,19 @@
       // Compare against the original inventory with just this proposed source.
       // Never move the baseline, even for a second write on a different node.
       const checks = avatarChecks({...watch,changed:target,after});
+      const unsupported = target === image ? 'unsupported resource' :
+        [original,current].some(f => f.scheme !== 'https') ? 'unsafe or unknown scheme' :
+        [original,current].some(f => f.origin === 'external') ? 'untrusted resource origin' :
+        original.accountPath || current.accountPath ? 'unresolved account path' :
+        item.role === 'missing presentation evidence' ? item.role : 'unverified asset family or parameters';
       const reason = repeated ? 'repeated source' : !history || !baseline ? 'missing source history' :
-        responsive ? 'responsive image' : sameAsset === null ? 'unsupported resource' :
+        responsive ? 'responsive image' : next && next.id !== bound.peer ? 'different peer' :
+        sameAsset === null ? unsupported :
         samePeer === false ? 'different peer' : !sameAsset ? 'different resource' :
         item.before === after ? 'unchanged write' : !initial.ready ? 'original image not ready' :
         avatarFailure(initial) || avatarFailure(checks) || (watch.competing ? 'competing navigation' :
           inventory.length > 1 && !watch.root ? 'original evidence unavailable' : null);
-      if (!reason) Object.assign(watch,{changed:target,after,decoration:!!item.preset});
+      if (!reason) Object.assign(watch,{changed:target,after,decoration:!!item.preset,presentation});
       if (avatarDecision(watch,checks,reason)) return r;
     }
     // An additive class write is only a candidate for verification. Preserve
@@ -496,7 +538,7 @@
         // Multi-image changes can themselves affect layout or attribute
         // selectors. Use the same interaction baseline even without a class
         // write. A later class candidate must earn its own stability interval.
-        if (avatar && watch.inventory.length > 1 && !root.seen) {
+        if (avatar && watch.inventory.length > 1 && (!root.seen || root.pending)) {
           root.pending = true;
           root.since = performance.now();
         }
@@ -1038,7 +1080,10 @@
           const root = rootWrite(records,avatar);
           verifiedWrites = new Set([avatar,root].filter(Boolean));
         }
-        if (observation) verifyInitialArtwork(records);
+        if (observation) {
+          observation.guardEarly(records);
+          verifyInitialArtwork(records);
+        }
         for (const candidate of observation?.quarantine || []) {
           candidate.conflict = guardSuccessor(candidate,records);
           if (candidate.conflict) rejectRegroup(candidate,candidate.conflict);
@@ -1312,7 +1357,7 @@
     // use the same cancellation and context checks, with five seconds per pass.
     function visitRows(hosts, scroller, visit, finish) {
       const pass = observation;
-      const until = performance.now() + 5000;
+      const until = Math.min(performance.now() + 5000,pass.artworkLimit);
       let index = 0, rowDeadline;
       // The popup cannot close until launch returns. Yield before the first
       // recognition scroll, retaining the original scope, hosts and observer.
@@ -1533,6 +1578,7 @@
       const el = trial.binding?.control || chip?.control;
       const hit = el && d.reactionHit(el,panelHost);
       function complete(ready,reason,invalidation) {
+        trace?.record('earlyPreparation',t.row,ready);
         preparationEvent('reaction preparation checked',t,el,{ready,reason,pinned:!!trial.pin,invalidation},hit);
         trial.pin?.close();
         observation.trial = null;
@@ -2042,8 +2088,7 @@
       });
       return decision(boundTargets ? null : 'target binding');
     }
-    // Recognition already gives incomplete/provisional controls a bounded
-    // visit. Once confirmed, compare the full original Super strip, including
+    // Once confirmed, compare the full original Super strip, including
     // unselected siblings, until the review can take over monitoring.
     function monitorInitial(row,{boundStrip:strip,verified:chips,readings,reasons}) {
       if (!strip || reasons.size || chips.length !== readings.size ||
@@ -2055,7 +2100,7 @@
     // longer than a clean pair, and can reschedule itself during mutation
     // delivery. Neither its timers nor its readings count as artwork samples.
     function scheduleArtwork(pass) {
-      if (!pass.checking.size || pass.artworkTimer != null) return;
+      if ((!pass.checking.size && !pass.deferred.size) || pass.artworkTimer != null) return;
       pass.artworkTimer = setTimeout(() => {
         if (observation !== pass || state !== 'scanning') return;
         try {
@@ -2067,9 +2112,14 @@
             d.reject('The message viewport or active surface changed. Scan again.');
           }
           verifyInitialArtwork([],true);
+          pass.sampleDeferred();
           pass.artworkTimer = null;
-          if (pass.checking.size) scheduleArtwork(pass);
-          else if (pass.finish) pass.finish();
+          if (pass.checking.size || pass.deferred.size) scheduleArtwork(pass);
+          if (!pass.deferred.size && pass.resume) {
+            const resume = pass.resume;
+            pass.resume = null;
+            resume();
+          } else if (!pass.checking.size && pass.finish) pass.finish();
         } catch (error) { expireError(error); }
       },sampleMs);
     }
@@ -2397,7 +2447,7 @@
       const exclusions = {};
       const reasonsByHost = new Map();
       const reactionHosts = [];
-      const pending = new Set(), animating = new Set(), simplifiedHosts = new Set();
+      const pending = new Set(), animating = new Map(), simplifiedHosts = new Set();
       const initialStrips = new Map(), nested = new Map();
       const initialReadings = new Map();
       const confirmed = new Set();
@@ -2486,7 +2536,7 @@
           }
           if (reading.boundStrip && reading.reasons.size &&
               [...reading.reasons].every(reason => reason === d.reactionReason.unavailable || reason === d.reactionReason.animation)) {
-            if (reading.reasons.has(d.reactionReason.animation)) animating.add(host);
+            if (reading.reasons.has(d.reactionReason.animation)) animating.set(host,{reading,start:performance.now()});
             pending.add(host);
           }
           recognize(host,reading,'initial');
@@ -2551,7 +2601,7 @@
       }
       if (!pending.size && !plan.some(held)) return finish();
       const scroller = historyScroller();
-      const recognitionHosts = [...(scroller ? pending : animating)].slice(0,8);
+      const recognitionHosts = [...(scroller ? pending : animating.keys())].slice(0,8);
       if (trace) for (const host of pending) if (!recognitionHosts.includes(host)) {
         trace.record('failedVisit',host.row,!scroller && !animating.has(host) ? 'no history scroller' : 'host limit');
       }
@@ -2562,6 +2612,118 @@
       // Only this initial host list may contribute targets and only until the
       // recognition finishes. Preparation cannot expand the reviewed set.
       const samples = new Map(), remainingHosts = new Set(recognitionHosts);
+      // Before confirmation there is no inventory to restore. Freeze only
+      // the original nodes and independently readable state for vetoes.
+      // A counted Super instruction can extend observation only.
+      const early = new Map(), deferred = new Set();
+      function watchEarly(host,reading,start = performance.now()) {
+        const {row} = host;
+        const {boundStrip:strip,reasons,readings} = reading;
+        if (early.has(host) || !remainingHosts.has(host) || !strip || reasons.size !== 1 ||
+            !reasons.has(d.reactionReason.animation)) return;
+        const chips = [...readings.values()];
+        const original = initialStrips.get(host);
+        if (!chips.some(c => c.superHint) ||
+            !chips.some(c => c.pressed === 'true') || !chips.every(c => c.enabled && c.strip === strip &&
+              c.control.parentElement === c.group && d.single(d.all(c.control,'img')))) return;
+        if (original && strip !== original.strip) d.reject('A reviewed row or reaction was replaced. Scan again.',
+          'original strip unavailable',row);
+        const status = {...stripBaseline(strip,chips),start,deadline:Math.min(start+5000,observation.artworkLimit),
+          stage:observation.stage,simplified:original?.simplified.length || 0,
+          priorSample:samples.has(row),otherVisits:observed.visited};
+        early.set(host,status);
+        trace?.record('earlyArtwork',row,status,'observed');
+      }
+      function endEarly(host,outcome,reason) {
+        const status = early.get(host);
+        if (!status) return;
+        trace?.record('earlyArtwork',host.row,status,outcome,reason,observed.visited,plan);
+        observer.observe(status.strip,{attributes:true,attributeFilter:[]});
+        early.delete(host);
+        deferred.delete(host);
+      }
+      function earlyFailure(status,reading,records) {
+        const {strip,chips,parents,images,wrappers} = status;
+        const next = [...reading.readings.values()];
+        if (reading.boundStrip !== strip || next.length !== chips.length ||
+            records.some(r => [...r.removedNodes].some(n => n.contains(strip)))) return 'strip or census changed';
+        for (const [i,c] of chips.entries()) {
+          const live = next[i];
+          if (live.control !== c.control || live.group !== c.group || live.accessories !== c.accessories ||
+              c.group.parentElement !== parents[i] || c.control.parentElement !== c.group ||
+              d.single(d.all(c.control,'img')) !== images[i] || images[i].parentElement !== wrappers[i]) {
+            return 'control order or placement changed';
+          }
+          if (live.pressed !== c.pressed || live.mine !== c.mine || !live.enabled) return 'selection or ownership changed';
+          if (!c.animating && !matchesChip(c,live,true)) return 'reaction identity changed';
+        }
+        for (const r of records) {
+          if (!strip.contains(r.target)) continue;
+          // Unrelated group metadata can interrupt a pair but cannot
+          // override any supported ownership, count or identity attribute.
+          if (r.attributeName?.startsWith('data-') && d.attributeKind(r.attributeName) === 'unsupported' &&
+              chips.some(c => c.group === r.target)) continue;
+          if (!d.artworkChange(r,status).category) return 'non-presentation mutation';
+        }
+        if ([...reading.reasons].some(r => r !== d.reactionReason.animation)) return 'incomplete reaction evidence';
+      }
+      function guardEarly(records) {
+        for (const [host,status] of early) {
+          if (!records.some(r => host.row.contains(r.target))) continue;
+          const reading = d.reactions(hostFor(host));
+          const failure = earlyFailure(status,reading,records);
+          if (failure) {
+            trace?.record('earlyArtwork',host.row,status,'invalidated',failure);
+            d.reject('Reaction evidence changed before review. Scan again.',failure,host.row);
+          }
+          for (const r of records) if (status.strip.contains(r.target)) {
+            status.clean = null;
+            if (r.type === 'childList') d.rememberLayers(r,status);
+          }
+        }
+      }
+      function sampleDeferred() {
+        for (const host of deferred) {
+          const status = early.get(host);
+          const reading = d.reactions(hostFor(host));
+          const failure = earlyFailure(status,reading,[]);
+          const now = performance.now();
+          if (failure || now >= status.deadline || now >= (status.clean?.since ?? Infinity)+recoveryMs) {
+            trace?.record('expired',host.row,status.clean,reading,status,status.deadline);
+            trace?.record('failedVisit',host.row,failure);
+            endEarly(host,failure ? 'invalidated' : 'excluded',failure ||
+              (now >= status.deadline ? 'deadline' : 'stabilization deadline'));
+            discardSelections(host);
+            continue;
+          }
+          if (reading.reasons.size) {
+            status.clean = null;
+            continue;
+          }
+          if (!reading.verified.length || reading.verified.length !== status.chips.length ||
+              !reading.verified.every(c => c.enabled && c.countedLabel && c.strip === status.strip)) {
+            endEarly(host,'excluded','incomplete selection inventory');
+            discardSelections(host);
+            continue;
+          }
+          if (!status.clean) {
+            status.clean = {since:now,chips:reading.verified,parents:status.parents};
+            trace?.record('earlyArtwork',host.row,status,'clean');
+            continue;
+          }
+          if (now-status.clean.since < sampleMs) continue;
+          const matched = sameSample(status.clean,reading);
+          if (!matched || performance.now() >= status.deadline) {
+            endEarly(host,'excluded',matched ? 'deadline' : 'pair mismatch');
+            discardSelections(host);
+            continue;
+          }
+          trace?.record('observe',host,reading,'recognition');
+          capturePromotion(nested.get(host),reading);
+          recognize(host,reading,'viewport');
+          confirm(host,reading);
+        }
+      }
       // Animation obscures uniqueness for the whole strip. Keep the last
       // complete controls for conflict checks only, never as a timed reading.
       function onlyAnimation(row,reading,records) {
@@ -2601,6 +2763,9 @@
         const now = performance.now();
         const detail = trace && {};
         const matching = sameSample(prior,reading,detail);
+        const status = early.get(host);
+        if (status && visit) status.visitBudget = Math.round(visit.deadline-visit.start);
+        if (status && !reading.reasons.size && reading.verified.length) trace?.record('earlyArtwork',host.row,status,'clean');
         trace?.record('sample',host.row,prior,reading,visit,now,matching,detail,source,trigger);
         // After the observation cutoff only the outstanding second reading
         // may qualify. A recurrence, replacement or late first sample cannot
@@ -2641,8 +2806,10 @@
             const reading = d.reactions(hostFor(host));
             trace?.record('observe',host,reading,observation.stage);
             const source = handoff ? 'handoff' : 'viewport';
+            if (deferred.has(host)) continue;
             const visit = observation.visit?.host === host ? observation.visit : null;
             if (remainingHosts.has(host) && (!visit || performance.now() < visit.deadline)) {
+              watchEarly(host,reading);
               visit?.observe(reading);
               sample(host,reading,source);
               if (visit?.checkAt && visit.checkAt > performance.now()) visit.schedule(Math.min(visit.checkAt,visit.finishBy));
@@ -2695,6 +2862,7 @@
       // still scheduled on the original snapshot may rediscover this host.
       const retired = new Set();
       function discardSelections(host) {
+        endEarly(host,'excluded',retired.has(host) ? 'host retired' : 'visit budget');
         if (!retired.has(host)) trace?.record('discard',host.row);
         remainingHosts.delete(host);
         samples.delete(host.row);
@@ -2714,10 +2882,12 @@
         reasonsByHost.set(host.row,new Set(['Peer heading changed during discovery. Reactions excluded.']));
       }
       observation = {rows,hosts,provisional,onlyAnimation,trial:null,excluded:new Set(),stage:'recognition',discover,peerImage,retired,retire,
+        early,deferred,guardEarly,sampleDeferred,
         // The two five-second passes also bound late or repeated artwork.
         scroller,artworkLimit:performance.now()+10000,artwork:new Map(),checking:new Map(),timedOut:new Set(),
         headings,headers:new Map(),confirmed,reactionHosts,loaded:new Set(nodes),ids,quarantine:new Set()};
       for (const [row,reading] of initialReadings) monitorInitial(row,reading);
+      for (const [host,{reading,start}] of animating) watchEarly(host,reading,start);
       update('Checking reaction controls on already-loaded messages. Close review to cancel.');
       for (const host of pending) pendingHandoffs.add(host.reactionScope);
       if (recognitionHosts.length && !lastFocus) {
@@ -2726,6 +2896,24 @@
       if (pending.size > recognitionHosts.length) log('viewport budget reached', () => ({
         stage:'recognition',remaining:pending.size-recognitionHosts.length}));
       visitRows(recognitionHosts,scroller,(host,reading,first,expired,port,deadline) => {
+        if (!expired) watchEarly(host,reading);
+        const status = early.get(host);
+        if (status && performance.now() >= status.deadline) {
+          endEarly(host,'excluded','deadline');
+          discardSelections(host);
+          return true;
+        }
+        // Yield the viewport to later hosts. On the last visit keep the
+        // normal short-pair path until its budget runs out.
+        if (status && !first && (expired || (remainingHosts.size > 1 && reading.reasons.has(d.reactionReason.animation)))) {
+          remainingHosts.delete(host);
+          deferred.add(host);
+          status.visitBudget = Math.round(deadline-observation.visit.start);
+          observation.visit = null;
+          trace?.record('earlyArtwork',host.row,status,'deferred');
+          scheduleArtwork(observation);
+          return true;
+        }
         if (expired) {
           if (trace) {
             trace.record('expired',host.row,samples.get(host.row),reading,observation.visit,deadline);
@@ -2737,6 +2925,7 @@
         const stable = sample(host,reading,'viewport','timer');
         if (first) {
           observed.visited++;
+          if (status) status.otherVisits++;
           const anchor = reading.boundStrip || reading.simplified[0];
           const requested = () => log('recognition positioning requested', () => ({
             row:trace.ref(host.row),historyScroll:trace.scrollport(scroller)
@@ -2756,6 +2945,9 @@
           trace?.record('row',host.row,{promotion:'deadline after comparison'});
           return false;
         }
+        return confirm(host,reading);
+      },prepare);
+      function confirm(host,reading) {
         for (const [t,chip] of provisional) {
           if (t.row !== host.row) continue;
           const current = d.exactChip({...t,...chip},reading);
@@ -2768,6 +2960,7 @@
         }
         remainingHosts.delete(host);
         confirmed.add(host);
+        endEarly(host,'verified','complete pair');
         monitorInitial(host.row,reading);
         trace?.record('row',host.row,{promotion:'confirmed'});
         observed.rows++;
@@ -2777,9 +2970,14 @@
         }
         log('interactive reactions observed', () => ({row:trace.ref(host.row)}));
         return true;
-      },() => {
+      }
+      function prepare() {
         if (!drainDiscovery()) return;
         checkScope();
+        if (deferred.size) {
+          observation.resume = prepare;
+          return;
+        }
         for (const candidate of observation.quarantine) inspectSuccessor(candidate,true);
         // End discovery once. Verify the original host universe before any
         // trial and build new, held targets from fresh selected controls.
@@ -2812,7 +3010,7 @@
         if (targets.length < heldTargets.length) log('viewport budget reached', () => ({
           stage:'rebinding',remaining:heldTargets.length-targets.length}));
         visitRows(targets,scroller,prepareVisit,finish);
-      });
+      }
     }
     function hostFor(t) {
       if (unresolved.has(t.rowId)) d.reject('Manually reconcile this message before acting on it.');

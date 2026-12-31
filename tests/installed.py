@@ -13,7 +13,7 @@ from playwright.sync_api import sync_playwright
 
 from diagnostics import SECRETS
 from panel import Panel
-from first_scan import PEER_SUPER, THUMB, heading_history, moving_history, simplified_dm, span_history
+from first_scan import EARLY, FIVE, PEER_SUPER, THUMB, heading_history, moving_history, simplified_dm, span_history
 from live import ACCOUNT, PEER, NORMAL_CHIP, SUPER_CHIP, account_strip_markup, masked_account_markup, scene_markup, wire_delete
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -94,6 +94,8 @@ def run():
                     "https://discord.com/assets/emoji.svg",
                     "https://discord.com/assets/media.svg",
                     "https://cdn.discordapp.com/emojis/100000000000000001.png",
+                    "https://media.discordapp.net/avatar-decoration-presets/a_cafe.webp",
+                    "https://media.discordapp.net/avatar-decoration-presets/a_cafe.webp?size=64",
                     f"https://cdn.discordapp.com/avatars/{ACCOUNT}/abcd.png",
                     f"https://cdn.discordapp.com/avatars/{PEER}/abcd.png",
                     f"https://cdn.discordapp.com/avatars/{PEER}/abcd.png?size=64",
@@ -609,21 +611,23 @@ def run():
             ui.click("Close review")
             print("PASS  installed first review with delayed history movement and three execution holds")
 
-            for case in ("removal","regrouping","avatar","combined","peer burst","multiple","preloaded"):
+            for case in ("removal","regrouping","avatar","combined","peer burst","multiple","early","preloaded"):
                 page.goto(url)
                 simplified_dm(page)
                 preloaded = case=="preloaded"
-                combined = case in ("combined","peer burst","multiple")
+                early = case=="early"
+                combined = case in ("combined","peer burst","multiple","early")
                 change = "regroup()" if combined or case in ("regrouping","avatar") else "heading.remove()"
-                if combined:
+                if combined and not early:
                     change += """;setTimeout(()=>{
                         const art=peers[1].querySelector('[aria-pressed] img');
                         window.burstStarted=true;
                         art.classList.add('hideEmoji_fixture');
                         setTimeout(()=>art.classList.remove('hideEmoji_fixture'),125);
                     },400)"""
-                chips = PEER_SUPER+THUMB if case=="peer burst" else SUPER_CHIP if combined else NORMAL_CHIP
-                span_history(page, change=change, height=560, preloaded=preloaded, native=True, middle_chips=chips)
+                chips = PEER_SUPER+THUMB if case=="peer burst" else SUPER_CHIP if combined and not early else NORMAL_CHIP
+                span_history(page, change=change, height=560, preloaded=preloaded, native=True, middle_chips=chips,
+                             setup=EARLY if early else "",last_chips=FIVE if early else None)
                 page.evaluate("""window.focusEvents=[];
                     for (const type of ['blur','focus']) window.addEventListener(type,event=>{
                         if(event.isTrusted) focusEvents.push([type,document.hasFocus()]);
@@ -637,18 +641,21 @@ def run():
                         document.querySelector('nav foreignObject').append(photo);
                         await photo.decode();
                     }""")
-                if case=="multiple":
-                    page.evaluate("""async ()=>{
+                if case=="multiple" or early:
+                    page.evaluate("""async early=>{
                         const original=document.querySelector('nav img');
                         for(const element of document.querySelectorAll('nav svg,nav foreignObject'))
                             element.setAttribute('width','40');
                         window.secondary=original.cloneNode();
                         secondary.alt='';
-                        secondary.ariaHidden='true';
+                        if(early){
+                            secondary.role='presentation';
+                            secondary.src='https://media.discordapp.net/avatar-decoration-presets/a_cafe.webp';
+                        } else secondary.ariaHidden='true';
                         secondary.style.pointerEvents='none';
                         original.after(secondary);
                         await secondary.decode();
-                    }""")
+                    }""",early)
                 if case=="avatar" or combined:
                     page.evaluate("""combined=>window.addEventListener('focus',event=>{
                         if (!event.isTrusted || !document.hasFocus()) return;
@@ -676,7 +683,11 @@ def run():
                         assert page.evaluate("peers[1].querySelector('[aria-pressed]').ariaPressed")==(
                             "false" if case=="peer burst" else "true")
                     if case=="avatar" or combined:
-                        if case=="multiple":
+                        if early:
+                            assert page.evaluate("""performance.now()-burstStarted>=4138 &&
+                                !art.classList.contains('hideEmoji_fixture') && art.closest('[aria-pressed]').ariaPressed==='false' &&
+                                peers[2].querySelectorAll('[aria-pressed]').length===5""")
+                        if case=="multiple" or early:
                             assert page.evaluate("""document.querySelectorAll('nav img').length===2 &&
                                 avatarAtFocus===secondary && !document.querySelector('nav img').src.includes('?') &&
                                 document.documentElement.className.startsWith('first_fixture ')""")
@@ -716,7 +727,7 @@ def run():
             assert not unexpected, unexpected
             print("PASS  installed popup focus handoff and direct recorded export after panel closure")
             browser.send("Browser.close")
-            print("30 installed checks, 0 failures")
+            print("31 installed checks, 0 failures")
 
 
 if __name__ == "__main__":
